@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a1017">
 <title>MANTA — Your AI Camera on Water</title>
 <style>
@@ -530,9 +530,10 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 <link rel="stylesheet" href="css/experiment-console.css?v=3">
 <link rel="stylesheet" href="css/uwb-vision.css?v=20261118-follow">
 <link rel="stylesheet" href="css/responsive-k26.css?v=20261130">
+<link rel="stylesheet" href="css/console-refinements.css?v=20261130">
 </head>
 <body data-theme="dark" data-language="zh">
-<div class="orientation-gate" aria-hidden="true">
+<div class="orientation-gate">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h16v16H4z"/><path d="M12 8v8M8 12l4-4 4 4"/></svg>
   <strong>请旋转设备</strong><p>Manta 仅提供横屏控制体验</p>
 </div>
@@ -564,9 +565,9 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
     <div class="status-item"><span>飞控温度</span><strong id="temperatureMetric">-- °C</strong><div class="temp-bar" id="tempBar"><b></b></div></div>
   </div>
   <div class="header-actions">
-    <button class="icon-btn" id="demoToggle" type="button" title="演示"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg></button>
+    <button class="icon-btn" id="demoToggle" type="button" aria-label="状态模拟器" aria-controls="demoConsole" aria-expanded="false" title="演示"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg></button>
     <button class="icon-btn" id="layoutToggle" type="button" aria-label="交换布局" title="交换布局"><svg viewBox="0 0 24 24"><path d="M4 5h6v6H4zM14 13h6v6h-6M15 5h5v4M9 19H4v-4M18 9l2-2-2-2M6 15l-2 2 2 2"/></svg></button>
-    <button class="icon-btn" id="toolToggle" type="button" aria-label="工具" title="工具"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></svg></button>
+    <button class="icon-btn" id="toolToggle" type="button" aria-label="快捷工具" aria-controls="toolDrawer" aria-expanded="false" title="工具"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/></svg></button>
   </div>
 </header>
 <main class="viewport">
@@ -609,7 +610,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
         <div class="quad quad-imu" data-area="imu">
           <div class="quad-header">
             <div class="quad-header-left"><b>飞控姿态</b><small>PIXHAWK IMU</small></div>
-            <button class="imu-calibrate-btn" id="imuCalibrate" type="button" onclick="window.openMantaImuCalibration&&window.openMantaImuCalibration()">IMU 校准</button>
+            <button class="imu-calibrate-btn" id="imuCalibrate" type="button">IMU 校准</button>
           </div>
           <div class="imu-body">
             <div class="attitude-orb" id="attitudeOrb">
@@ -656,7 +657,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
             </div>
             <div class="video-toolbar">
               <span class="fusion-camera-label" hidden>自主跟随 · 泳者视觉</span>
-              <div class="gimbal-modes">
+              <div class="gimbal-modes" role="group" aria-label="云台跟踪模式">
                 <button class="gimbal-mode-btn active" type="button" data-gimbal-mode="click">点击居中</button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="face">人脸跟踪</button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swimmer">泳者跟踪</button>
@@ -805,7 +806,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
   <!-- Media -->
   <section class="view media-view" id="mediaView" data-view="media" hidden>
     <div class="media-toolbar">
-      <div class="media-segments">
+      <div class="media-segments" role="group" aria-label="录像筛选">
         <button class="media-segment active" type="button" data-media-filter="all">全部</button>
         <button class="media-segment" type="button" data-media-filter="today">今天</button>
         <button class="media-segment" type="button" data-media-filter="downloaded">已下载</button>
@@ -859,7 +860,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
   </section>
 </main>
 <!-- Tool Drawer -->
-<aside class="drawer" id="toolDrawer" aria-hidden="true">
+<aside class="drawer" id="toolDrawer" aria-hidden="true" inert>
   <div class="drawer-head">
     <span><small>QUICK TOOLS</small><strong>快捷工具</strong></span>
     <button class="icon-btn" id="toolClose" type="button" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -880,10 +881,10 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
   </div>
 </aside>
 <!-- Demo Console -->
-<aside class="drawer demo-console" id="demoConsole" aria-hidden="true">
+<aside class="drawer demo-console" id="demoConsole" aria-hidden="true" inert>
   <div class="drawer-head">
     <span><small>PREVIEW LAB</small><strong>状态模拟器</strong></span>
-    <button class="icon-btn" id="demoClose" type="button"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    <button class="icon-btn" id="demoClose" type="button" aria-label="关闭状态模拟器"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </div>
   <p>用于在电脑端预览所有真实状态，不会向 Manta 发送指令。</p>
   <div class="demo-states">
@@ -1027,13 +1028,6 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 <script src="js/uwb-raw-display.js?v=20261029coherent1"></script>
 <script src="js/uwb-radar-geometry.js?v=20261031distance1"></script>
 <script src="js/uwb-path-panel.js?v=20261031path1"></script>
-<script>
-document.addEventListener("click",function(event){
-  if(!event.target||!event.target.closest||!event.target.closest("#imuCalibrate"))return;
-  var modal=document.getElementById("imuCalibrationModal");
-  if(modal){modal.hidden=false;modal.classList.add("visible")}
-},true);
-</script>
 <script>
 (function(){
 "use strict";
@@ -1411,7 +1405,7 @@ function translateStaticUi(lang){
 
 function renderTrackingMode(){
   var mode=state.gimbalMode;
-  $$("[data-gimbal-mode]").forEach(function(button){button.classList.toggle("active",button.dataset.gimbalMode===mode)});
+  $$("[data-gimbal-mode]").forEach(function(button){var active=button.dataset.gimbalMode===mode;button.classList.toggle("active",active);button.setAttribute("aria-pressed",String(active))});
   $("#trackingReticle").hidden=true;
   $(".video-feed").classList.toggle("click-target-mode",mode==="click");
   $("#gimbalBeaconCalibration").hidden=mode!=="beacon";
@@ -1432,7 +1426,9 @@ function uwbFollowIsRequested(){
 function renderDriveMode(){
   var automatic=state.driveMode==="auto",joystick=$("#joystick"),followControl=$("#driveFollowControl"),methodControl=$("#trackingMethodControl");
   $("#manualFollowButton").classList.toggle("active",!automatic);
+  $("#manualFollowButton").setAttribute("aria-pressed",String(!automatic));
   $("#autoFollowButton").classList.toggle("active",automatic);
+  $("#autoFollowButton").setAttribute("aria-pressed",String(automatic));
   joystick.hidden=automatic;
   followControl.hidden=!automatic;
   methodControl.hidden=!automatic;
@@ -1721,14 +1717,33 @@ function showToast(msg,msgEn){
   toastTimer=setTimeout(function(){n.classList.remove("visible")},2400);
 }
 
-function setModal(id,open){
+var modalFocusOrigins=new WeakMap(),drawerFocusOrigins=new WeakMap();
+function focusableElements(container){
+  return Array.from(container.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex="0"]'))
+    .filter(function(item){return !item.hidden&&!item.closest("[hidden]")&&!item.closest("[inert]")});
+}
+function firstFocusable(container){return focusableElements(container)[0]||null}
+function restoreFocus(origin){if(origin&&origin.isConnected&&!origin.closest("[hidden]")&&!origin.closest("[inert]"))origin.focus({preventScroll:true})}
+function setModal(id,open,returnFocus){
   var n=document.getElementById(id);if(!n)return;
-  n.hidden=!open;if(open)n.classList.add("visible");else n.classList.remove("visible");
+  if(open&&n.hidden)modalFocusOrigins.set(n,returnFocus||document.activeElement);
+  var wasOpen=!n.hidden;
+  n.hidden=!open;n.classList.toggle("visible",open);
+  if(open)requestAnimationFrame(function(){if(!n.hidden){var target=firstFocusable(n)||n.querySelector('[role="dialog"]');if(target)target.focus({preventScroll:true})}});
+  else if(wasOpen){var origin=modalFocusOrigins.get(n);requestAnimationFrame(function(){restoreFocus(origin)})}
 }
 
 function toggleDrawer(node,open){
+  if(!node)return;
+  if(open&&!node.classList.contains("open"))drawerFocusOrigins.set(node,document.activeElement);
+  var hadFocus=node.contains(document.activeElement);
   node.classList.toggle("open",open);
   node.setAttribute("aria-hidden",String(!open));
+  node.inert=!open;
+  var trigger=document.getElementById(node.id==="toolDrawer"?"toolToggle":"demoToggle");
+  if(trigger)trigger.setAttribute("aria-expanded",String(open));
+  if(open)requestAnimationFrame(function(){if(node.classList.contains("open")){var target=firstFocusable(node);if(target)target.focus({preventScroll:true})}});
+  else if(hadFocus)restoreFocus(drawerFocusOrigins.get(node));
 }
 
 function addLog(entry){
@@ -2025,7 +2040,7 @@ function showView(view, refreshRecordings=true){
     n.hidden=!active;
     requestAnimationFrame(function(){n.classList.toggle("active",active)});
   });
-  $$(".nav-tab[data-nav]").forEach(function(n){n.classList.toggle("active",n.dataset.nav===view)});
+  $$(".nav-tab[data-nav]").forEach(function(n){var active=n.dataset.nav===view;n.classList.toggle("active",active);if(active)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current")});
   toggleDrawer($("#toolDrawer"),false);
   if(view!=="media")pauseMediaPreview();
   if(view==="media"&&state.transportMode==="live"&&refreshRecordings)loadLiveRecordings();
@@ -2480,10 +2495,9 @@ function openImuCalibrationWizard(){
     showToast("请先稳定连接 Manta，再开始 IMU 校准","Connect to Manta with a stable control link before IMU calibration.");
     return;
   }
-  resetCalibrationWizard();renderCalibrationWizard();setModal("imuCalibrationModal",true);
+  resetCalibrationWizard();renderCalibrationWizard();setModal("imuCalibrationModal",true,$("#imuCalibrate"));
 }
 window.openMantaImuCalibration=openImuCalibrationWizard;
-document.addEventListener("click",function(event){if(event.target&&event.target.closest&&event.target.closest("#imuCalibrate"))openImuCalibrationWizard()},true);
 
 function closeImuCalibrationWizard(){
   if(state.calibrating){showToast("校准已开始，请完成飞控要求的六个姿态","Calibration is active. Complete all six poses requested by the FCU.");return}
@@ -2921,7 +2935,7 @@ function renderMediaFilter(){
     card.hidden=!show;if(show)visible++;
   });
   var active=$(".media-card.featured");if(active&&active.hidden){var firstVisible=cards.find(function(card){return!card.hidden});if(firstVisible)selectMediaCard(firstVisible,false);else pauseMediaPreview()}
-  $$("[data-media-filter]").forEach(function(button){button.classList.toggle("active",button.dataset.mediaFilter===mediaFilter)});
+  $$("[data-media-filter]").forEach(function(button){var active=button.dataset.mediaFilter===mediaFilter;button.classList.toggle("active",active);button.setAttribute("aria-pressed",String(active))});
   var empty=$("#mediaEmptyState");
   if(!empty){
     empty=document.createElement("div");empty.id="mediaEmptyState";empty.className="media-empty";
@@ -2930,8 +2944,8 @@ function renderMediaFilter(){
     $(".media-grid").appendChild(empty);
   }
   var emptyLabel=$("span",empty),viewAll=$("button",empty);
-  if(mediaFilter==="downloaded")emptyLabel.textContent=localize("还没有已下载的录像","No downloaded recordings yet");
-  else if(mediaFilter==="today")emptyLabel.textContent=localize("今天没有录像","No recordings today");
+  if(mediaFilter==="downloaded")emptyLabel.textContent=localize("本浏览器尚未下载录像","No recordings downloaded in this browser yet");
+  else if(mediaFilter==="today")emptyLabel.textContent=localize("今天暂无录像","No recordings dated today");
   else emptyLabel.textContent=localize("暂无录像","No recordings yet");
   viewAll.textContent=localize("查看全部","View all");viewAll.hidden=mediaFilter==="all";
   empty.hidden=visible!==0;
@@ -3171,6 +3185,7 @@ else{if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal 
   $("#gimbalOsd").addEventListener("click",toggleGimbalOsd);
 
 
+  $("#imuCalibrate").addEventListener("click",openImuCalibrationWizard);
   $("#imuCalibrationClose").addEventListener("click",closeImuCalibrationWizard);
   $("#imuCalibrationCancel").addEventListener("click",closeImuCalibrationWizard);
 
@@ -3201,7 +3216,19 @@ setEmergency(true);setModal("imuCalibrationModal",false);
   $("#mediaPlayPause").addEventListener("click",toggleMediaPlayback);
   $("#mediaPlaybackRate").addEventListener("change",function(e){ var video=$(".featured video"); if(video)video.playbackRate=Number(e.target.value)||1; renderMediaPlayer(); showToast("已切换至 "+e.target.value+" 倍播放","Playback speed set to "+e.target.value+"×") });
   ["loadedmetadata","durationchange","timeupdate","ratechange","play","pause","seeking","seeked","ended"].forEach(function(evt){ var v=$(".media-grid video");if(v)v.addEventListener(evt,renderMediaPlayer) });
-  document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(relativeRadarHome)setRadarExpanded(false);toggleDrawer($("#toolDrawer"),false);toggleDrawer($("#demoConsole"),false)}});
+  document.addEventListener("keydown",function(e){
+    if(e.key==="Tab"){
+      var modal=$(".modal-backdrop.visible");
+      if(modal){
+        var items=focusableElements(modal),first=items[0],last=items[items.length-1];
+        if(!first){e.preventDefault();return}
+        if(!modal.contains(document.activeElement)||(e.shiftKey&&document.activeElement===first)||(!e.shiftKey&&document.activeElement===last)){
+          e.preventDefault();(e.shiftKey?last:first).focus({preventScroll:true});
+        }
+      }
+    }
+    if(e.key==="Escape"){if(relativeRadarHome)setRadarExpanded(false);toggleDrawer($("#toolDrawer"),false);toggleDrawer($("#demoConsole"),false)}
+  });
 }
 function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messageEn:"Manta App Preview started",category:"system"}, {source:"BLE",message:"近距离发现模块待机",messageEn:"Nearby discovery is standing by",category:"hardware"}, {source:"PIXHAWK",message:"等待设备连接",messageEn:"Waiting for device connection",category:"hardware"}, {source:"GIMBAL",message:"测试视频已载入",messageEn:"Test video loaded",category:"hardware"} ].forEach(addLog) }
 installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};
