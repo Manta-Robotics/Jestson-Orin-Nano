@@ -1,0 +1,256 @@
+/* Keep key status visible when the full desktop header does not fit. */
+@media (max-width: 1366px) and (orientation: landscape) {
+  .app-header { gap: 8px; }
+  .status-bar { gap: 10px; }
+  .status-item:nth-child(n + 4) { display: none; }
+  .status-item { white-space: nowrap; }
+  .nav-tab { padding-inline: 10px; white-space: nowrap; }
+  .video-toolbar { flex-wrap: wrap; gap: 6px; }
+  .gimbal-modes, .gimbal-actions { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .gimbal-modes::-webkit-scrollbar, .gimbal-actions::-webkit-scrollbar { display: none; }
+  .media-grid { grid-auto-rows: max-content; align-content: start; min-height: 180px; }
+  .media-card { align-self: start; }
+}
+
+@media (pointer: coarse) and (orientation: landscape) {
+  .icon-btn, .nav-tab, .disconnect-btn, .control-mode button,
+  .gimbal-mode-btn, .gimbal-action-btn, .log-filter-btn,
+  .offline-map-controls button, .media-segment, .media-download-btn,
+  .demo-state-btn, .modal-close, .modal-action { min-height: 44px; }
+  .icon-btn, .gimbal-action-btn, .offline-map-controls button { min-width: 44px; }
+  .media-player-bar { opacity: 1; }
+  .media-player-bar button { min-width: 44px; min-height: 44px; }
+}
+
+/* iPad landscape retains the camera beside steering. The dashboard itself
+   scrolls, giving both rows enough height for their contents. */
+@media (orientation: landscape) and (min-width: 1001px) and (max-width: 1366px) {
+  #appShell { height: 100dvh; bottom: auto; }
+  .app-header {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .viewport { min-height: 0; }
+  .view { overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .control-view, .map-view, .media-view {
+    flex: 0 0 auto;
+    min-height: 100%;
+    height: auto;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .quadrant-grid {
+    flex: 0 0 auto;
+    height: auto;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+  .quadrant-grid .quad-video { grid-column: 1; grid-row: 1; min-height: 520px; }
+  .quad-drive { grid-column: 2; grid-row: 1; }
+  .quadrant-grid .quad-imu { grid-column: 1; grid-row: 2; min-height: 300px; }
+  .quadrant-grid .quad-logs { grid-column: 2; grid-row: 2; min-height: 300px; }
+  .quadrant-grid.swapped .quad-video { grid-column: 2; grid-row: 1; }
+  .quadrant-grid.swapped .quad-drive { grid-column: 1; grid-row: 1; }
+  .quadrant-grid.swapped .quad-imu { grid-column: 2; grid-row: 2; }
+  .quadrant-grid.swapped .quad-logs { grid-column: 1; grid-row: 2; }
+  .drive-body {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+    align-content: start;
+    overflow: visible;
+    gap: 10px;
+    padding: 12px;
+  }
+  .drive-body > #joystick, .drive-body > #driveFollowControl {
+    grid-column: 1;
+    grid-row: 1;
+    width: min(100%, 160px);
+    justify-self: center;
+  }
+  .drive-body > .relative-position-panel {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 240px;
+    width: 100%;
+  }
+  .drive-body > .drive-side { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .drive-side {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  [data-workspace="cinematography"] #quadrantGrid { grid-template-rows: auto; }
+  [data-workspace="cinematography"] .quad-video,
+  #cinematographyPanel { min-height: 520px; }
+  .map-canvas { min-height: 560px; }
+  .media-grid { flex: 0 0 auto; overflow: visible; }
+}
+
+/* iPhone landscape has one readable column instead of four clipped cells. */
+@media (orientation: landscape) and (max-width: 1000px) {
+  #appShell { height: 100dvh; bottom: auto; }
+  .app-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    height: auto;
+    min-height: 0;
+    padding: max(6px, env(safe-area-inset-top))
+             max(10px, env(safe-area-inset-right))
+             6px
+             max(10px, env(safe-area-inset-left));
+  }
+  .brand { grid-column: 1; grid-row: 1; min-height: 44px; }
+  .brand div { display: none; }
+  .status-bar { grid-column: 2; grid-row: 1; justify-content: center; min-width: 0; }
+  .status-item:not(:first-child) { display: none; }
+  .status-item strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .header-actions { grid-column: 3; grid-row: 1; }
+  #layoutToggle { display: none; }
+  .icon-btn { width: 44px; height: 44px; }
+  .nav-tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .nav-tabs::-webkit-scrollbar { display: none; }
+  .nav-tab { flex: 1 0 auto; justify-content: center; min-height: 44px; padding: 7px 10px; }
+
+  .viewport { min-height: 0; }
+  .view {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .landing-view, .control-view, .map-view, .media-view {
+    flex: 0 0 auto;
+    min-height: 100%;
+    height: auto;
+    padding: 10px max(10px, env(safe-area-inset-right))
+             max(16px, env(safe-area-inset-bottom))
+             max(10px, env(safe-area-inset-left));
+  }
+  .control-toolbar { flex-wrap: wrap; gap: 8px; }
+  .control-identity { flex: 1 1 180px; min-width: 0; }
+  .control-identity span { min-width: 0; overflow-wrap: anywhere; }
+  .control-mode { flex: 1 1 auto; }
+  .control-mode button { flex: 1; min-height: 44px; font-size: 12px; padding: 6px 10px; }
+  .disconnect-btn { min-height: 44px; }
+  .quadrant-grid, [data-workspace="cinematography"] #quadrantGrid {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 12px;
+    height: auto;
+  }
+  .quadrant-grid .quad { flex: 0 0 auto; min-height: 0; }
+  .quad-video { order: 0; height: 310px; }
+  #cinematographyPanel { order: 1; min-height: 320px; }
+  .quad-drive { order: 2; }
+  .quad-imu { order: 3; }
+  .quad-logs { order: 4; min-height: 250px; }
+  .imu-body { flex: 0 0 auto; min-height: 220px; }
+  .drive-body {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: minmax(100px, 0.75fr) minmax(150px, 1.1fr) minmax(160px, 1.2fr);
+    align-items: start;
+    align-content: start;
+    gap: 10px;
+    overflow: visible;
+    padding: 12px;
+  }
+  .drive-body > #joystick, .drive-body > #driveFollowControl {
+    grid-column: 1;
+    grid-row: 1;
+    width: min(100%, 130px);
+    justify-self: center;
+  }
+  .drive-body > .relative-position-panel {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    min-height: 245px;
+  }
+  .drive-body > .drive-side { grid-column: 3; grid-row: 1; width: 100%; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .drive-side {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .log-body { min-height: 170px; }
+  .log-filters { overflow-x: auto; max-width: 100%; }
+  .log-filter-btn { flex: 0 0 auto; }
+  .video-toolbar { flex-direction: column; align-items: stretch; }
+  .gimbal-modes, .gimbal-actions { width: 100%; }
+  .gimbal-mode-btn { flex: 0 0 auto; white-space: nowrap; }
+  .gimbal-actions { justify-content: flex-end; }
+  .arm-slider, .disarm-button { min-height: 44px; height: 44px; }
+  .motor-status-card strong { font-size: 11px; }
+
+  .map-canvas { flex: 1 0 auto; min-height: 360px; }
+  .media-grid {
+    flex: 0 0 auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    overflow: visible;
+    padding-right: 0;
+  }
+  .drawer, .demo-console {
+    top: 0;
+    bottom: 0;
+    z-index: 150;
+    width: min(360px, 100%);
+    padding: max(16px, env(safe-area-inset-top)) 16px
+             max(16px, env(safe-area-inset-bottom));
+  }
+  .modal-backdrop {
+    padding: max(12px, env(safe-area-inset-top))
+             max(12px, env(safe-area-inset-right))
+             max(12px, env(safe-area-inset-bottom))
+             max(12px, env(safe-area-inset-left));
+  }
+  .modal { max-height: 100%; overflow-y: auto; }
+  #toast { max-width: calc(100% - 24px); bottom: max(16px, env(safe-area-inset-bottom)); white-space: normal; }
+}
+
+@media (orientation: landscape) and (max-width: 700px) {
+  .brand { padding-inline: 4px; }
+  .nav-tab { padding-inline: 7px; font-size: 11px; }
+  .nav-tab svg { display: none; }
+  .drive-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .drive-body > .drive-side { grid-column: 1 / -1; grid-row: 2; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .drive-side {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .gimbal-actions { justify-content: flex-start; }
+  .map-info-card, .gps-status-card {
+    bottom: 12px;
+    min-width: 0;
+    width: calc(50% - 18px);
+    padding: 9px;
+  }
+  .map-info-card { right: 12px; }
+  .gps-status-card { left: 12px; }
+  .modal { width: 100%; padding: 18px 16px; }
+  .modal-close { top: 8px; right: 8px; width: 44px; height: 44px; }
+  .pin-inputs { gap: 6px; }
+  .pin-input { flex: 1 1 0; min-width: 0; width: auto; height: 48px; }
+  .media-info { flex-wrap: wrap; }
+  .media-info-right { width: 100%; justify-content: space-between; }
+}

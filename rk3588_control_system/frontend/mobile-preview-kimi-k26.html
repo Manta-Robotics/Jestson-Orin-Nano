@@ -343,7 +343,8 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 .media-info-right b{font-size:12px;color:var(--t2);font-family:var(--fm)}
 .media-download-btn{font-size:11px;font-weight:500;color:var(--ice);background:var(--ice-dim);border:none;border-radius:8px;padding:5px 12px;cursor:pointer;transition:all var(--fast)}
 .media-download-btn:hover{background:var(--ice-glow)}.media-download-btn.downloaded{color:var(--green);background:var(--green-dim)}
-.media-empty{grid-column:1/-1;min-height:180px;border:1px dashed var(--border2);border-radius:var(--rx);display:grid;place-items:center;text-align:center;color:var(--t3);font-size:13px}
+.media-empty{grid-column:1/-1;min-height:180px;border:1px dashed var(--border2);border-radius:var(--rx);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--t3);font-size:13px}
+.media-empty button{min-height:44px;padding:0 18px;border:1px solid var(--border2);border-radius:8px;background:var(--bg2);color:var(--t1);font:500 13px var(--ff);cursor:pointer}
 .drawer{position:fixed;top:52px;right:0;bottom:0;width:320px;background:var(--bg3);border-left:1px solid var(--border);backdrop-filter:blur(24px);transform:translateX(100%);transition:transform var(--base);z-index:90;overflow-y:auto;padding:16px}
 .drawer.open{transform:translateX(0)}.drawer-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
 .drawer-head span small{display:block;font-size:9px;color:var(--t4);letter-spacing:1px;text-transform:uppercase}
@@ -528,6 +529,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 </style>
 <link rel="stylesheet" href="css/experiment-console.css?v=3">
 <link rel="stylesheet" href="css/uwb-vision.css?v=20261118-follow">
+<link rel="stylesheet" href="css/responsive-k26.css?v=20261130">
 </head>
 <body data-theme="dark" data-language="zh">
 <div class="orientation-gate" aria-hidden="true">
@@ -812,7 +814,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
     </div>
     <section id="experimentPlayback" class="experiment-playback" aria-label="录像与实验对时" hidden></section>
     <div class="media-grid">
-      <article class="media-card featured" data-recording="20260709_161929_h264.mp4" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="true" data-downloaded="false">
+      <article class="media-card featured" data-recording="20260709_161929_h264.mp4" data-recorded-at="2026-07-09T16:19:00" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="false" data-downloaded="false">
         <div class="media-thumb">
           <video src="assets/manta-app/gimbal-demo.mp4" muted playsinline preload="metadata"></video>
           <span class="media-duration">02:47</span><span class="media-quality">1080P</span>
@@ -833,7 +835,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
           <div class="media-info-right"><b>19.4 MB</b><button class="media-download-btn" type="button">下载</button></div>
         </div>
       </article>
-      <article class="media-card" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="true" data-downloaded="false">
+      <article class="media-card" data-recording="demo-swimmer-tracking" data-recorded-at="2026-07-09T15:48:00" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="false" data-downloaded="false">
         <div class="media-thumb" style="background:linear-gradient(135deg,#1a2838,#0d1520)">
           <span class="media-duration">01:36</span><span class="media-quality">1080P</span>
           <button class="media-play-btn" type="button" aria-label="播放录像"><svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5z"/></svg></button>
@@ -843,7 +845,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
           <div class="media-info-right"><b>128 MB</b><button class="media-download-btn" type="button">下载</button></div>
         </div>
       </article>
-      <article class="media-card" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="false" data-downloaded="false">
+      <article class="media-card" data-recording="demo-return-video" data-recorded-at="2026-07-09T15:21:00" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="false" data-downloaded="false">
         <div class="media-thumb" style="background:linear-gradient(135deg,#152030,#0a1018)">
           <span class="media-duration">00:54</span><span class="media-quality">1080P</span>
           <button class="media-play-btn" type="button" aria-label="播放录像"><svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5z"/></svg></button>
@@ -2839,6 +2841,51 @@ function recordingSize(bytes){
   bytes=Number(bytes)||0;if(bytes>=1073741824)return(bytes/1073741824).toFixed(1)+" GB";if(bytes>=1048576)return(bytes/1048576).toFixed(1)+" MB";return Math.max(1,Math.round(bytes/1024))+" KB";
 }
 
+var downloadedRecordingKeys=new Set();
+var downloadedRecordingStorageKey="manta-downloaded-recordings-v1";
+try{
+  var storedRecordingKeys=JSON.parse(localStorage.getItem(downloadedRecordingStorageKey)||"[]");
+  if(Array.isArray(storedRecordingKeys)){
+    storedRecordingKeys.forEach(function(key){if(typeof key==="string")downloadedRecordingKeys.add(key)});
+  }
+}catch(error){/* Private browsing can disable storage; keep downloads in memory. */}
+
+function isToday(timestamp,now){
+  var date=new Date(timestamp);
+  return Number.isFinite(date.getTime())&&date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
+}
+
+function renderDownloadedCard(card,mode){
+  var downloaded=downloadedRecordingKeys.has(card.dataset.downloadKey);
+  var button=$(".media-download-btn",card);
+  card.dataset.downloaded=String(downloaded);
+  if(!button)return;
+  button.classList.toggle("downloaded",downloaded);
+  if(!downloaded)button.textContent=localize("下载","Download");
+  else if(mode==="live")button.textContent=localize("再次下载","Download again");
+  else button.textContent=localize("保存到相册","Save to Photos");
+}
+
+function rememberDownloadedCard(card,mode){
+  if(card.dataset.downloadKey){
+    downloadedRecordingKeys.add(card.dataset.downloadKey);
+    try{
+      localStorage.setItem(downloadedRecordingStorageKey,JSON.stringify(Array.from(downloadedRecordingKeys)));
+    }catch(error){/* The in-memory set still preserves this session. */}
+  }
+  renderDownloadedCard(card,mode);
+  renderMediaFilter();
+}
+
+function initializeDemoRecordings(){
+  var now=new Date();
+  $$(".media-grid .media-card").forEach(function(card){
+    card.dataset.downloadKey=JSON.stringify(["mock",card.dataset.recording]);
+    card.dataset.today=String(isToday(card.dataset.recordedAt,now));
+    renderDownloadedCard(card,"mock");
+  });
+}
+
 function loadLiveRecordings(){
   var activeTransport=ensureTransport();if(!activeTransport||typeof activeTransport.getRecordings!=="function")return;
   return activeTransport.getRecordings().then(function(items){
@@ -2850,12 +2897,15 @@ function loadLiveRecordings(){
     }
     cards.forEach(function(card,index){
       var item=liveRecordings[index];card.dataset.available=String(Boolean(item));if(!item){card.hidden=true;return}
-      var modified=new Date(item.modifiedAt||item.createdAt||Date.now()),sameDay=modified.getFullYear()===now.getFullYear()&&modified.getMonth()===now.getMonth()&&modified.getDate()===now.getDate();
-      card.dataset.recording=item.name||"";card.dataset.mediaUrl=item.relativeUrl||item.url||"";card.dataset.today=String(sameDay);card.dataset.downloaded="false";
-      var title=$(".media-info-left strong",card),date=$(".media-info-left small",card),size=$(".media-info-right b",card),button=$(".media-download-btn",card);
+      var timestamp=item.modifiedAt||item.createdAt||"",modified=new Date(timestamp),validDate=Number.isFinite(modified.getTime());
+      card.dataset.recording=item.name||"";card.dataset.mediaUrl=item.relativeUrl||item.url||"";
+      card.dataset.today=String(isToday(timestamp,now));
+      card.dataset.downloadKey=JSON.stringify(["live",item.name||"",timestamp,Number(item.size)||0]);
+      var title=$(".media-info-left strong",card),date=$(".media-info-left small",card),size=$(".media-info-right b",card);
       if(title)title.textContent=item.title||item.name||localize("未命名录像","Untitled recording");
-      if(date)date.textContent=modified.toLocaleDateString(state.language==="en"?"en-CA":"zh-CN").replace(/\//g,".")+" · "+modified.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
-      if(size)size.textContent=recordingSize(item.size);if(button){button.textContent=localize("下载","Download");button.classList.remove("downloaded")}
+      if(date)date.textContent=validDate?modified.toLocaleDateString(state.language==="en"?"en-CA":"zh-CN").replace(/\//g,".")+" · "+modified.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):localize("时间未知","Date unknown");
+      if(size)size.textContent=recordingSize(item.size);
+      renderDownloadedCard(card,"live");
     });
     var selected=cards.find(function(card){return card.dataset.recording===selectedName&&card.dataset.available!=="false"})||cards.find(function(card){return card.dataset.available!=="false"});
     if(selected)selectMediaCard(selected,false);
@@ -2873,8 +2923,17 @@ function renderMediaFilter(){
   var active=$(".media-card.featured");if(active&&active.hidden){var firstVisible=cards.find(function(card){return!card.hidden});if(firstVisible)selectMediaCard(firstVisible,false);else pauseMediaPreview()}
   $$("[data-media-filter]").forEach(function(button){button.classList.toggle("active",button.dataset.mediaFilter===mediaFilter)});
   var empty=$("#mediaEmptyState");
-  if(!empty){empty=document.createElement("div");empty.id="mediaEmptyState";empty.className="media-empty";$(".media-grid").appendChild(empty)}
-  empty.textContent=mediaFilter==="downloaded"?localize("还没有已下载的录像","No downloaded recordings yet"):localize("今天没有录像","No recordings today");
+  if(!empty){
+    empty=document.createElement("div");empty.id="mediaEmptyState";empty.className="media-empty";
+    empty.innerHTML="<span></span><button type=\"button\"></button>";
+    $("button",empty).addEventListener("click",function(){mediaFilter="all";renderMediaFilter()});
+    $(".media-grid").appendChild(empty);
+  }
+  var emptyLabel=$("span",empty),viewAll=$("button",empty);
+  if(mediaFilter==="downloaded")emptyLabel.textContent=localize("还没有已下载的录像","No downloaded recordings yet");
+  else if(mediaFilter==="today")emptyLabel.textContent=localize("今天没有录像","No recordings today");
+  else emptyLabel.textContent=localize("暂无录像","No recordings yet");
+  viewAll.textContent=localize("查看全部","View all");viewAll.hidden=mediaFilter==="all";
   empty.hidden=visible!==0;
   $(".media-count").textContent=localize(visible+" 个项目",visible+" item"+(visible===1?"":"s"));
 }
@@ -2887,7 +2946,7 @@ function startDownload(btn){
     state.downloading=true;setModal("downloadModal",true);$("#downloadBar").style.width="12%";$("#downloadPercent").textContent="12%";$("#downloadTitle").textContent=localize("正在从 Manta 下载","Downloading from Manta");$("#cancelDownload").disabled=true;
     fetch(item.relativeDownloadUrl||item.downloadUrl).then(function(response){if(!response.ok)throw new Error("HTTP "+response.status);return response.blob()}).then(function(blob){
       var url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=item.name||"manta-recording.mp4";document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(url)},30000);
-      state.downloading=false;$("#downloadBar").style.width="100%";$("#downloadPercent").textContent="100%";$("#downloadSize").textContent=recordingSize(blob.size);$("#downloadTitle").textContent=localize("下载完成","Download complete");$("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("完成","Done");btn.textContent=localize("已下载","Downloaded");btn.classList.add("downloaded");card.dataset.downloaded="true";renderMediaFilter();
+      state.downloading=false;$("#downloadBar").style.width="100%";$("#downloadPercent").textContent="100%";$("#downloadSize").textContent=recordingSize(blob.size);$("#downloadTitle").textContent=localize("下载完成","Download complete");$("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("完成","Done");rememberDownloadedCard(card,"live");
     }).catch(function(error){state.downloading=false;$("#downloadTitle").textContent=localize("下载失败","Download failed");$("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("关闭","Close");showToast(error.message||"录像下载失败","Recording download failed")});
     return;
   }
@@ -2907,9 +2966,7 @@ function startDownload(btn){
       clearInterval(downloadTimer);state.downloading=false;
       $("#downloadTitle").textContent=localize("下载完成","Download complete");
       $("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("完成","Done");
-      btn.textContent=localize("保存到相册","Save to Photos");btn.classList.add("downloaded");
-      var card=btn.closest(".media-card");if(card)card.dataset.downloaded="true";
-      renderMediaFilter();
+      var card=btn.closest(".media-card");if(card)rememberDownloadedCard(card,"mock");
       $("#mediaBadge").hidden=false;
       addLog({level:"INFO",source:"MEDIA",message:"录像已保存到 App 素材库",messageEn:"Recording saved to the app media library",category:"system"});
     }
@@ -3133,7 +3190,7 @@ else{if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal 
   $$("[data-media-filter]").forEach(function(button){button.addEventListener("click",function(){mediaFilter=button.dataset.mediaFilter;renderMediaFilter()})});
   $(".media-grid").addEventListener("click",function(event){
     var playButton=event.target.closest(".media-play-btn");if(playButton){selectMediaCard(playButton.closest(".media-card"),true);return}
-    var downloadButton=event.target.closest(".media-download-btn");if(downloadButton){if(downloadButton.classList.contains("downloaded"))showToast("将由原生 App 请求相册权限后保存","The native app will request Photos access before saving");else startDownload(downloadButton)}
+    var downloadButton=event.target.closest(".media-download-btn");if(downloadButton){if(state.transportMode==="live"||!downloadButton.classList.contains("downloaded"))startDownload(downloadButton);else showToast("演示素材已保存到 App 素材库","Demo recording is already saved in the app library")}
   });
 $("#imuCalibrationEmergency").addEventListener("click",function(){
 finishImuCalibration(false,localize("用户在校准期间执行了紧急停止。","Emergency stop was executed during calibration."));
@@ -3147,7 +3204,7 @@ setEmergency(true);setModal("imuCalibrationModal",false);
   document.addEventListener("keydown",function(e){if(e.key==="Escape"){if(relativeRadarHome)setRadarExpanded(false);toggleDrawer($("#toolDrawer"),false);toggleDrawer($("#demoConsole"),false)}});
 }
 function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messageEn:"Manta App Preview started",category:"system"}, {source:"BLE",message:"近距离发现模块待机",messageEn:"Nearby discovery is standing by",category:"hardware"}, {source:"PIXHAWK",message:"等待设备连接",messageEn:"Waiting for device connection",category:"hardware"}, {source:"GIMBAL",message:"测试视频已载入",messageEn:"Test video loaded",category:"hardware"} ].forEach(addLog) }
-installEvents();installJoystick();installArmControl();seedLogs();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};
+installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};
 })()
 </script>
 <script type="module" src="js/uwb-vision-panel.js?v=20261118-follow"></script>
