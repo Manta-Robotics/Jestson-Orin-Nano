@@ -744,17 +744,18 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
                   <button class="tracking-method-btn" type="button" data-tracking-method="neural" role="radio" aria-checked="false"><strong>神经网络</strong><small>SMARTUSV PPO</small></button>
                 </div>
               </div>
-              <div class="drive-speed-readout"><span>当前速度</span><strong id="driveSpeedValue">0.0<small>m/s</small></strong></div>
-              <div class="motor-status-row">
-                <div class="motor-status-card" id="leftMotorCard"><header><i class="motor-link-dot"></i><span id="leftMotorLabel">左电机</span></header><strong id="leftMotorPwm">-- μs</strong><small>输出 PWM · <b id="leftMotor">--</b></small></div>
-                <div class="motor-status-card" id="rightMotorCard"><header><i class="motor-link-dot"></i><span id="rightMotorLabel">右电机</span></header><strong id="rightMotorPwm">-- μs</strong><small>输出 PWM · <b id="rightMotor">--</b></small></div>
-              </div>
               <div class="arm-control">
                 <div class="arm-control-head"><span>推进状态</span><strong id="armStateLabel">已解除武装</strong></div>
                 <div class="arm-slider" id="armSlider" role="slider" tabindex="0" aria-label="滑动武装推进电机" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                   <span class="arm-slider-fill"></span><span class="arm-slider-label" id="armSwitchText">滑动武装</span><span class="arm-slider-thumb">››</span>
                 </div>
+                <small class="arm-control-hint" id="armControlHint">先滑动武装，再拖动摇杆</small>
                 <button class="disarm-button" id="disarmButton" type="button" hidden>解除武装</button>
+              </div>
+              <div class="drive-speed-readout"><span>当前速度</span><strong id="driveSpeedValue">0.0<small>m/s</small></strong></div>
+              <div class="motor-status-row">
+                <div class="motor-status-card" id="leftMotorCard"><header><i class="motor-link-dot"></i><span id="leftMotorLabel">左电机</span></header><strong id="leftMotorPwm">-- μs</strong><small>输出 PWM · <b id="leftMotor">--</b></small></div>
+                <div class="motor-status-card" id="rightMotorCard"><header><i class="motor-link-dot"></i><span id="rightMotorLabel">右电机</span></header><strong id="rightMotorPwm">-- μs</strong><small>输出 PWM · <b id="rightMotor">--</b></small></div>
               </div>
             </div>
           </div>
@@ -1035,6 +1036,7 @@ var $=function(s,r){return(r||document).querySelector(s)};
 var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
 var shell=$("#appShell");
 var isLocalPreview=location.protocol==="file:"||/^(4173|4175)$/.test(location.port);
+var autoConnectMockPreview=isLocalPreview&&new URLSearchParams(location.search).get("demo")==="1";
 var state={view:"device",connected:false,boardOnline:false,pixhawkOnline:false,imuOnline:false,motorsOnline:false,motorLinks:{left:{online:false,outputOnline:false,status:"offline"},right:{online:false,outputOnline:false,status:"offline"}},gimbalOnline:false,gimbalOutputAvailable:false,gimbalLinkStatus:"offline",controlLink:false,connection:"idle",transportMode:isLocalPreview?"mock":"live",layout:"standard",language:"zh",theme:"dark",driveMode:"manual",armed:false,flightMode:"MANUAL",latency:18,speed:0,temperature:46,attitude:{roll:1.2,pitch:-0.6,yaw:184},uwb:{online:false,fresh:false,distanceM:null,azimuthDeg:null,elevationDeg:null},ekf:{healthy:false,updatedAt:null},uwbFollow:{active:false,status:"idle",reason:"not_started",trackingMethod:"traditional",desiredSpeedMps:0},vector:{x:0,y:0},recording:false,recordingSince:0,videoLost:false,gimbalFault:false,emergency:false,downloading:false,logFilter:"all",osdEnabled:true,gimbalMode:"click",trackingActive:false,trackMode:"face",runningTrackMode:"face",trackStatus:{locked:false,status:"idle",message:"idle"},trackTarget:null,clickMarker:null,gps:{satellites:0,hdop:null,fixType:0,estimated:true},discoveredDevices:[],selectedDevice:null,calibrating:false,calibrationStarted:false,calibrationStepCode:null,calibrationStatus:"intro",calibrationConfirmed:0,calibrationProgress:0,calibrationResult:null,calibrationResultMessage:""};
 var logEntries=[];
 var seenAlertLogKeys={};
@@ -1422,6 +1424,14 @@ function uwbFollowIsRequested(){
   var follow=state.uwbFollow||{};
   return Boolean(follow.active||follow.followRequested||follow.autoResumePending)||uwbFollowIsStarting();
 }
+function joystickAvailabilityHint(){
+  if(!state.connected)return localize("连接 Manta 后可武装","Connect to Manta to arm propulsion");
+  if(!state.controlLink)return localize("等待控制链路","Waiting for the control link");
+  if(state.calibrating)return localize("校准结束后可武装","Arm after calibration finishes");
+  if(state.driveModeSwitching)return localize("正在切换驾驶模式","Switching drive mode");
+  if(state.disarmPending||state.emergency)return localize("推进已停止","Propulsion stopped");
+  return state.armed?localize("拖动摇杆，松开即停止","Drag to steer; release to stop"):localize("先滑动武装，再拖动摇杆","Slide to arm, then drag the joystick");
+}
 
 function renderDriveMode(){
   var automatic=state.driveMode==="auto",joystick=$("#joystick"),followControl=$("#driveFollowControl"),methodControl=$("#trackingMethodControl");
@@ -1436,7 +1446,9 @@ function renderDriveMode(){
   $("#driveSectionTitle").textContent=automatic?localize("自主跟随","Autonomous follow"):localize("移动控制","Drive control");
   $("#driveModeLabel").textContent=automatic?localize("船体","Vessel"):localize("双桨推进","DUAL THRUST");
   if(!automatic)$("#driveOutput").textContent="X "+Number(state.vector.x||0).toFixed(2)+" · Y "+Number(state.vector.y||0).toFixed(2);
-  joystick.setAttribute("aria-disabled",String(automatic||state.driveModeSwitching||!state.connected||!state.controlLink||!state.armed||state.calibrating||state.emergency||state.disarmPending));
+  var joystickDisabled=Boolean(automatic||state.driveModeSwitching||!state.connected||!state.controlLink||!state.armed||state.calibrating||state.emergency||state.disarmPending);
+  joystick.setAttribute("aria-disabled",String(joystickDisabled));
+  joystick.setAttribute("aria-description",joystickAvailabilityHint());
 }
 
 var driveModeGeneration=0;
@@ -2168,7 +2180,7 @@ function renderDevicePicker(){
   }).join("");
 }
 
-function selectDiscoveredDevice(index){
+function selectDiscoveredDevice(index,skipPairingDialog){
   var device=state.discoveredDevices[index];if(!device)return;
   state.selectedDevice=device;state.connection="pairing";renderConnection();
   var identity=(device.name||"MANTA")+" · "+(device.model||"MANTA")+" "+(device.serial||"----");
@@ -2176,10 +2188,10 @@ function selectDiscoveredDevice(index){
   $("#pairingSessionNotice").hidden=true;
   $("#controlDeviceName").textContent=device.name||"MANTA";
   $("#controlDeviceSerial").textContent=(device.model||"MANTA")+" · "+(device.serial||"----");
-  setModal("devicePickerModal",false);setModal("pairingModal",true);
+  setModal("devicePickerModal",false);setModal("pairingModal",!skipPairingDialog);
   $$("#pinInputs input").forEach(function(input){input.value=""});validatePin();
   $("#pairButton").textContent=localize("验证并连接","Verify and Connect");
-  setTimeout(function(){var first=$("#pinInputs input");if(first)first.focus()},80);
+  if(!skipPairingDialog)setTimeout(function(){var first=$("#pinInputs input");if(first)first.focus()},80);
 }
 
 function startConnection(){
@@ -2190,7 +2202,12 @@ function startConnection(){
   var discovery=activeTransport?activeTransport.discover():Promise.reject(new Error("通信模块未加载"));
   discovery.then(function(devices){
     devices=Array.isArray(devices)?devices:[];if(!devices.length)throw new Error(localize("附近没有发现 Manta","No nearby Manta found"));
-    state.discoveredDevices=devices;state.connection="selecting";renderConnection();renderDevicePicker();setModal("devicePickerModal",true);
+    state.discoveredDevices=devices;state.connection="selecting";renderConnection();renderDevicePicker();
+    if(autoConnectMockPreview&&state.transportMode==="mock"){
+      selectDiscoveredDevice(0,true);
+      $$("#pinInputs input").forEach(function(input,index){input.value="240724"[index]});
+      completePairing();
+    }else setModal("devicePickerModal",true);
     setDiscoveryStatus(localize("发现 "+devices.length+" 台","Found "+devices.length),true);
     devices.forEach(function(device){addLog({level:"INFO",source:"BLE",message:"发现 "+(device.name||"MANTA")+" · "+(device.model||"MANTA")+" "+(device.serial||"----"),messageEn:"Discovered "+(device.name||"MANTA")+" · "+(device.model||"MANTA")+" "+(device.serial||"----"),category:"hardware"})});
     btn.disabled=false;$("span",btn).textContent=localize("搜索 Manta","Find Manta");
@@ -2216,7 +2233,7 @@ function completePairing(){
     if(readOnly)window.MantaExperimentPanel?.open();
     showToast(state.pixhawkOnline?localize("Manta 已连接，互联网保持在线","Manta connected. Internet remains online."):localize("已连接 Manta 主机，等待 Pixhawk、IMU 与电机上线","Manta host connected; waiting for Pixhawk, IMU, and motors"));
     addLog(state.pixhawkOnline?{level:"INFO",source:"APP",message:pageCanControl()?"控制权已授予本机":"已连接，当前页面为只读",messageEn:pageCanControl()?"Control granted to this device":"Connected in read-only mode",category:"system"}:{level:"WARNING",source:"APP",message:"已建立板端会话，控制保持锁定直到 Pixhawk 上线",messageEn:"Board session established; control remains locked until Pixhawk is online",category:"hardware"});
-  }).catch(function(error){state.connection="pairing";renderConnection();showToast(error.message||"配对码不正确","Incorrect pairing code");btn.textContent=localize("验证并连接","Verify and Connect");validatePin()});
+  }).catch(function(error){state.connection="pairing";renderConnection();if(autoConnectMockPreview&&state.transportMode==="mock")setModal("pairingModal",true);showToast(error.message||"配对码不正确","Incorrect pairing code");btn.textContent=localize("验证并连接","Verify and Connect");validatePin()});
 }
 
 function disconnect(){
@@ -2288,6 +2305,7 @@ function installJoystick(){
   function reset(){
     var pointer=activePointer,wasActive=pointer!==null||Math.hypot(state.vector.x,state.vector.y)>0;
     activePointer=null;origin=null;state.vector={x:0,y:0};
+    root.classList.remove("dragging");
     if(pointer!==null&&root.hasPointerCapture(pointer))root.releasePointerCapture(pointer);
     if(wasActive){var activeTransport=ensureTransport();if(activeTransport)activeTransport.drive(state.vector);}
     stick.style.transform="translate(-50%, -50%)";
@@ -2301,7 +2319,7 @@ function installJoystick(){
     var rect=root.getBoundingClientRect(),thumb=stick.getBoundingClientRect();
     origin={x:rect.left+rect.width/2,y:rect.top+rect.height/2,
       radius:Math.max(1,(Math.min(rect.width,rect.height)-Math.max(thumb.width,thumb.height))/2)};
-    activePointer=e.pointerId;root.setPointerCapture(activePointer);update(e.clientX,e.clientY);
+    activePointer=e.pointerId;root.setPointerCapture(activePointer);root.classList.add("dragging");update(e.clientX,e.clientY);
   },{passive:false});
   root.addEventListener("pointermove",function(e){
     if(e.pointerId!==activePointer)return;
@@ -2368,12 +2386,14 @@ function setArmSliderProgress(slider,progress,animate){
 }
 
 function renderArmControl(){
-  var slider=$("#armSlider"),button=$("#disarmButton");
+  var slider=$("#armSlider"),button=$("#disarmButton"),hint=$("#armControlHint");
   if(!slider||!button)return;
   slider.hidden=state.armed||state.driveMode==="auto";
   slider.setAttribute("aria-disabled",String(!state.connected||!state.controlLink||state.calibrating||state.driveModeSwitching||armRequestPending||state.disarmPending));
   if(!slider.classList.contains("dragging"))setArmSliderProgress(slider,0,true);
   button.hidden=!state.armed;
+  hint.hidden=state.armed||state.driveMode==="auto";
+  hint.textContent=joystickAvailabilityHint();
   $("#armStateLabel").textContent=state.disarmPending?localize("正在解除武装","Disarming"):state.armed?localize("已武装","Armed"):localize("已解除武装","Disarmed");
   $("#armSwitchText").textContent=localize("滑动武装","Slide to arm");
 }
@@ -3231,7 +3251,7 @@ setEmergency(true);setModal("imuCalibrationModal",false);
   });
 }
 function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messageEn:"Manta App Preview started",category:"system"}, {source:"BLE",message:"近距离发现模块待机",messageEn:"Nearby discovery is standing by",category:"hardware"}, {source:"PIXHAWK",message:"等待设备连接",messageEn:"Waiting for device connection",category:"hardware"}, {source:"GIMBAL",message:"测试视频已载入",messageEn:"Test video loaded",category:"hardware"} ].forEach(addLog) }
-installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};
+installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};if(autoConnectMockPreview&&state.transportMode==="mock")startConnection();
 })()
 </script>
 <script type="module" src="js/uwb-vision-panel.js?v=20261118-follow"></script>

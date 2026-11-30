@@ -16,6 +16,30 @@
 .drive-follow-switch { background: var(--ice-dim); }
 .drive-follow-switch.active { background: var(--green-dim); }
 .drive-follow-switch.busy { background: var(--orange-dim); }
+.arm-control-hint {
+  display: block;
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.arm-control-hint[hidden] { display: none; }
+.arm-control { width: 100%; max-width: 220px; }
+.arm-slider, .disarm-button { width: 100%; min-height: 44px; height: 44px; }
+.arm-slider-thumb { width: 36px; height: 36px; }
+.arm-slider-fill { width: calc(var(--arm-x) + 42px); }
+.arm-slider-label { inset: 0 8px 0 44px; font-size: 11px; }
+.arm-slider:focus-visible, .joystick-wrap:focus-visible, .disarm-button:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 3px;
+}
+.joystick-wrap.dragging .joystick-stick {
+  transition: none;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .36), 0 0 0 3px var(--ice-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .arm-slider-thumb, .joystick-stick { transition: none; }
+  .disarm-button { animation: none; }
+}
 .media-thumb, .media-thumb video { background: #0d1722; color-scheme: dark; }
 .media-play-btn {
   background: rgba(5, 12, 18, .82);
