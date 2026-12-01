@@ -16,6 +16,21 @@
 .drive-follow-switch { background: var(--ice-dim); }
 .drive-follow-switch.active { background: var(--green-dim); }
 .drive-follow-switch.busy { background: var(--orange-dim); }
+.gimbal-mode-btn { flex: 0 0 auto; white-space: nowrap; }
+.gimbal-mode-btn .model-pending-label {
+  display: block;
+  margin-top: 2px;
+  color: var(--orange);
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.1;
+}
+.gimbal-mode-btn .model-pending-label[hidden] { display: none; }
+@media (orientation: landscape) and (max-width: 1366px) {
+  .gimbal-modes { scrollbar-width: thin; scrollbar-color: var(--ice) transparent; }
+  .gimbal-modes::-webkit-scrollbar { display: block; height: 4px; }
+  .gimbal-modes::-webkit-scrollbar-thumb { background: var(--ice); border-radius: 4px; }
+}
 .arm-control-hint {
   display: block;
   color: var(--t2);

@@ -2149,6 +2149,10 @@ body[data-page="gimbal"] .shell-header {
 .gimbal-mode-tabs {
     flex: 1 1 auto;
     min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(126, 217, 165, 0.8) transparent;
     padding: 3px;
     border-radius: 8px;
     border-color: rgba(255, 255, 255, 0.10);
@@ -2156,11 +2160,33 @@ body[data-page="gimbal"] .shell-header {
 }
 
 .gimbal-mode-tabs button {
-    min-height: 34px;
+    flex: 0 0 auto;
+    min-height: 44px;
     border-radius: 6px;
     color: rgba(226, 232, 238, 0.62);
     font-size: 12px;
     letter-spacing: 0;
+    white-space: nowrap;
+}
+
+.gimbal-mode-tabs .model-pending-label {
+    display: block;
+    margin-top: 2px;
+    color: #e8ac6b;
+    font-size: 10px;
+    line-height: 1.1;
+    letter-spacing: 0;
+}
+
+.gimbal-mode-tabs .model-pending-label[hidden] { display: none; }
+
+.gimbal-mode-tabs button:focus-visible {
+    outline: 2px solid #7ed9a5;
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .gimbal-mode-tabs button { transition: none; }
 }
 
 .gimbal-mode-tabs button.active {
@@ -2471,8 +2497,10 @@ body[data-page="gimbal"] .shell-header {
 
     .gimbal-mode-tabs {
         display: grid;
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        overflow-x: visible;
     }
+    .gimbal-mode-tabs button { min-width: 0; }
 }
 
 .video-grid {

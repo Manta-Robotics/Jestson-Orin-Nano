@@ -70,6 +70,7 @@ import {
 } from './gimbal_link_health.js';
 import { limitOutgoingGimbalFrame } from './gimbal_frame_limits.js';
 import { trackerControlPixels } from './gimbal_geometry.js';
+import { gimbalTrackLostMessage as lostMessageForTrackMode, gimbalTrackModeAvailability, gimbalTrackModeCapabilities } from './gimbal_track_modes.js';
 import { SiyiGimbal, decodeSiyiPackets } from './siyi_gimbal.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -546,7 +547,7 @@ const gimbalState = {
   linkStatus: 'offline',
   protocol: GIMBAL_PROTOCOL,
   model: String(gimbalConfig.model || 'ZTD095'),
-  capabilities: { osd: !IS_SIYI, laserRange: !IS_SIYI, cameraDetector: !IS_SIYI, cameraSdRecording: !IS_SIYI },
+  capabilities: { osd: !IS_SIYI, laserRange: !IS_SIYI, cameraDetector: !IS_SIYI, cameraSdRecording: !IS_SIYI, trackModes: gimbalTrackModeCapabilities() },
   videoMirrorX: gimbalVideoConfig.mirror_x !== false,
   controlGeometry: { width: GIMBAL_CALIB_WIDTH, height: GIMBAL_CALIB_HEIGHT },
   transport: GIMBAL_CONTROL_TRANSPORT,
@@ -3083,15 +3084,8 @@ function cleanupStaleGimbalTrackWorkers(reason = 'cleanup') {
   }
 }
 
-function normalizeGimbalTrackMode(value) {
-  const mode = String(value || '').trim().toLowerCase();
-  if (mode === 'beacon' || mode === 'uwb') return 'beacon';
-  return mode === 'swimmer' ? 'swimmer' : 'face';
-}
-
 function gimbalTrackLostMessage(mode = gimbalState.trackMode) {
-  if (normalizeGimbalTrackMode(mode) === 'beacon') return 'UWB signal stale';
-  return normalizeGimbalTrackMode(mode) === 'swimmer' ? 'can not find swimmer' : 'CAN NOT FIND FACE';
+  return lostMessageForTrackMode(mode);
 }
 
 function startGimbalBeaconTracking() {
@@ -3138,8 +3132,14 @@ function startGimbalBeaconTracking() {
 }
 
 function startGimbalTracking(options = {}) {
+  const availability = gimbalTrackModeAvailability(options.mode || options.detectorMode || options.target);
+  if (!availability.ok) return availability;
   if (isBeaconCalibrationActive()) return beaconCalibrationTrackingConflict();
-  const requestedMode = normalizeGimbalTrackMode(options.mode || options.detectorMode || options.target);
+  const requestedMode = availability.mode;
+  // Add new worker branches here when their model interfaces are supplied.
+  if (requestedMode !== 'face' && requestedMode !== 'swimmer' && requestedMode !== 'beacon') {
+    return { ok: false, statusCode: 409, code: 'GIMBAL_MODEL_NOT_CONFIGURED', error: '云台跟踪模型待接入' };
+  }
   if (requestedMode === 'beacon') return startGimbalBeaconTracking();
   const warmOnly = requestedMode === 'face' && Boolean(options.warmOnly);
   if (isGimbalTrackingActive()) {
@@ -3218,7 +3218,7 @@ function startGimbalTracking(options = {}) {
       '--deadzone-beta', String(swimmer.deadzone_beta ?? 0.15),
       '--center-median-window', String(swimmer.center_median_window ?? 11)
     ];
-  } else {
+  } else if (requestedMode === 'face') {
     const face = gimbalConfig.face || {};
     detector = String(face.detector || 'yolo_face').trim().toLowerCase();
     source = String(face.source || sharedSource);
@@ -5883,7 +5883,11 @@ app.post('/api/gimbal/click', (req, res) => {
 
 app.post('/api/gimbal/track/start', (req, res) => {
   const body = req.body || {};
-  const mode = body.mode || body.target || body.detectorMode;
+  const availability = gimbalTrackModeAvailability(body.mode || body.target || body.detectorMode);
+  if (!availability.ok) {
+    return res.status(availability.statusCode).json({ success: false, code: availability.code, message: availability.error, state: gimbalState });
+  }
+  const mode = availability.mode;
   if (body.followFusion === true) {
     if (mode !== 'swimmer' || uwbVisionService.followSource !== 'uwb+vision') {
       return res.status(409).json({ success: false, message: '请先在自主跟随中选择 UWB＋视觉融合' });

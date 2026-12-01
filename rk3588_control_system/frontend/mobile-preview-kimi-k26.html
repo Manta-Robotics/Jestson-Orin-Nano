@@ -661,6 +661,8 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
                 <button class="gimbal-mode-btn active" type="button" data-gimbal-mode="click">点击居中</button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="face">人脸跟踪</button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swimmer">泳者跟踪</button>
+                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swim_cap"><span>泳帽跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
+                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="vessel"><span>船体跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="beacon">UWB 信标</button>
               </div>
               <div class="gimbal-actions">
@@ -1042,7 +1044,7 @@ var logEntries=[];
 var seenAlertLogKeys={};
 var recordingBusy=false,recordingRevision=-1,recordingInstance=null,boardShutdownBusy=false;
 var toastTimer,recordTimerHandle,downloadTimer,telemetryTimer,mediaSeeking=false,mediaFilter="all";
-var transport=null,liveRecordings=[],gimbalModeBusy=false,beaconCalibration=null,beaconCalibrationBusy=false,gimbalWebrtcReader=null,gimbalWebrtcFallbackTimer=null,gimbalMjpegRetryTimer=null,gimbalWebrtcFallbackLogged=false,gimbalStreamGeneration=0,gimbalVideoStatus="offline",gimbalVideoTransport="";
+var transport=null,liveRecordings=[],gimbalModeBusy=false,gimbalTrackModes=null,beaconCalibration=null,beaconCalibrationBusy=false,gimbalWebrtcReader=null,gimbalWebrtcFallbackTimer=null,gimbalMjpegRetryTimer=null,gimbalWebrtcFallbackLogged=false,gimbalStreamGeneration=0,gimbalVideoStatus="offline",gimbalVideoTransport="";
 var offlineMap=null,mapInitStarted=false,mapProvider="offline-satellite",mapSourceLabel="板载深圳离线卫星图 · GPS：Pixhawk",mapSourceLabelEn="Offline Shenzhen satellite · GPS: Pixhawk",lastGpsSourceTimestamp=0,lastGpsReceivedAt=0;
 
 // Telemetry may arrive at 100 Hz; paint the latest state at most 20 Hz.
@@ -1067,6 +1069,7 @@ function pageCanControl(){return state.transportMode!=="live"||Boolean(transport
 function ensureTransport(){
   if(transport&&transport.mode===state.transportMode)return transport;
   if(transport)transport.disconnect().catch(function(){});
+  gimbalTrackModes=null;
   if(!window.MantaAppTransport)return null;
   transport=window.MantaAppTransport.create(state.transportMode);
   window.MantaExperimentPanel?.bind(transport);
@@ -1112,7 +1115,7 @@ function ensureTransport(){
   transport.on("gimbalState",function(payload){applyGimbalState(payload||{});renderHardwareStatus()});
   transport.on("gimbalTarget",function(payload){
     if(!payload||state.gimbalMode==="click")return;
-    var targetMode=payload.mode==="beacon"?"beacon":payload.mode==="swimmer"?"swimmer":payload.mode==="face"?"face":state.trackMode;
+    var targetMode=["beacon","swimmer","face","swim_cap","vessel"].includes(payload.mode)?payload.mode:state.trackMode;
     state.clickMarker=null;state.trackTarget=payload;state.runningTrackMode=targetMode;state.trackMode=targetMode;state.gimbalMode=targetMode;state.trackStatus={locked:true,status:payload.status||"track",message:payload.message||"LOCKED",mode:targetMode};renderTrackingMode();
   });
   transport.on("gimbalTrackStatus",function(payload){
@@ -1141,7 +1144,7 @@ var STATIC_EN={
 "滑动武装推进电机":"Slide to arm propulsion","推进已武装":"Propulsion armed","推进已解除武装，电机输出已归零":"Propulsion disarmed. Motor output is zero.","请先武装推进电机":"Arm propulsion first",
 "影像信号中断":"Video signal lost","控制链路仍然在线，请谨慎移动":"Control link remains online. Move with caution.",
 "云台保护已触发":"Gimbal protection active","检测到云台电机异常，所有云台功能已停止":"A gimbal motor fault was detected. All gimbal functions are stopped.","查看诊断报告":"View diagnostic report",
-"点击居中":"Click center","人脸跟踪":"Face track","泳者跟踪":"Swimmer track",
+"点击居中":"Click center","人脸跟踪":"Face track","泳者跟踪":"Swimmer track","泳帽跟踪":"Swim cap track","船体跟踪":"Vessel track","模型待接入":"Model pending",
 "输出日志":"Output log","全部":"All","指令":"Commands","硬件":"Hardware","上位机":"Host","下位机":"Controller","电机":"Motors","云台":"Gimbal",
 "GPS 状态":"GPS status","等待设备连接":"Waiting for device","0 颗卫星":"0 satellites",
 "地图来源：MANTA 演示矢量 · 非导航地图":"Map source: MANTA demo vectors · Not for navigation",
@@ -1405,14 +1408,32 @@ function translateStaticUi(lang){
   $$("#primaryNav [data-nav]").forEach(function(button){var label=$("span",button);if(label)label.textContent=navLabels[button.dataset.nav]||label.textContent});
 }
 
+function gimbalModeAvailable(mode){
+  return mode!=="swim_cap"&&mode!=="vessel"||state.transportMode==="mock"||Boolean(gimbalTrackModes&&gimbalTrackModes[mode]===true);
+}
+function gimbalModePendingMessage(mode){
+  return mode==="swim_cap"?localize("泳帽跟踪模型待接入","Swim cap tracking model pending"):localize("船体跟踪模型待接入","Vessel tracking model pending");
+}
+function gimbalModeLabel(mode){
+  var labels={face:localize("人脸","FACE"),swimmer:localize("泳者","SWIMMER"),swim_cap:localize("泳帽","SWIM CAP"),vessel:localize("船体","VESSEL")};
+  return labels[mode]||localize("目标","TARGET");
+}
+function gimbalModeActionLabel(mode){
+  var labels={face:localize("人脸跟踪","Face tracking"),swimmer:localize("泳者跟踪","Swimmer tracking"),swim_cap:localize("泳帽跟踪","Swim cap tracking"),vessel:localize("船体跟踪","Vessel tracking"),beacon:localize("UWB 信标跟踪","UWB beacon tracking")};
+  return labels[mode]||localize("点击居中","Click center");
+}
+function gimbalLostMessage(mode){
+  var labels={face:"CAN NOT FIND FACE",swimmer:"can not find swimmer",swim_cap:"CAN NOT FIND SWIM CAP",vessel:"CAN NOT FIND VESSEL"};
+  return labels[mode]||"TARGET UNAVAILABLE";
+}
 function renderTrackingMode(){
   var mode=state.gimbalMode;
-  $$("[data-gimbal-mode]").forEach(function(button){var active=button.dataset.gimbalMode===mode;button.classList.toggle("active",active);button.setAttribute("aria-pressed",String(active))});
+  $$("[data-gimbal-mode]").forEach(function(button){var requested=button.dataset.gimbalMode,active=requested===mode,pending=!gimbalModeAvailable(requested),badge=$(".model-pending-label",button);button.classList.toggle("active",active);button.classList.toggle("model-pending",pending);button.setAttribute("aria-pressed",String(active));if(badge)badge.hidden=!pending;if(pending){button.title=gimbalModePendingMessage(requested);button.setAttribute("aria-description",button.title)}else if(badge){button.removeAttribute("title");button.removeAttribute("aria-description")}});
   $("#trackingReticle").hidden=true;
   $(".video-feed").classList.toggle("click-target-mode",mode==="click");
   $("#gimbalBeaconCalibration").hidden=mode!=="beacon";
   drawGimbalOverlay();
-  if(mode!=="click")$("#trackingLabel").textContent=mode==="beacon"?localize((state.trackStatus||{}).message||"UWB 信标","UWB BEACON"):mode==="face"?localize("人脸","FACE"):localize("泳者","SWIMMER");
+  if(mode!=="click")$("#trackingLabel").textContent=mode==="beacon"?localize((state.trackStatus||{}).message||"UWB 信标","UWB BEACON"):gimbalModeLabel(mode);
 }
 
 function uwbFollowIsStarting(){
@@ -1674,9 +1695,10 @@ function applyGimbalState(payload){
   if(Number.isFinite(geometry.width)&&geometry.width>0)state.gimbalControlWidth=geometry.width;
   if(Number.isFinite(geometry.height)&&geometry.height>0)state.gimbalControlHeight=geometry.height;
   state.gimbalOsdSupported=!payload.capabilities||payload.capabilities.osd!==false;
+  if(payload.capabilities&&payload.capabilities.trackModes)gimbalTrackModes=payload.capabilities.trackModes;
   state.gimbalOnline=Boolean(payload.connected);state.gimbalOutputAvailable=Boolean(payload.portOpen||payload.connected);state.gimbalLinkStatus=String(payload.linkStatus||(!state.gimbalOutputAvailable?"offline":"ready"));state.trackingActive=Boolean(payload.trackingActive);
   if(state.gimbalLinkStatus==="command_timeout"&&previousLinkStatus!=="command_timeout")showToast(payload.lastError||"云台命令无响应，请检查云台供电和串口接线","The gimbal did not respond to the command. Check power and serial wiring.");
-  if(payload.trackMode==="face"||payload.trackMode==="swimmer"||payload.trackMode==="beacon"){state.runningTrackMode=payload.trackMode;if(state.trackingActive||state.gimbalMode==="click")state.trackMode=payload.trackMode}
+  if(["face","swimmer","swim_cap","vessel","beacon"].includes(payload.trackMode)){state.runningTrackMode=payload.trackMode;if(state.trackingActive||state.gimbalMode==="click")state.trackMode=payload.trackMode}
   if(state.trackingActive){state.gimbalMode=state.trackMode;state.clickMarker=null}
   if(payload.trackStatus){state.trackStatus=payload.trackStatus;if(!payload.trackStatus.locked)state.trackTarget=null}
   if(payload.lastTarget&&payload.lastTarget.locked&&state.trackingActive)state.trackTarget=payload.lastTarget;
@@ -1701,7 +1723,7 @@ function drawGimbalOverlay(){
     var sourceX=Number(target.x||0),displayX=sourceX,tx=targetMap.offsetX+(displayX/Math.max(fw,1))*(fw*targetMap.scale),ty=targetMap.offsetY+(Number(target.y||0)/Math.max(fh,1))*(fh*targetMap.scale),bw=Math.max(48,(Number(target.w||120)/Math.max(fw,1))*(fw*targetMap.scale)),bh=Math.max(48,(Number(target.h||120)/Math.max(fh,1))*(fh*targetMap.scale)),sx=Math.max(4,Math.min(targetMap.width-bw-4,tx-bw/2)),sy=Math.max(4,Math.min(targetMap.height-bh-4,ty-bh/2));
     var c=Math.max(14,Math.min(34,bw*.28,bh*.28));ctx.strokeStyle="#55e6a5";ctx.lineWidth=2;ctx.beginPath();[[sx,sy,1,1],[sx+bw,sy,-1,1],[sx,sy+bh,1,-1],[sx+bw,sy+bh,-1,-1]].forEach(function(p){ctx.moveTo(p[0]+p[2]*c,p[1]);ctx.lineTo(p[0],p[1]);ctx.lineTo(p[0],p[1]+p[3]*c)});ctx.stroke();return;
   }
-  ctx.font="600 10px system-ui";var label=String(status.message||(state.trackMode==="swimmer"?"can not find swimmer":"CAN NOT FIND FACE")).toUpperCase(),tw=ctx.measureText(label).width+20;ctx.fillStyle="rgba(6,16,23,.72)";ctx.fillRect((map.width-tw)/2,14,tw,26);ctx.fillStyle="#ffbd66";ctx.fillText(label,(map.width-tw)/2+10,31);
+  ctx.font="600 10px system-ui";var label=String(status.message||gimbalLostMessage(state.trackMode)).toUpperCase(),tw=ctx.measureText(label).width+20;ctx.fillStyle="rgba(6,16,23,.72)";ctx.fillRect((map.width-tw)/2,14,tw,26);ctx.fillStyle="#ffbd66";ctx.fillText(label,(map.width-tw)/2+10,31);
 }
 
 function isGimbalVideoInterrupted(){
@@ -2245,8 +2267,9 @@ function disconnect(){
   state.connected=false;state.boardOnline=false;state.pixhawkOnline=false;state.imuOnline=false;state.motorsOnline=false;state.gimbalOnline=false;state.gimbalOutputAvailable=false;state.gimbalLinkStatus="offline";state.controlLink=false;state.connection="idle";state.speed=0;
   state.driveMode="manual";if(activeTransport&&activeTransport.setDriveEnabled)activeTransport.setDriveEnabled(true);
   state.videoLost=false;state.gimbalFault=false;state.emergency=false;state.armed=false;state.discoveredDevices=[];state.selectedDevice=null;
+  gimbalTrackModes=null;
   if(state.calibrationStarted||state.calibrating)finishImuCalibration(false,localize("设备已断开，无法确认校准结果。","The device disconnected before calibration could be confirmed."));
-  stopRecording(false);renderConnection();renderTelemetry();
+  stopRecording(false);renderConnection();renderTelemetry();renderTrackingMode();
   showToast("已断开 Manta","Manta disconnected");
   setDiscoveryStatus(localize("等待扫描","Waiting to scan"),false);$("span",$("#connectButton")).textContent=localize("搜索 Manta","Find Manta");
   clearInterval(telemetryTimer);
@@ -3095,7 +3118,7 @@ function installEvents(){
     if(state.connected){showToast("请先断开 Manta 再切换通信模式","Disconnect Manta before changing transport mode");return}
     state.transportMode=state.transportMode==="mock"?"live":"mock";
     ensureTransport();
-    renderTransportMode();
+    renderTransportMode();renderTrackingMode();
     showToast(state.transportMode==="live"?localize("已切换真实通信，请连接 Manta","Live transport selected. Connect to Manta."):localize("已切换 Preview 模拟通信","Preview simulation selected"));
   });
 
@@ -3115,18 +3138,19 @@ function installEvents(){
     })
   });
   $$("[data-gimbal-mode]").forEach(function(b){b.addEventListener("click",function(){
+    var requestedMode=b.dataset.gimbalMode;
+    if(!gimbalModeAvailable(requestedMode)){showToast(gimbalModePendingMessage(requestedMode));return}
 if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal control is currently unavailable");return}
     if(gimbalModeBusy)return;
     if(globalThis.MantaFollowFusion?.usesGimbal())return;
-    var requestedMode=b.dataset.gimbalMode;
     if(state.trackingActive&&state.runningTrackMode===requestedMode){state.gimbalMode=requestedMode;state.trackMode=requestedMode;renderTrackingMode();showToast("当前跟踪模式已在运行","This tracking mode is already active");return}
     if(requestedMode==="click"&&!state.trackingActive){state.clickMarker=null;state.gimbalMode="click";state.trackTarget=null;renderTrackingMode();showToast("点击居中","Click center");return}
-    var previousMode=state.gimbalMode,previousTracking=state.trackingActive,previousTrackMode=state.trackMode;
-    state.clickMarker=null;state.gimbalMode=requestedMode;state.trackTarget=null;if(requestedMode!=="click"){state.trackMode=requestedMode;state.trackStatus={locked:false,status:state.trackingActive?"switching":"starting",mode:requestedMode,message:(state.trackingActive?"Switching to ":"Starting ")+(requestedMode==="beacon"?"UWB Beacon":requestedMode==="swimmer"?"Swimmer":"Face")+"..."}}
+    var previousMode=state.gimbalMode,previousTracking=state.trackingActive,previousTrackMode=state.trackMode,previousTrackStatus=state.trackStatus,previousTarget=state.trackTarget;
+    state.clickMarker=null;state.gimbalMode=requestedMode;state.trackTarget=null;if(requestedMode!=="click"){state.trackMode=requestedMode;state.trackStatus={locked:false,status:state.trackingActive?"switching":"starting",mode:requestedMode,message:(state.trackingActive?"Switching to ":"Starting ")+({beacon:"UWB Beacon",swimmer:"Swimmer",swim_cap:"Swim cap",vessel:"Vessel",face:"Face"}[requestedMode]||"target")+"..."}}
     gimbalModeBusy=true;$$("[data-gimbal-mode]").forEach(function(button){button.disabled=true});
-    var activeTransport=ensureTransport();if(activeTransport)activeTransport.gimbal(requestedMode).catch(function(error){if(requestedMode==="beacon"&&error.payload&&error.payload.code==="UWB_CALIBRATION_REQUIRED"){state.gimbalMode="beacon";state.trackingActive=false;state.trackMode="beacon";state.runningTrackMode="beacon";state.trackTarget=null;state.trackStatus={locked:false,status:"calibration_required",mode:"beacon",message:localize("请先完成 UWB 多点校准","Complete UWB calibration first")};showToast(state.trackStatus.message)}else{state.gimbalMode=previousMode;state.trackingActive=previousTracking;state.trackMode=previousTrackMode;showToast(error.message||"云台模式指令失败","Gimbal mode command failed")}}).finally(function(){gimbalModeBusy=false;if(activeTransport&&activeTransport.refreshGimbalState)activeTransport.refreshGimbalState();$$("[data-gimbal-mode]").forEach(function(button){button.disabled=!state.gimbalOutputAvailable});renderTrackingMode()});
+    var activeTransport=ensureTransport(),command=activeTransport?activeTransport.gimbal(requestedMode):Promise.reject(new Error(localize("通信模块未加载","Transport unavailable")));
+    command.then(function(){showToast(gimbalModeActionLabel(requestedMode))}).catch(function(error){if(requestedMode==="beacon"&&error.payload&&error.payload.code==="UWB_CALIBRATION_REQUIRED"){state.gimbalMode="beacon";state.trackingActive=false;state.trackMode="beacon";state.runningTrackMode="beacon";state.trackTarget=null;state.trackStatus={locked:false,status:"calibration_required",mode:"beacon",message:localize("请先完成 UWB 多点校准","Complete UWB calibration first")};showToast(state.trackStatus.message)}else{state.gimbalMode=previousMode;state.trackingActive=previousTracking;state.trackMode=previousTrackMode;state.trackStatus=previousTrackStatus;state.trackTarget=previousTarget;showToast(error.message||"云台模式指令失败","Gimbal mode command failed")}}).finally(function(){gimbalModeBusy=false;if(activeTransport&&activeTransport.refreshGimbalState)activeTransport.refreshGimbalState();$$("[data-gimbal-mode]").forEach(function(button){button.disabled=!state.gimbalOutputAvailable});renderTrackingMode()});
     renderTrackingMode();
-    showToast(requestedMode==="click"?localize("点击居中","Click center"):requestedMode==="beacon"?localize("UWB信标跟随","UWB Beacon tracking"):requestedMode==="face"?localize("人脸跟踪","Face track"):localize("泳者跟踪","Swimmer track"));
   })});
   $(".video-feed").addEventListener("click",handleGimbalVideoClick);
   $("#gimbalVideo").addEventListener("loadedmetadata",function(){drawGimbalOverlay();if(state.connected&&state.transportMode!=="live")setGimbalVideoState("live","DEMO")});
