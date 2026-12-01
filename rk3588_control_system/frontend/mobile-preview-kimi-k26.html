@@ -527,9 +527,9 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 #relativeRadarDialog .relative-position-plot{aspect-ratio:auto;height:100%;min-height:160px}
 
 </style>
-<link rel="stylesheet" href="css/experiment-console.css?v=3">
+<link rel="stylesheet" href="css/experiment-console.css?v=4">
 <link rel="stylesheet" href="css/uwb-vision.css?v=20261118-follow">
-<link rel="stylesheet" href="css/responsive-k26.css?v=20261130">
+<link rel="stylesheet" href="css/responsive-k26.css?v=20261201-cinema">
 <link rel="stylesheet" href="css/console-refinements.css?v=20261130">
 </head>
 <body data-theme="dark" data-language="zh">
@@ -657,6 +657,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
             </div>
             <div class="video-toolbar">
               <span class="fusion-camera-label" hidden>自主跟随 · 泳者视觉</span>
+              <span class="cinema-camera-mode" id="cinemaCameraMode">视觉关闭 · UWB 指向</span>
               <div class="gimbal-modes" role="group" aria-label="云台跟踪模式">
                 <button class="gimbal-mode-btn active" type="button" data-gimbal-mode="click">点击居中</button>
                 <button class="gimbal-mode-btn" type="button" data-gimbal-mode="face">人脸跟踪</button>
@@ -3280,6 +3281,6 @@ installEvents();installJoystick();installArmControl();seedLogs();initializeDemoR
 </script>
 <script type="module" src="js/uwb-vision-panel.js?v=20261118-follow"></script>
 <script type="module" src="js/experiment-panel.js?v=2"></script>
-<script type="module" src="js/cinematography-panel.js?v=2"></script>
+<script type="module" src="js/cinematography-panel.js?v=3"></script>
 </body>
 </html>

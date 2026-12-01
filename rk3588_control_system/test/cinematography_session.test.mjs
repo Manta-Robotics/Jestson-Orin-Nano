@@ -58,3 +58,46 @@ test('mode switches release outputs and ignore the previous camera and actor res
   assert.equal(camera.at(-1),'stop');
   assert.equal(typeof commands.at(-1),'string');
 });
+
+test('selecting an unavailable swim cap leaves the active swimmer session untouched', t => {
+  const calls = [];
+  const session = new CinematographySession({ blocker: () => null, leaseMs: 350,
+    visionTargets: () => ({ swimmer: true, swim_cap: false }),
+    neutral: reason => calls.push(reason), reset() {},
+    camera: (enabled, target) => calls.push([enabled, target]),
+    releaseCamera: () => calls.push('release'),
+    openPolicy: () => ({ close() {} }), event() {} });
+  t.after(() => session.stop());
+  session.start();
+  session.phase = 'running';
+  const generation = session.generation;
+  assert.throws(() => session.setVision(true, 'swim_cap'), /模型待接入/);
+  assert.equal(session.active, true);
+  assert.equal(session.generation, generation);
+  assert.equal(session.state().vision_target, 'swimmer');
+  assert.deepEqual(calls.filter(Array.isArray), [[true, 'swimmer']]);
+});
+
+test('scene state keeps at most 60 distinct measured relative positions and reports sample age', () => {
+  let tickAt = 1000, sampleAt = Date.now() - 200;
+  const board = { clock: () => tickAt, leaseMs: 350, blocker: () => null, reset() {}, event() {},
+    execute: () => ({ safe: true, executedMode: 'move', scene: {
+      status: 'live', reason: null, source: 'uwb_relative', frame: 'boat_origin_ne',
+      sample_at_ms: sampleAt, boat: { north_m: 0, east_m: 0, heading_deg: 20 },
+      swimmer: { north_m: sampleAt, east_m: 3 },
+      gimbal: { valid: false, yaw_relative_deg: null, pitch_deg: null, sample_at_ms: null }
+    } }) };
+  const session = new CinematographySession(board);
+  session.clearObservation();
+  session.phase = 'running';
+  session.decision = { intentId: 1, mode: 'move' };
+  session.decisionTime = tickAt;
+  for (let i = 0; i < 65; i++) { session.tick(); sampleAt += 1; tickAt += 1; }
+  session.tick();
+  session.tick(); // Reusing the same UWB acquisition must not add a point.
+  const scene = session.state().scene;
+  assert.equal(scene.status, 'live');
+  assert.equal(scene.trail.length, 60);
+  assert.equal(scene.trail.at(-1).at_ms, sampleAt);
+  assert.ok(scene.age_ms >= 0 && scene.age_ms < 1000);
+});

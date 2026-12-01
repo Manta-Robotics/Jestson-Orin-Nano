@@ -12,6 +12,7 @@ import express from 'express';
 import { installCinematographyApi } from './cinematography_api.js';
 import { CinematographySession } from './cinematography_session.js';
 import { CinematographyExecutor, composeCinemaGimbalRate } from './cinematography_executor.js';
+import { buildCinematographyScene } from './cinematography_scene.js';
 import { openCinemaPolicy, readCinemaFrame } from './cinematography_worker.js';
 import { ExperimentLive } from './experiment_live.js';
 import { ExperimentJournal } from './experiment_journal.js';
@@ -1040,11 +1041,17 @@ const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig);
 const cinema = new CinematographySession({
   blocker: cinemaBlocker,
   leaseMs: ROVER_COMMAND_TIMEOUT_MS,
+  sceneMaxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
+  gimbalMaxAgeMs: 300,
+  visionTargets: () => {
+    const modes = gimbalTrackModeCapabilities();
+    return { swimmer: modes.swimmer, swim_cap: modes.swim_cap };
+  },
   reset: () => cinemaExecutor.reset(),
   openPolicy: callbacks => openCinemaPolicy(PROJECT_ROOT, callbacks),
   frame: id => readCinemaFrame(frameBroker,id),
-  camera(visual) {
-    const result = visual ? startGimbalTracking({mode:'swimmer',cinema:true}) : startGimbalBeaconTracking();
+  camera(visual, target) {
+    const result = visual ? startGimbalTracking({mode:target,cinema:true}) : startGimbalBeaconTracking();
     if (!result.ok) throw new Error(result.error);
   },
   releaseCamera() {
@@ -1060,13 +1067,18 @@ const cinema = new CinematographySession({
   },
   execute(decision, ageMs) {
     const now = Date.now();
-    const result = cinemaExecutor.step({now,telemetry:sharedUwbControlTelemetry(now),connected:systemState.isConnected,
+    const telemetry = sharedUwbControlTelemetry(now);
+    const result = cinemaExecutor.step({now,telemetry,connected:systemState.isConnected,
       decision,decisionAt:now-ageMs,gimbalYawDeg:gimbalState.feedback?.yawDeg});
+    const scene = buildCinematographyScene({ execution: result, telemetry,
+      gimbalFeedback: gimbalState.feedback, now,
+      uwbMaxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
+      headingMaxAgeMs: cinemaExecutor.config.navigationTimeoutMs });
     if (result.safe) {
       sendManualRoverOutput({throttle:result.throttlePercent,steering:result.steeringDegrees}, 'PPO');
       lastRoverCommandAt = now;
     }
-    return result;
+    return { ...result, scene };
   }
 });
 function cinemaBlocker(running = false) {

@@ -127,7 +127,8 @@ export class CinematographyExecutor {
       return { safe: true, reason: 'stop', throttlePercent: 0, steeringDegrees: 0,
         forwardSpeedMps: 0, yawRateDegS: 0, gimbalYawResidualDegS: decision.yawDps,
         gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM,
-        bearingDeg: state.bearingDeg, originalMode: decision.mode, executedMode,
+        bearingDeg: state.bearingDeg, measurementAt: state.measurementAt,
+        originalMode: decision.mode, executedMode,
         referenceOffsetNE: null, actualOffsetNE: state.offset, intentId: decision.intentId,
         headingErrorDeg: 0, rangeRateMps: this.lastRange?.rate ?? 0 };
     }
@@ -218,7 +219,7 @@ export class CinematographyExecutor {
     return { safe: true, reason, throttlePercent: this.throttle, steeringDegrees: this.steering,
       forwardSpeedMps: forward, yawRateDegS: yaw, gimbalYawResidualDegS: decision.yawDps,
       gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM, bearingDeg: state.bearingDeg,
-      originalMode: decision.mode, executedMode, referenceOffsetNE: { ...this.reference },
+      measurementAt: state.measurementAt, originalMode: decision.mode, executedMode, referenceOffsetNE: { ...this.reference },
       actualOffsetNE: state.offset, intentId: decision.intentId, headingErrorDeg: headingError, rangeRateMps: rangeRate };
   }
 }

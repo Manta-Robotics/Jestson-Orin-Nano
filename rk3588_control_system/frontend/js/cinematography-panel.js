@@ -2,7 +2,8 @@ const endpoint = '/api/cinematography';
 const unavailable = Object.freeze({
     schema_version: 1, available: false, state: 'unavailable', mode: null, modes: [],
     reason: '自主运镜服务不可用', can_start: false, can_stop: false, can_set_p: false,
-    p_enabled: null, target_state: null, intent_mode: null, executed_mode: null, gimbal_source: null, uwb_distance_m: null
+    p_enabled: null, vision_target: 'swimmer', vision_targets: { swimmer: { available: false, reason: null }, swim_cap: { available: false, reason: '泳帽跟踪模型待接入' } },
+    target_state: null, intent_mode: null, executed_mode: null, gimbal_source: null, uwb_distance_m: null, scene: null
 });
 const states = { unavailable: '未就绪', idle: '待机', starting: '启动中', running: '运镜中', stopping: '停止中', stopped: '已停止', failed: '异常', fault: '已中止', error: '异常' };
 const targets = {
@@ -10,6 +11,59 @@ const targets = {
     searching: '正在寻找泳者', lost: '已丢失目标', idle: '尚未跟踪'
 };
 const intents = { MOVE: '移动取景', RELATIVE_HOLD: '保持相对位置', WORLD_HOLD: '原地保持', STOP: '停机' };
+const sceneRanges = [2, 5, 10, 20, 50, 100, 200];
+
+function finite(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
+function point(value) {
+    const north_m = finite(value?.north_m), east_m = finite(value?.east_m);
+    return north_m === null || east_m === null ? null : { north_m, east_m };
+}
+function visionSpec(value, fallback) {
+    return { available: value?.available === true || (value === undefined && fallback), reason: typeof value?.reason === 'string' ? value.reason : null };
+}
+
+export function normalizeCinemaScene(value, receivedAt = Date.now()) {
+    if (!value || value.frame !== 'boat_origin_ne') return null;
+    const boatHeading = finite(value.boat?.heading_deg);
+    const gimbal = value.gimbal || {};
+    return {
+        status: value.status === 'live' ? 'live' : 'unavailable',
+        source: typeof value.source === 'string' ? value.source : null,
+        frame: 'boat_origin_ne', sample_at_ms: finite(value.sample_at_ms), age_ms: finite(value.age_ms), received_at_ms: receivedAt,
+        boat: { north_m: 0, east_m: 0, heading_deg: boatHeading },
+        swimmer: point(value.swimmer),
+        trail: (Array.isArray(value.trail) ? value.trail : []).slice(-60).map(sample => {
+            const position = point(sample);
+            return position ? { ...position, at_ms: finite(sample.at_ms) } : null;
+        }).filter(Boolean),
+        gimbal: {
+            valid: gimbal.valid === true, yaw_relative_deg: finite(gimbal.yaw_relative_deg),
+            pitch_deg: finite(gimbal.pitch_deg), sample_at_ms: finite(gimbal.sample_at_ms), age_ms: finite(gimbal.age_ms)
+        }
+    };
+}
+
+export function cinemaScenePlot(scene, now = Date.now()) {
+    const age = scene?.age_ms === null || scene?.age_ms === undefined
+        ? (scene?.sample_at_ms == null ? Infinity : now - scene.sample_at_ms)
+        : scene.age_ms + Math.max(0, now - (scene.received_at_ms ?? now));
+    if (scene?.status !== 'live' || !scene.swimmer || !Number.isFinite(age) || age < -1000 || age > 2500) return null;
+    const samples = scene.trail.filter(sample => Number.isFinite(sample.north_m) && Number.isFinite(sample.east_m));
+    const maxDistance = Math.max(1, ...[...samples, scene.swimmer].map(sample => Math.hypot(sample.north_m, sample.east_m)));
+    const range_m = sceneRanges.find(range => range >= maxDistance * 1.2) || Math.ceil(maxDistance * 1.2 / 100) * 100;
+    const scale = 96 / range_m;
+    const project = sample => ({ x: 180 + sample.east_m * scale, y: 132 - sample.north_m * scale });
+    const swimmer = project(scene.swimmer);
+    const trail = samples.map(project);
+    const heading = scene.boat.heading_deg;
+    const yaw = scene.gimbal.valid ? scene.gimbal.yaw_relative_deg : null;
+    const aim = heading === null || yaw === null ? null : (() => {
+        const radians = (heading + yaw) * Math.PI / 180;
+        return { x: 180 + Math.sin(radians) * 88, y: 132 - Math.cos(radians) * 88 };
+    })();
+    return { range_m, swimmer, trail, heading, aim, distance_m: Math.hypot(scene.swimmer.north_m, scene.swimmer.east_m),
+        bearing_deg: (Math.atan2(scene.swimmer.east_m, scene.swimmer.north_m) * 180 / Math.PI + 360) % 360 };
+}
 
 export function normalizeCinematography(data) {
     if (data?.schema_version !== 1 || data.available !== true) {
@@ -26,51 +80,88 @@ export function normalizeCinematography(data) {
         intent_mode: Object.hasOwn(intents, data.intent_mode) ? data.intent_mode : null,
         executed_mode: Object.hasOwn(intents, data.executed_mode) ? data.executed_mode : null,
         gimbal_source: ['uwb', 'yolo'].includes(data.gimbal_source) ? data.gimbal_source : null,
-        uwb_distance_m: Number.isFinite(data.uwb_distance_m) && data.uwb_distance_m > 0 ? data.uwb_distance_m : null
+        uwb_distance_m: Number.isFinite(data.uwb_distance_m) && data.uwb_distance_m > 0 ? data.uwb_distance_m : null,
+        vision_target: data.vision_target === 'swim_cap' ? 'swim_cap' : 'swimmer',
+        vision_targets: { swimmer: visionSpec(data.vision_targets?.swimmer, true), swim_cap: visionSpec(data.vision_targets?.swim_cap, false) },
+        scene: normalizeCinemaScene(data.scene)
     };
 }
 
 export function cinematographyTargetLabel(data) {
-    const label = targets[data.target_state] || '—';
+    const label = data.vision_target === 'swim_cap' && data.p_enabled
+        ? ({ detected: '已检测到泳帽', searching: '正在寻找泳帽' }[data.target_state] || targets[data.target_state] || '—')
+        : targets[data.target_state] || '—';
     return data.target_state === 'detected' && data.gimbal_source === 'uwb' ? label + '，云台使用 UWB' : label;
 }
 
 export function canRequestCinematography(data, transport, action) {
     const key = { start: 'can_start', stop: 'can_stop', vision: 'can_set_p' }[action];
     return Boolean(key && data?.available === true && data[key] === true
-        && transport?.mode === 'live' && transport.connected && transport.canControl === true);
+        && transport?.connected && (transport.mode === 'mock' || (transport.mode === 'live' && transport.canControl === true)));
 }
 
 function mount(preview, request) {
     const panel = document.getElementById('cinematographyPanel');
     panel.innerHTML = `
       <header class="cinema-heading">
-        <h2 id="cinematographyTitle" tabindex="-1">自主运镜</h2>
+        <div><h2 id="cinematographyTitle" tabindex="-1">自主运镜</h2><p>相机画面与目标相对态势</p></div>
         <span id="cinematographyStatus" role="status"></span>
       </header>
-      <div class="cinema-controls">
-        <label class="cinema-vision" for="cinematographyVision">
-          <span><strong>泳者视觉识别（P）</strong><small id="cinematographyVisionDetail">等待设备反馈</small></span>
-          <input id="cinematographyVision" type="checkbox" role="switch" aria-label="泳者视觉识别（P）" aria-describedby="cinematographyVisionDetail" disabled>
-        </label>
-        <dl class="cinema-readings">
-          <div><dt>当前目标</dt><dd id="cinematographyTarget">—</dd></div>
-          <div><dt>信标距离</dt><dd id="cinematographyDistance">—</dd></div>
-          <div><dt>PPO 策略意图</dt><dd id="cinematographyIntent">—</dd></div>
-        </dl>
-        <div class="cinema-commands">
-          <label id="cinematographyModeLabel" hidden>运镜模式 <select id="cinematographyMode"></select></label>
-          <div class="cinema-actions">
-            <button type="button" class="experiment-secondary" data-cinema-action="start" disabled>启动运镜</button>
-            <button type="button" class="experiment-secondary" data-cinema-action="stop" disabled>停止运镜</button>
+      <div class="cinema-workbench">
+        <section class="cinema-scene" aria-labelledby="cinemaSceneTitle">
+          <div class="cinema-section-heading"><div><h3 id="cinemaSceneTitle">船体与泳者</h3><p>以船体为中心，北向朝上</p></div><span id="cinemaSceneSource" class="cinema-source">等待数据</span></div>
+          <div class="cinema-plot" id="cinemaPlot">
+            <svg id="cinemaSceneSvg" viewBox="0 0 360 264" role="img" aria-label="船体与泳者相对位置、目标相对轨迹及云台指向">
+              <g class="cinema-chart-grid" aria-hidden="true">
+                <circle cx="180" cy="132" r="96"></circle><circle cx="180" cy="132" r="48"></circle>
+                <path d="M180 36v192M84 132h192"></path>
+              </g>
+              <text class="cinema-compass" x="180" y="23" text-anchor="middle">北</text>
+              <text class="cinema-compass" x="300" y="136">东</text>
+              <path id="cinemaTrail" class="cinema-trail" d=""></path>
+              <line id="cinemaAim" class="cinema-aim" x1="180" y1="132" x2="180" y2="132" hidden></line>
+              <g id="cinemaBoat" class="cinema-boat" transform="translate(180 132)"><path d="M0 -19L12 14Q0 20 -12 14Z"></path><path d="M0 -14V10"></path></g>
+              <g id="cinemaSwimmerMarker" class="cinema-swimmer" hidden><circle r="11"></circle><circle r="3"></circle><text x="17" y="4">泳者</text></g>
+            </svg>
+            <div id="cinemaSceneEmpty" class="cinema-scene-empty">等待板端有效相对位置</div>
+            <span id="cinemaSceneRange" class="cinema-range">外圈 —</span>
           </div>
-          <p id="cinematographyReason" class="experiment-status"></p>
-          <p id="cinematographyActionStatus" role="status" class="experiment-status"></p>
-        </div>
-        <footer class="cinema-device">
-          <button type="button" class="experiment-secondary" data-cinema-device>设备控制</button>
-          <button type="button" class="experiment-secondary" data-cinema-disarm hidden>解除武装</button>
-        </footer>
+          <div class="cinema-scene-legend"><span><i class="cinema-legend-boat"></i>船体</span><span><i class="cinema-legend-swimmer"></i>泳者</span><span><i class="cinema-legend-trail"></i>目标相对轨迹（UWB）</span><span><i class="cinema-legend-aim"></i>云台指向</span></div>
+          <dl class="cinema-scene-readings">
+            <div><dt>目标距离</dt><dd id="cinematographyDistance">—</dd></div>
+            <div><dt>目标相对船首</dt><dd id="cinemaRelativeBearing">—</dd></div>
+            <div><dt>云台相对船首</dt><dd id="cinemaGimbalAngle">—</dd></div>
+          </dl>
+          <p id="cinemaSceneDescription" class="cinema-scene-description" role="status">显示板端计算的相对位置；轨迹不是地理航迹。</p>
+        </section>
+        <section class="cinema-operator" aria-label="自主运镜控制">
+          <div class="cinema-section-heading"><div><h3>视觉识别</h3><p>选择目标，再开启视觉</p></div><span id="cinemaVisionSource" class="cinema-source">UWB</span></div>
+          <div class="cinema-target-choice" role="group" aria-label="视觉识别目标">
+            <button type="button" data-cinema-target="swimmer" aria-pressed="true">泳者</button>
+            <button type="button" data-cinema-target="swim_cap" aria-pressed="false">泳帽 <small id="cinemaCapPending" hidden>模型待接入</small></button>
+          </div>
+          <label class="cinema-vision" for="cinematographyVision">
+            <span><strong>开启视觉识别</strong><small id="cinematographyVisionDetail">等待设备反馈</small></span>
+            <input id="cinematographyVision" type="checkbox" role="switch" aria-label="开启视觉识别" aria-describedby="cinematographyVisionDetail" disabled>
+          </label>
+          <dl class="cinema-readings">
+            <div><dt>当前目标</dt><dd id="cinematographyTarget">—</dd></div>
+            <div><dt>策略意图</dt><dd id="cinematographyIntent">—</dd></div>
+          </dl>
+          <div class="cinema-commands">
+            <label id="cinematographyModeLabel" hidden>运镜模式 <select id="cinematographyMode"></select></label>
+            <div class="cinema-actions">
+              <button type="button" class="experiment-secondary" data-cinema-action="start" disabled>启动运镜</button>
+              <button type="button" class="experiment-secondary" data-cinema-action="stop" disabled>停止运镜</button>
+            </div>
+            <p id="cinematographyReason" class="experiment-status"></p>
+            <p id="cinematographyActionStatus" role="status" class="experiment-status"></p>
+          </div>
+          <footer class="cinema-device">
+            <button type="button" class="experiment-secondary" data-cinema-device>设备控制</button>
+            <button type="button" class="experiment-secondary" data-cinema-disarm hidden>解除武装</button>
+          </footer>
+        </section>
       </div>`;
     const find = selector => panel.querySelector(selector);
     const status = find('#cinematographyStatus');
@@ -80,7 +171,64 @@ function mount(preview, request) {
     const actionStatus = find('#cinematographyActionStatus');
     const disarm = find('[data-cinema-disarm]');
     const actions = [...panel.querySelectorAll('[data-cinema-action]')];
+    const targetButtons = [...panel.querySelectorAll('[data-cinema-target]')];
+    const cameraMode = document.getElementById('cinemaCameraMode');
     let authority, data = unavailable, busy = false, pending, timer, generation = 0, subscriptions = [];
+    const demo = { running: false, p_enabled: false, vision_target: 'swimmer' };
+
+    function demoPosition(time) {
+        return { north_m: 5.3 + Math.sin(time / 8) * 1.3, east_m: 2.8 + Math.cos(time / 10) * 1.8 };
+    }
+    function demoState() {
+        const now = Date.now(), time = now / 1000, swimmer = demoPosition(time);
+        const heading = 22 + Math.sin(time / 13) * 8;
+        const bearing = Math.atan2(swimmer.east_m, swimmer.north_m) * 180 / Math.PI;
+        const yaw = (bearing - heading + 540) % 360 - 180;
+        return normalizeCinematography({
+            schema_version: 1, available: true, state: demo.running ? 'running' : 'idle', mode: 'relative_follow', modes: ['relative_follow'],
+            reason: '本地界面模拟，未读取板端数据', can_start: !demo.running, can_stop: demo.running, can_set_p: true,
+            p_enabled: demo.p_enabled, vision_target: demo.vision_target,
+            vision_targets: { swimmer: { available: true }, swim_cap: { available: true } },
+            target_state: demo.running ? (demo.p_enabled ? 'detected' : 'uwb') : 'idle',
+            intent_mode: demo.running ? 'RELATIVE_HOLD' : 'STOP', executed_mode: demo.running ? 'RELATIVE_HOLD' : 'STOP',
+            gimbal_source: demo.p_enabled && demo.running ? 'yolo' : 'uwb',
+            uwb_distance_m: Math.hypot(swimmer.north_m, swimmer.east_m),
+            scene: { status: 'live', source: 'interface_demo', frame: 'boat_origin_ne', sample_at_ms: now, age_ms: 0,
+                boat: { north_m: 0, east_m: 0, heading_deg: heading }, swimmer,
+                trail: Array.from({ length: 30 }, (_, index) => ({ ...demoPosition(time - 29 + index), at_ms: now - (29 - index) * 1000 })),
+                gimbal: { valid: demo.running, yaw_relative_deg: demo.running ? yaw : null, pitch_deg: demo.running ? -7 : null, sample_at_ms: now, age_ms: 0 } }
+        });
+    }
+
+    function renderScene(simulated) {
+        const scene = data.scene;
+        const plot = cinemaScenePlot(scene);
+        const empty = find('#cinemaSceneEmpty');
+        const swimmer = find('#cinemaSwimmerMarker');
+        const aim = find('#cinemaAim');
+        const trail = find('#cinemaTrail');
+        const boat = find('#cinemaBoat');
+        empty.hidden = Boolean(plot);
+        empty.textContent = scene?.status === 'live' && scene?.swimmer ? '相对位置已过期，等待新采样' : '等待板端有效相对位置';
+        swimmer.hidden = !plot;
+        aim.hidden = !plot?.aim;
+        trail.setAttribute('d', plot?.trail.length ? plot.trail.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(' ') : '');
+        boat.setAttribute('transform', `translate(180 132) rotate(${plot?.heading ?? 0})`);
+        if (plot) swimmer.setAttribute('transform', `translate(${plot.swimmer.x.toFixed(1)} ${plot.swimmer.y.toFixed(1)})`);
+        if (plot?.aim) { aim.setAttribute('x2', plot.aim.x.toFixed(1)); aim.setAttribute('y2', plot.aim.y.toFixed(1)); }
+        find('#cinemaSceneRange').textContent = plot ? `外圈 ${plot.range_m} m` : '外圈 —';
+        find('#cinemaSceneSource').textContent = simulated ? '界面模拟' : plot ? '板端 · UWB' : '等待数据';
+        find('#cinematographyDistance').textContent = data.uwb_distance_m === null ? '—' : data.uwb_distance_m.toFixed(2) + ' m';
+        const relativeBearing = plot && plot.heading !== null ? (plot.bearing_deg - plot.heading + 540) % 360 - 180 : null;
+        find('#cinemaRelativeBearing').textContent = relativeBearing === null ? '—' : `${relativeBearing >= 0 ? '右' : '左'} ${Math.abs(relativeBearing).toFixed(0)}°`;
+        const yaw = plot && scene.gimbal.valid ? scene.gimbal.yaw_relative_deg : null;
+        find('#cinemaGimbalAngle').textContent = yaw === null ? '—' : `${yaw >= 0 ? '右' : '左'} ${Math.abs(yaw).toFixed(0)}°`;
+        find('#cinemaSceneDescription').textContent = simulated ? '本地界面模拟。轨迹仅展示目标相对船体的位置变化。'
+            : plot ? '板端 UWB 相对解算；轨迹不是泳者的地理航迹。' : '位置或姿态尚无有效数据；不会用估计值代替实测方向。';
+        find('#cinemaSceneSvg').setAttribute('aria-label', plot
+            ? `泳者在船体${find('#cinemaRelativeBearing').textContent}，距离${find('#cinematographyDistance').textContent}；云台相对船首${find('#cinemaGimbalAngle').textContent}`
+            : '船体与泳者相对位置暂无有效数据');
+    }
 
     function render() {
         const simulated = preview.state.transportMode === 'mock';
@@ -88,13 +236,29 @@ function mount(preview, request) {
         status.dataset.state = data.state;
         reason.textContent = [data.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
         vision.checked = data.p_enabled === true;
-        vision.disabled = busy || !canRequestCinematography(data, authority, 'vision');
-        find('#cinematographyVisionDetail').textContent = data.p_enabled === true ? '开启 · YOLO 单目标识别'
+        const visualReady = data.vision_targets[data.vision_target]?.available === true;
+        vision.disabled = busy || !visualReady || !canRequestCinematography(data, authority, 'vision');
+        find('#cinematographyVisionDetail').textContent = !visualReady ? data.vision_targets[data.vision_target]?.reason || '模型待接入'
+            : data.p_enabled === true ? `${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}识别已开启`
             : data.p_enabled === false ? '关闭 · 云台跟随信标，PPO 继续读取画面' : '等待设备反馈';
+        find('#cinemaVisionSource').textContent = data.p_enabled ? (data.vision_target === 'swim_cap' ? '泳帽视觉' : '泳者视觉') : 'UWB 指向';
+        find('#cinemaCapPending').hidden = data.vision_targets.swim_cap.available;
+        for (const button of targetButtons) {
+            const target = button.dataset.cinemaTarget;
+            const active = data.vision_target === target;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+            button.disabled = busy || !canRequestCinematography(data, authority, 'vision');
+            button.title = data.vision_targets[target]?.reason || '';
+            if (button.title) button.setAttribute('aria-description', button.title);
+            else button.removeAttribute('aria-description');
+        }
         find('#cinematographyTarget').textContent = cinematographyTargetLabel(data);
         find('#cinematographyIntent').textContent = data.intent_mode === 'WORLD_HOLD' && data.executed_mode === 'STOP'
             ? '原地停机（策略请求原地保持）' : intents[data.intent_mode] || '—';
-        find('#cinematographyDistance').textContent = data.uwb_distance_m === null ? '—' : data.uwb_distance_m.toFixed(2) + ' m';
+        if (cameraMode) cameraMode.textContent = data.state !== 'running' ? '运镜待机 · 云台未接管'
+            : data.p_enabled ? `视觉目标：${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}` : '视觉关闭 · UWB 指向';
+        renderScene(simulated);
         const signature = JSON.stringify(data.modes);
         if (mode.dataset.signature !== signature) {
             mode.dataset.signature = signature;
@@ -112,11 +276,12 @@ function mount(preview, request) {
 
     async function refresh() {
         if (panel.hidden || pending || busy) return;
-        if (!authority?.connected || preview.state.transportMode === 'mock') {
-            data = { ...unavailable, reason: preview.state.transportMode === 'mock' ? '连接板端后可查看策略与目标。' : '请连接并配对设备。' };
+        if (!authority?.connected) {
+            data = { ...unavailable, reason: '请连接并配对设备。' };
             render();
             return;
         }
+        if (preview.state.transportMode === 'mock') { data = demoState(); render(); return; }
         const token = new AbortController();
         pending = token;
         const deadline = setTimeout(() => token.abort(), 3500);
@@ -144,6 +309,17 @@ function mount(preview, request) {
         actionStatus.textContent = '正在等待板端确认…';
         render();
         try {
+            if (authority.mode === 'mock') {
+                if (name === 'start') demo.running = true;
+                if (name === 'stop') demo.running = false;
+                if (name === 'vision') {
+                    demo.p_enabled = parameters.p_enabled === true;
+                    demo.vision_target = parameters.vision_target === 'swim_cap' ? 'swim_cap' : 'swimmer';
+                }
+                data = demoState();
+                actionStatus.textContent = '仅更新本地界面模拟';
+                return;
+            }
             const response = await request(endpoint + '/' + name, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parameters)
             });
@@ -159,7 +335,16 @@ function mount(preview, request) {
         }
     }
 
-    vision.addEventListener('change', () => command('vision', { p_enabled: vision.checked }));
+    vision.addEventListener('change', () => command('vision', { p_enabled: vision.checked, vision_target: data.vision_target }));
+    for (const button of targetButtons) button.addEventListener('click', () => {
+        const target = button.dataset.cinemaTarget;
+        if (!data.vision_targets[target]?.available) {
+            actionStatus.textContent = data.vision_targets[target]?.reason || '识别模型待接入';
+            return;
+        }
+        if (target !== data.vision_target && data.vision_targets[target]?.available)
+            command('vision', { p_enabled: data.p_enabled === true, vision_target: target });
+    });
     for (const button of actions) button.addEventListener('click', () => command(button.dataset.cinemaAction,
         button.dataset.cinemaAction === 'start' && data.modes.includes(mode.value) ? { mode: mode.value } : {}));
     find('[data-cinema-device]').addEventListener('click', () => preview.showView('device'));

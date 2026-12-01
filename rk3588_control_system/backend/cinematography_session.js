@@ -1,4 +1,6 @@
 // One owner for the policy, its swimmer tracker and both hardware outputs.
+import { unavailableCinemaScene } from './cinematography_scene.js';
+
 const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
 const DECISION_MAX_AGE_MS = 1000;
 
@@ -20,16 +22,45 @@ export class CinematographySession {
     this.board = board;
     this.phase = 'idle';
     this.visual = true;
+    this.visionTarget = 'swimmer';
     this.generation = 0;
     this.lastReason = null;
     this.targetState = 'idle';
     this.clock = board.clock || monoMs;
   }
   get active() { return this.phase === 'starting' || this.phase === 'running'; }
+  visionTargets() {
+    const modes = this.board.visionTargets?.() || {};
+    return {
+      swimmer: { available: modes.swimmer !== false, reason: modes.swimmer === false ? '泳者跟踪模型不可用' : null },
+      swim_cap: { available: modes.swim_cap === true, reason: modes.swim_cap === true ? null : '泳帽跟踪模型待接入' }
+    };
+  }
+  sceneState() {
+    const scene = this.active ? this.execution?.scene : null;
+    if (!scene) return { ...unavailableCinemaScene(this.active ? 'awaiting_uwb' : 'inactive'), age_ms: null };
+    const now = Date.now(), at = scene.sample_at_ms;
+    const ageMs = Number.isFinite(at) && at > 0 ? Math.max(0, now - at) : null;
+    const live = scene.status === 'live' && ageMs !== null && ageMs <= (this.board.sceneMaxAgeMs ?? 1000);
+    const gimbalAt = scene.gimbal?.sample_at_ms;
+    const gimbalAgeMs = Number.isFinite(gimbalAt) && gimbalAt > 0 ? Math.max(0, now - gimbalAt) : null;
+    const gimbalLive = live && scene.gimbal?.valid === true && gimbalAgeMs !== null
+      && gimbalAgeMs <= (this.board.gimbalMaxAgeMs ?? 300);
+    return {
+      ...scene, status: live ? 'live' : 'unavailable',
+      reason: live ? null : scene.reason || 'uwb_stale', age_ms: ageMs,
+      boat: live ? scene.boat : { north_m: null, east_m: null, heading_deg: null },
+      swimmer: live ? scene.swimmer : { north_m: null, east_m: null },
+      trail: this.sceneTrail.slice(),
+      gimbal: gimbalLive ? { ...scene.gimbal, age_ms: gimbalAgeMs } :
+        { valid: false, yaw_relative_deg: null, pitch_deg: null, sample_at_ms: gimbalAt ?? null, age_ms: gimbalAgeMs }
+    };
+  }
   state() {
     const blocker = this.active ? null : this.board.blocker();
     return {available:true, state:this.phase, mode:this.active?'ppo':null, modes:['ppo'],
-      p_enabled:this.visual, can_set_p:this.phase !== 'starting',
+      p_enabled:this.visual, vision_target:this.visionTarget, vision_targets:this.visionTargets(),
+      scene:this.sceneState(), can_set_p:this.phase !== 'starting',
       target_state:this.targetState, intent_mode:this.decision?.mode.toUpperCase() ?? null,
       executed_mode:this.execution?.executedMode?.toUpperCase() ?? null,
       uwb_distance_m:this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
@@ -57,10 +88,10 @@ export class CinematographySession {
         error: message => { if (generation === this.generation) this.stop(message); }
       });
       this.acquiredCamera = true;
-      this.board.camera(this.visual);
+      this.board.camera(this.visual, this.visionTarget);
       this.timer = setInterval(() => this.tick(), 50);
       this.timer.unref?.();
-      this.board.event('start', {visual:this.visual});
+      this.board.event('start', {visual:this.visual, vision_target:this.visionTarget});
     } catch (error) {
       this.stop(error.message);
       throw error;
@@ -82,6 +113,7 @@ export class CinematographySession {
     this.startedAt = this.clock();
     this.lastDriveTick = null;
     this.targetState = this.visual ? 'searching' : 'uwb';
+    this.sceneTrail = [];
     this.board.reset();
   }
   stop(reason = null) {
@@ -100,19 +132,23 @@ export class CinematographySession {
     this.targetState = 'idle';
     this.board.event('stop', {reason});
   }
-  setVision(enabled) {
+  setVision(enabled, target = this.visionTarget) {
     if (this.phase === 'starting') throw new Error('运镜正在启动');
-    if (this.visual === enabled) return;
+    if (target !== 'swimmer' && target !== 'swim_cap') throw new Error('未知的视觉目标');
+    const capability = this.visionTargets()[target];
+    if ((enabled || target !== this.visionTarget) && !capability.available) throw new Error(capability.reason);
+    if (this.visual === enabled && this.visionTarget === target) return;
     this.visual = enabled;
+    this.visionTarget = target;
     if (this.active) {
       // Invalidate both the pending image and the previous recurrent context.
       this.stop();
       this.start();
     }
-    this.board.event('vision', {visual:enabled});
+    this.board.event('vision', {visual:enabled, vision_target:target});
   }
   vision(result) {
-    if (!this.active || !this.visual || result?.detector !== 'swimmer'
+    if (!this.active || !this.visual || result?.detector !== this.visionTarget
         || !result.frame_id || !['detected','predicted','no_target'].includes(result.state)) return;
     const target = selectedSwimmer(result);
     this.latest = {id:result.frame_id, target, state:target?'detected':result.state==='predicted'?'coasting':'uwb'};
@@ -176,6 +212,14 @@ export class CinematographySession {
         this.lastDriveTick = now;
         this.execution = this.board.execute(this.decision, now - this.decisionTime);
         if (!this.execution.safe) return this.stop(this.execution.reason);
+        const scene = this.execution.scene;
+        if (scene?.status === 'live' && Number.isFinite(scene.sample_at_ms) &&
+            Number.isFinite(scene.swimmer?.north_m) && Number.isFinite(scene.swimmer?.east_m) &&
+            scene.sample_at_ms > (this.sceneTrail.at(-1)?.at_ms ?? -Infinity)) {
+          this.sceneTrail.push({ at_ms: scene.sample_at_ms,
+            north_m: scene.swimmer.north_m, east_m: scene.swimmer.east_m });
+          if (this.sceneTrail.length > 60) this.sceneTrail.shift();
+        }
         if (this.lastExecution?.frame !== this.decisionFrameId || this.lastExecution?.reason !== this.execution.reason) {
           this.lastExecution = {frame:this.decisionFrameId,reason:this.execution.reason};
           this.board.event('execution', {frame_id:this.decisionFrameId, intent_id:this.decision.intentId,
