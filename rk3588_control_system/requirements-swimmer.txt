@@ -1,0 +1,13 @@
+# Dedicated swimmer engine worker environment, selected by SWIMMER_PYTHON_EXEC.
+# Do not install this over the backend/cap/vessel environment in requirements.txt.
+# Keep the target Jetson's matching NVIDIA torch/torchvision and TensorRT packages.
+# Delivery reference: torch 2.5.1, torchvision 0.20.1; verify board compatibility
+# before installation. These are intentionally not pip requirements here.
+# This environment needs those existing packages visible; inspect pip's dry run
+# and retain their installed versions as constraints before installing extras.
+ultralytics==8.4.59
+numpy==2.0.1
+opencv-python==4.13.0.92
+scipy==1.15.3
+lap==0.5.12
+PyYAML==6.0.3

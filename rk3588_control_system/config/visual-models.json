@@ -2,10 +2,15 @@
   "schema_version": 1,
   "models": {
     "swimmer": {
-      "model_id": "swimmer",
-      "class_names": ["swimmer"],
-      "input_size": [640, 640],
-      "fallback_path": "scripts/best.pt"
+      "model_id": "yolov8n_head_944_512_30e",
+      "class_names": ["swimmer", "head"],
+      "input_size": [512, 512],
+      "engine_required": true,
+      "engine_precision": "fp32",
+      "preprocessing": "fixed_letterbox",
+      "source_path": "models/swimmer_head_v2/source.pt",
+      "source_sha256": "434dfb69cc059307ece4efde2093ea0b8000f4378d3184f976aafbea0ca8340c",
+      "fallback_path": null
     },
     "swim_cap": {
       "model_id": "pink_cap_v1",

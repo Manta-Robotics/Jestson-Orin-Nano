@@ -1907,9 +1907,7 @@ function cinemaControlTelemetry(now = Date.now()) {
 }
 
 function resolveGimbalVisualModel(target) {
-  const configured = String(gimbalConfig.swimmer?.weights || 'scripts/best.pt');
-  const swimmerFallback = path.isAbsolute(configured) ? path.relative(PROJECT_ROOT, configured) : configured;
-  return resolveVisualModel(target, { projectRoot: PROJECT_ROOT, swimmerFallback });
+  return resolveVisualModel(target, { projectRoot: PROJECT_ROOT });
 }
 
 function configuredGimbalTargets() {
@@ -3311,43 +3309,21 @@ function startGimbalTracking(options = {}) {
   let args;
   if (requestedMode === 'swimmer') {
     const swimmer = gimbalConfig.swimmer || {};
-    detector = String(swimmer.swimmer_detector || swimmer.detector || 'swimmer').trim().toLowerCase();
-    source = options.cinema ? sharedSource : String(swimmer.source || sharedSource);
-    script = path.join(PROJECT_ROOT, 'scripts', 'infer_video.py');
-    if (!fs.existsSync(script)) return { ok: false, error: 'infer_video swimmer tracker script not found' };
+    // The shared broker supplies the frame identity required by both cinema and
+    // independent tracking. Legacy source/weights/tracker tuning cannot bypass
+    // the engine contract or substitute a second detector pipeline.
+    script = path.join(PROJECT_ROOT, 'scripts', 'swimmer_engine_track.py');
+    if (!fs.existsSync(script)) return { ok: false, error: 'swimmer engine tracker script not found' };
     const swimmerLoopHz = Math.max(1, Number(swimmer.loop_hz ?? 10) || 10);
-    const swimmerMaxCoastFrames = Number.isFinite(Number(swimmer.max_coast_seconds))
-      ? Math.max(1, Math.round(Number(swimmer.max_coast_seconds) * swimmerLoopHz))
-      : Math.max(1, Math.round(Number(swimmer.max_coast ?? 45) || 45));
     trackerThreadLimit = Math.max(1, Math.round(Number(swimmer.detector_threads ?? 2) || 2));
     args = ['-u', script,
-      '--source', source,
+      '--source', sharedSource,
       '--weights', availability.model.path,
       '--model-id', availability.model.modelId,
-      ...availability.model.classNames.flatMap(name => ['--expected-class', name]),
-      '--tracker', String(swimmer.tracker || 'scripts/bytetrack_swimmer.yaml'),
-      '--conf', String(swimmer.conf ?? 0.1),
-      '--iou', String(swimmer.iou ?? 0.5),
-      '--imgsz', String(availability.model.inputSize[0]),
+      '--imgsz-height', String(availability.model.inputSize[0]),
+      '--imgsz-width', String(availability.model.inputSize[1]),
       '--device', String(swimmer.device ?? '0'),
-      '--loop-hz', String(swimmerLoopHz),
-      '--q', String(swimmer.q ?? 1.0),
-      '--r', String(swimmer.r ?? 50.0),
-      '--max-coast', String(swimmerMaxCoastFrames),
-      '--reid-sim', String(swimmer.reid_sim ?? 0.5),
-      '--gate-dist', String(swimmer.gate_dist ?? 140.0),
-      '--gate-scale', String(swimmer.gate_scale ?? 2.2),
-      '--smooth-alpha', String(swimmer.smooth_alpha ?? 0.3),
-      '--max-center-speed', String(swimmer.max_center_speed ?? 800.0),
-      '--max-size-rate', String(swimmer.max_size_rate ?? 1.0),
-      '--hold-x-px', String(swimmer.hold_x_px ?? 360.0),
-      '--hold-y-px', String(swimmer.hold_y_px ?? 600.0),
-      '--hold-release', String(swimmer.hold_release ?? 150.0),
-      '--conf-lock', String(swimmer.conf_lock ?? 0.35),
-      '--size-tol', String(swimmer.size_tol ?? 0.35),
-      '--vft-alpha', String(swimmer.vft_alpha ?? 0.35),
-      '--deadzone-beta', String(swimmer.deadzone_beta ?? 0.15),
-      '--center-median-window', String(swimmer.center_median_window ?? 11)
+      '--loop-hz', String(swimmerLoopHz)
     ];
   } else if (requestedMode === 'swim_cap' || requestedMode === 'vessel') {
     const visual = gimbalConfig[requestedMode] || {}, model = availability.model;
@@ -3410,13 +3386,14 @@ function startGimbalTracking(options = {}) {
       TORCH_NUM_THREADS: trackerThreadLimitText,
       OPENCV_OPENCL_RUNTIME: 'disabled'
     };
+    const workerEnvPrefix = requestedMode === 'swimmer' ? 'SWIMMER' : 'VISUAL';
     const trackerPythonExec = VISUAL_TARGETS.includes(requestedMode)
-      ? (process.env.SWIMMER_PYTHON_EXEC || PYTHON_EXEC) : PYTHON_EXEC;
+      ? (process.env[`${workerEnvPrefix}_PYTHON_EXEC`] || PYTHON_EXEC) : PYTHON_EXEC;
     if (VISUAL_TARGETS.includes(requestedMode)) {
       childEnv.YOLO_OFFLINE = 'true';
       childEnv.YOLO_AUTOINSTALL = 'false';
-      if (process.env.SWIMMER_LD_LIBRARY_PATH) childEnv.LD_LIBRARY_PATH = process.env.SWIMMER_LD_LIBRARY_PATH;
-      if (process.env.SWIMMER_YOLO_CONFIG_DIR) childEnv.YOLO_CONFIG_DIR = process.env.SWIMMER_YOLO_CONFIG_DIR;
+      if (process.env[`${workerEnvPrefix}_LD_LIBRARY_PATH`]) childEnv.LD_LIBRARY_PATH = process.env[`${workerEnvPrefix}_LD_LIBRARY_PATH`];
+      if (process.env[`${workerEnvPrefix}_YOLO_CONFIG_DIR`]) childEnv.YOLO_CONFIG_DIR = process.env[`${workerEnvPrefix}_YOLO_CONFIG_DIR`];
     }
     const child = spawn(trackerPythonExec, args, { cwd: PROJECT_ROOT, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
     const worker = { worker_epoch: workerEpoch, mode_generation: modeGeneration, detector: requestedMode };
@@ -3506,7 +3483,7 @@ function startGimbalTracking(options = {}) {
           try {
             const target = JSON.parse(line.slice(7));
             let capturedAt;
-            if (options.cinema || requestedMode === 'swim_cap' || requestedMode === 'vessel') {
+            if (options.cinema || VISUAL_TARGETS.includes(requestedMode)) {
               capturedAt = measuredMonoTargetTime(target, measuredFrame, {
                 now: Date.now(), monotonicMs: Number(process.hrtime.bigint()) / 1e6, maxAgeMs: GIMBAL_TRACK_TARGET_TIMEOUT_MS });
               if (capturedAt === null || measuredFrame?.worker_epoch !== workerEpoch) {

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { resolveVisualModel } from '../backend/visual_model_registry.js';
-import { validateEngineSpec, downloadEngine } from '../scripts/install_visual_engine.mjs';
+import { resolveVisualModel, validVisualClasses } from '../backend/visual_model_registry.js';
+import { validateEngineSpec, downloadEngine, verifyEngineFile } from '../scripts/install_visual_engine.mjs';
 
 test('installed verified engine is selected without loading a model and absent vessel remains explicit', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manta-model-registry-'));
@@ -50,4 +50,45 @@ test('engine download verifies content and never activates corrupt or incomplete
   assert.equal(fs.existsSync(destination), false);
   assert.throws(() => validateEngineSpec({ ...spec, url: 'http://example.invalid/vessel.engine' }), /HTTPS/);
   assert.throws(() => validateEngineSpec({ ...spec, sha256: null }), /SHA-256/);
+  assert.equal(validateEngineSpec({ ...spec, url: null }, { requireUrl: false }).model_id, 'vessel');
+  assert.throws(() => validateEngineSpec({ ...spec, url: null }));
+  fs.writeFileSync(destination, bytes);
+  verifyEngineFile(spec, destination);
+  fs.writeFileSync(destination, Buffer.alloc(bytes.length));
+  assert.throws(() => verifyEngineFile(spec, destination), /SHA-256/);
+});
+
+test('swimmer engine must match the new two-class source, precision, preprocessing and library contract', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manta-swimmer-engine-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'config')); fs.mkdirSync(path.join(root, 'models/installed'), { recursive: true });
+  const spec = { model_id: 'yolov8n_head_944_512_30e', class_names: ['swimmer', 'head'], input_size: [512, 512],
+    source_sha256: 'a'.repeat(64), engine_required: true, engine_precision: 'fp32', preprocessing: 'fixed_letterbox' };
+  fs.writeFileSync(path.join(root, 'config/visual-models.json'), JSON.stringify({ models: { swimmer: spec } }));
+  fs.writeFileSync(path.join(root, 'models/installed/swimmer.engine'), 'engine');
+  const engine = { ...spec, path: 'models/installed/swimmer.engine', verified: true, bytes: 6,
+    sha256: createHash('sha256').update('engine').digest('hex'), precision: 'fp32', runtime: { ultralytics: '8.4.59' } };
+  const write = entry => fs.writeFileSync(path.join(root, 'models/installed/registry.json'), JSON.stringify({ models: { swimmer: entry } }));
+  write(engine);
+  assert.equal(resolveVisualModel('swimmer', { projectRoot: root }).format, 'engine');
+  for (const changes of [{ source_sha256: 'b'.repeat(64) }, { precision: 'fp16' }, { model_id: 'swimmer' },
+    { class_names: ['head', 'swimmer'] }, { input_size: [640, 640] }, { runtime: { ultralytics: '8.3.52' } },
+    { preprocessing: 'rect' }, { path: 'models/installed/swimmer.pt' }]) {
+    write({ ...engine, ...changes });
+    assert.equal(resolveVisualModel('swimmer', { projectRoot: root }).available, false, JSON.stringify(changes));
+  }
+  assert.equal(validVisualClasses('swimmer', ['swimmer', 'head']), true);
+  assert.equal(validVisualClasses('swimmer', ['swimmer']), false);
+  assert.equal(validVisualClasses('vessel', ['swimmer', 'head']), false);
+});
+
+test('delivered swimmer source checkpoint matches its build-only manifest', () => {
+  const base = new URL('../models/swimmer_head_v2/', import.meta.url);
+  const manifest = JSON.parse(fs.readFileSync(new URL('manifest.json', base)));
+  const checkpoint = fs.readFileSync(new URL(manifest.source.path, base));
+  assert.equal(checkpoint.length, 6203171);
+  assert.equal(createHash('sha256').update(checkpoint).digest('hex'), '434dfb69cc059307ece4efde2093ea0b8000f4378d3184f976aafbea0ca8340c');
+  assert.equal(manifest.source.sha256, createHash('sha256').update(checkpoint).digest('hex'));
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'bytetrack.yaml'])
+    assert.ok(fs.statSync(new URL(name, base)).size > 0);
 });

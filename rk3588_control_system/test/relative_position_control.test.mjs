@@ -330,29 +330,43 @@ test('switching away from a warm face worker retires it without spawning another
   assert.deepEqual(calls, [[true, false]]);
 });
 
-test('server launches one selected registry model with its exact input shape and class validation', () => {
+test('server launches one selected registry model with exact shape and an isolated swimmer engine runtime', () => {
   for (const mode of ['swimmer', 'swim_cap', 'vessel']) {
     const writes = [], model = { modelId: mode + '-v1', path: 'fixture/' + mode + '.engine',
-      inputSize: mode === 'swimmer' ? [640, 640] : [192, 352], classNames: [mode === 'swim_cap' ? 'pink_cap' : mode] };
+      inputSize: mode === 'swimmer' ? [512, 512] : [192, 352],
+      classNames: mode === 'swimmer' ? ['swimmer', 'head'] : [mode === 'swim_cap' ? 'pink_cap' : mode] };
     const context = { path, fs: { existsSync: () => true }, PROJECT_ROOT: 'fixture',
       gimbalTrackModeAvailability: () => ({ ok: true, mode, model }),
       resolveGimbalVisualModel() {}, VISUAL_TARGETS: ['swimmer', 'swim_cap', 'vessel'],
       isBeaconCalibrationActive: () => false, isGimbalTrackingActive: () => false,
       gimbalWorkerPendingExit: () => false, gimbalTrackRestartTimer: null,
       gimbalState: { trackingActive: false }, perceptionService: { invalidate() {} }, cleanupStaleGimbalTrackWorkers() {},
-      GIMBAL_STREAM_PROXY_PORT: 5001, gimbalConfig: { swimmer: { imgsz: 320 } },
+      GIMBAL_STREAM_PROXY_PORT: 5001, gimbalConfig: { swimmer: { imgsz: 320,
+        source: 'legacy-camera', weights: 'legacy.pt', tracker: 'legacy.yaml' } },
       randomUUID: () => 'fixture-epoch', experimentTrackGeneration: 0, experimentLive: { visionWorker() {} },
-      process: { env: {} }, PYTHON_EXEC: 'python', resetGimbalTrackMotionState() {}, updateGimbalTrackStatus() {},
+      process: { env: { SWIMMER_PYTHON_EXEC: 'swimmer-python', VISUAL_PYTHON_EXEC: 'visual-python',
+        SWIMMER_LD_LIBRARY_PATH: 'swimmer-libs', VISUAL_LD_LIBRARY_PATH: 'visual-libs',
+        SWIMMER_YOLO_CONFIG_DIR: 'swimmer-settings', VISUAL_YOLO_CONFIG_DIR: 'visual-settings' } },
+      PYTHON_EXEC: 'python', resetGimbalTrackMotionState() {}, updateGimbalTrackStatus() {},
       gimbalTrackLostMessage: () => 'searching', addLog() {},
-      spawn(command, args) { writes.push({ command, args }); return { stdout: { on() {} }, stderr: { on() {} }, on() {} }; } };
-    const result = serverFunction('startGimbalTracking', context)({ mode, cinema: true });
+      spawn(command, args, options) { writes.push({ command, args, options }); return { stdout: { on() {} }, stderr: { on() {} }, on() {} }; } };
+    const result = serverFunction('startGimbalTracking', context)({ mode });
     assert.equal(result.ok, true); assert.equal(writes.length, 1);
     const args = writes[0].args, value = flag => args[args.indexOf(flag) + 1];
     assert.equal(value('--weights'), model.path); assert.equal(value('--model-id'), model.modelId);
-    assert.equal(value(mode === 'swimmer' ? '--expected-class' : '--class-name'), model.classNames[0]);
-    assert.equal(value(mode === 'swimmer' ? '--imgsz' : '--imgsz-height'), String(model.inputSize[0]));
-    if (mode !== 'swimmer') {
-      assert.equal(value('--target'), mode); assert.equal(value('--imgsz-width'), String(model.inputSize[1]));
+    assert.equal(value('--imgsz-height'), String(model.inputSize[0]));
+    assert.equal(value('--imgsz-width'), String(model.inputSize[1]));
+    assert.equal(value('--source'), 'http://127.0.0.1:5001/stream.mjpg');
+    const prefix = mode === 'swimmer' ? 'swimmer' : 'visual';
+    assert.equal(writes[0].command, prefix + '-python');
+    assert.equal(writes[0].options.env.LD_LIBRARY_PATH, prefix + '-libs');
+    assert.equal(writes[0].options.env.YOLO_CONFIG_DIR, prefix + '-settings');
+    if (mode === 'swimmer') {
+      assert.equal(args[1], path.join('fixture', 'scripts', 'swimmer_engine_track.py'));
+      for (const legacy of ['--tracker', '--expected-class', '--imgsz', '--q', '--r', '--max-coast'])
+        assert.equal(args.includes(legacy), false);
+    } else {
+      assert.equal(value('--target'), mode); assert.equal(value('--class-name'), model.classNames[0]);
     }
     assert.ok(args.includes('--single-target-output'));
     assert.equal(context.gimbalState.trackRuntime.target_type, mode);
