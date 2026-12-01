@@ -5,6 +5,10 @@ import { createHash } from 'node:crypto';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const VISUAL_TARGETS = Object.freeze(['swimmer', 'swim_cap', 'vessel']);
+export function validVisualClasses(target, names) {
+  return Array.isArray(names) && names.every(name => typeof name === 'string' && name.length > 0)
+    && (target === 'swimmer' ? JSON.stringify(names) === JSON.stringify(['swimmer', 'head']) : names.length === 1);
+}
 const within = (root, name) => {
   if (typeof name !== 'string' || !name || path.isAbsolute(name)) return null;
   const result = path.resolve(root, name);
@@ -36,8 +40,7 @@ export function resolveVisualModel(target, { projectRoot = ROOT,
   const blocked = (reason, modelId = target) => ({ available: false, path: null, modelId, reason });
   if (!VISUAL_TARGETS.includes(target)) return blocked('未知的视觉目标');
   const spec = read(manifestPath)?.models?.[target];
-  if (!spec || !Array.isArray(spec.class_names) || spec.class_names.length !== 1
-      || !spec.class_names.every(name => typeof name === 'string' && name.length > 0)
+  if (!spec || !validVisualClasses(target, spec.class_names)
       || !Array.isArray(spec.input_size) || spec.input_size.length !== 2
       || !spec.input_size.every(size => Number.isInteger(size) && size > 0 && size % 32 === 0))
     return blocked('视觉模型配置无效');
@@ -46,10 +49,16 @@ export function resolveVisualModel(target, { projectRoot = ROOT,
   if (installed && installed.model_id === spec.model_id && enginePath?.endsWith('.engine')
       && installed.verified === true && installedAssetMatches(enginePath, installed)
       && JSON.stringify(installed.class_names) === JSON.stringify(spec.class_names)
-      && JSON.stringify(installed.input_size) === JSON.stringify(spec.input_size)) {
+      && JSON.stringify(installed.input_size) === JSON.stringify(spec.input_size)
+      && (!spec.source_sha256 || installed.source_sha256 === spec.source_sha256)
+      && (!spec.engine_precision || installed.precision === spec.engine_precision)
+      && (!spec.preprocessing || installed.preprocessing === spec.preprocessing)
+      && (target !== 'swimmer' || installed.runtime?.ultralytics === '8.4.59')) {
     return { available: true, path: enginePath, modelId: spec.model_id, format: 'engine',
       classNames: spec.class_names, inputSize: spec.input_size, reason: null };
   }
+  if (target === 'swimmer' || spec.engine_required === true)
+    return blocked('游泳者 engine 尚未安装或与当前模型版本不匹配', spec.model_id);
   const fallback = target === 'swimmer' ? swimmerFallback : spec.fallback_path;
   const weights = within(projectRoot, fallback);
   if (!weights || !fs.existsSync(weights)) return blocked('模型待配置或下载', spec.model_id);

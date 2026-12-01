@@ -7,4 +7,6 @@ pyserial>=3.5,<4
 # Exercise display-frame alignment and the encoded fixture on Linux CI.
 av>=14,<17
 numpy>=1.24,<2
+# Pure swimmer head-association/selection policy tests; no Torch/CUDA required.
+scipy==1.15.3
 opencv-python-headless>=4.8,<4.12

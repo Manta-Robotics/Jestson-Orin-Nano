@@ -4,7 +4,7 @@
 
 ## 运行文件与准备条件
 
-模型契约位于 `config/visual-models.json`。泳者沿用 `scripts/best.pt`；泳帽使用 `models/pink_cap_v1/pink_cap_yolov8n_v1.pt`；船体尚无模型，需模型负责人提供经验证的单类检测权重和类别名。当前船体入口只预留接口，不能用泳者或泳帽权重代替。
+模型契约位于 `config/visual-models.json`。泳者使用 `yolov8n_head_944_512_30e` 的双类别检测与双 ByteTrack，运行仅允许已安装 engine；`models/swimmer_head_v2/source.pt` 只作构建源，不回退到旧 PT。泳帽使用 `models/pink_cap_v1/pink_cap_yolov8n_v1.pt` 或匹配 engine；船体尚无模型，需模型负责人提供单类检测权重和类别名。泳者独立环境、构建和接口见 [游泳者 engine 接入](swimmer-engine-integration.md)。
 
 需要模型负责人提供：每个 engine 的 HTTPS 下载地址、SHA-256、字节数、目标类别、输入尺寸、TensorRT/CUDA 版本和 GPU compute capability。仓库未提供现成 engine 下载地址；部署时使用负责人发布的 `release.json`。不要把 Windows / 其他 GPU 构建的 engine 当成 Jetson 通用文件。
 
@@ -38,9 +38,9 @@ node scripts/install_visual_engine.mjs --manifest /path/to/release.json --target
 }
 ```
 
-相同命令可选择 `swimmer` 或 `vessel`。泳者目前固定输入 640×640，泳帽为 416×768；船体默认预留 640×640。模型文件、类别名和输入尺寸必须与 `config/visual-models.json` 一致。新的模型版本或类别需同步更改该契约，不应把另一类别写在旧 `model_id` 下。
+相同命令可选择 `swimmer` 或 `vessel`。泳者固定 512×512、FP32，类别顺序为 `[swimmer,head]`；泳帽为 416×768、单类 `pink_cap`；船体默认预留 640×640 单类模型。模型版本、类别和尺寸必须与 `config/visual-models.json` 一致。泳者清单还必须有匹配的 `source_sha256`、`precision:fp32`、`preprocessing:fixed_letterbox` 及 `runtime.ultralytics:8.4.59`。
 
-后端在启动相应云台任务时优先解析已经验证安装的 engine，否则使用现有配置的 PT；船体没有 PT fallback。云台船体与泳帽共用 `visual_target_track.py` 的接口，泳者保留现有跟踪算法并传入解析后的 engine 路径。安装文件存在只代表可配置；“推理就绪”需工作进程真实加载和回执。
+泳者只解析匹配新版本的已安装 engine；缺失或校验失败保持不可用。其他类别优先解析已验证 engine，再按各自配置决定是否允许 PT。船体默认没有 PT fallback。云台船体与泳帽共用 `visual_target_track.py`；泳者使用专用 `swimmer_engine_track.py`。安装文件存在只代表可配置，推理就绪需实际帧结果与回执。
 
 ## 没有 engine 时在目标板构建
 
@@ -50,7 +50,7 @@ ONNX 是模型交换／转换格式；当前 PT 推理路径不要求用户另�
 /path/to/jetson/python scripts/export_visual_engine.py --target swim_cap --weights models/pink_cap_v1/pink_cap_yolov8n_v1.pt --url https://YOUR-MODEL-HOST/pink_cap_v1.engine
 ```
 
-脚本在 `models/installed/build-<id>/` 导出固定输入、batch=1、FP16、无内置 NMS 的 engine，加载验证后生成带真实哈希及运行环境的 `release.json`。该命令不会上传。由模型负责人通过批准的发布渠道分发 engine 和清单，烧录后的同环境板再执行安装命令。软件版本或硬件不匹配时重新构建。导出流程不等于完成精度和实艇验收。
+脚本在 `models/installed/build-<id>/` 导出固定输入、batch=1、无内置 NMS 的 engine；默认 FP16，泳者按契约使用 FP32。加载验证后生成带真实哈希及运行环境的 `release.json`，不会上传。构建命令也可省略 `--url`，随后安装时用 `--local-engine <实际engine路径>` 本地激活；没有本地文件时才从清单的真实 HTTPS 地址下载。软件或硬件不匹配时重新构建，导出不等于完成精度和实艇验收。
 
 ## 双目负责人需要实现的部分
 

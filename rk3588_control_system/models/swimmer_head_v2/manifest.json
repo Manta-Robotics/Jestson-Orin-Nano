@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "target_type": "swimmer",
+  "model_id": "yolov8n_head_944_512_30e",
+  "class_names": ["swimmer", "head"],
+  "source": {
+    "path": "source.pt",
+    "format": "pytorch",
+    "bytes": 6203171,
+    "sha256": "434dfb69cc059307ece4efde2093ea0b8000f4378d3184f976aafbea0ca8340c"
+  },
+  "ultralytics_version": "8.4.59"
+}
