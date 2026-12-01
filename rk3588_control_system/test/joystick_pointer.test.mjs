@@ -5,8 +5,10 @@ import vm from 'node:vm';
 
 function setup(width = 160) {
   const handlers = {}, windowHandlers = {}, documentHandlers = {}, commands = [];
+  const classes = new Set();
   let captured = null;
   const root = { getBoundingClientRect: () => ({ left: 20, top: 30, width, height: width }),
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
     setAttribute() {}, addEventListener: (event, fn) => { handlers[event] = fn; },
     setPointerCapture: id => { captured = id; }, hasPointerCapture: id => captured === id,
     releasePointerCapture: () => { captured = null; } };
@@ -30,6 +32,7 @@ for (const width of [86, 160]) {
     const t = setup(width), cx = 20 + width / 2, cy = 30 + width / 2;
     const down = t.event(1, cx, cy); t.handlers.pointerdown(down);
     assert.equal(down.defaultPrevented, true);
+    assert.equal(t.root.classList.contains('dragging'), true);
     const right = t.event(1, cx + width, cy); t.handlers.pointermove(right);
     assert.equal(right.defaultPrevented, true);
     assert.equal(t.commands.at(-1).x, 1); assert.equal(t.commands.at(-1).y, 0);
@@ -37,6 +40,7 @@ for (const width of [86, 160]) {
     assert.equal(t.commands.at(-1).x, -1); assert.equal(t.commands.at(-1).y, 0);
     t.handlers.pointerup(t.event(1, cx, cy));
     assert.deepEqual(t.commands.at(-1), { x: 0, y: 0 });
+    assert.equal(t.root.classList.contains('dragging'), false);
   });
 }
 
@@ -45,6 +49,7 @@ test('a second finger cannot hijack or release the active joystick', () => {
   t.handlers.pointermove(t.event(1, 150, 110)); const before = t.commands.length;
   t.handlers.pointerdown(t.event(2, 20, 110)); t.handlers.pointerup(t.event(2, 20, 110));
   assert.equal(t.commands.length, before);
+  assert.equal(t.root.classList.contains('dragging'), true);
   t.handlers.pointermove(t.event(1, 180, 110)); assert.equal(t.commands.at(-1).x, 1);
 });
 
@@ -54,6 +59,7 @@ test('idle blur does not send a stop command; active cancellation stops exactly 
   const before = t.commands.length; t.handlers.pointercancel(t.event(1, 150, 110));
   t.handlers.lostpointercapture(t.event(1, 150, 110));
   assert.equal(t.commands.length, before + 1); assert.deepEqual(t.commands.at(-1), { x: 0, y: 0 });
+  assert.equal(t.root.classList.contains('dragging'), false);
 });
 
 test('drag uses a fixed origin and orientation changes stop active input', () => {
@@ -62,11 +68,13 @@ test('drag uses a fixed origin and orientation changes stop active input', () =>
   t.handlers.pointermove(t.event(1, 100, 110)); assert.equal(t.commands.at(-1).x, 0);
   t.handlers.pointermove(t.event(1, 180, 110));
   t.windowHandlers.resize(); assert.deepEqual(t.commands.at(-1), { x: 0, y: 0 });
+  assert.equal(t.root.classList.contains('dragging'), false);
 });
 
 test('automatic mode and non-primary mouse button do not start manual control', () => {
   const t = setup(); t.scope.state.driveMode = 'auto';
   t.handlers.pointerdown(t.event(1, 180, 110)); assert.equal(t.commands.length, 0);
+  assert.equal(t.root.classList.contains('dragging'), false);
   t.scope.state.driveMode = 'manual';
   t.handlers.pointerdown(t.event(1, 180, 110, { pointerType: 'mouse', button: 2 }));
   assert.equal(t.commands.length, 0);

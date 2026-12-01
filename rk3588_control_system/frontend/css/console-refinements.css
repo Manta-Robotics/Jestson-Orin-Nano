@@ -1,0 +1,229 @@
+/* Field console refinements. Keep the existing camera, controls, and status order. */
+.quad { background: var(--bg3); box-shadow: none; }
+.relative-position-panel { background: var(--bg2); }
+.attitude-orb { box-shadow: inset 0 0 38px rgba(0, 0, 0, .58); }
+.control-identity i, .motor-link-dot,
+.motor-status-card.connected .motor-link-dot,
+.motor-status-card.output-only .motor-link-dot,
+.motor-status-card.offline .motor-link-dot { box-shadow: none; }
+.status-dot::after { display: none; }
+.tracking-method-btn.active {
+  background: var(--ice-dim);
+  border-color: var(--ice);
+  box-shadow: none;
+}
+.drive-follow-switch, .drive-follow-switch.active, .drive-follow-switch.busy { box-shadow: none; }
+.drive-follow-switch { background: var(--ice-dim); }
+.drive-follow-switch.active { background: var(--green-dim); }
+.drive-follow-switch.busy { background: var(--orange-dim); }
+.arm-control-hint {
+  display: block;
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.arm-control-hint[hidden] { display: none; }
+.arm-control { width: 100%; max-width: 220px; }
+.arm-slider, .disarm-button { width: 100%; min-height: 44px; height: 44px; }
+.arm-slider-thumb { width: 36px; height: 36px; }
+.arm-slider-fill { width: calc(var(--arm-x) + 42px); }
+.arm-slider-label { inset: 0 8px 0 44px; font-size: 11px; }
+.arm-slider:focus-visible, .joystick-wrap:focus-visible, .disarm-button:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 3px;
+}
+.joystick-wrap.dragging .joystick-stick {
+  transition: none;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .36), 0 0 0 3px var(--ice-dim);
+}
+@media (prefers-reduced-motion: reduce) {
+  .arm-slider-thumb, .joystick-stick { transition: none; }
+  .disarm-button { animation: none; }
+}
+.media-thumb, .media-thumb video { background: #0d1722; color-scheme: dark; }
+.media-play-btn {
+  background: rgba(5, 12, 18, .82);
+  border-color: rgba(255, 255, 255, .52);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .32);
+}
+.media-play-btn:hover { background: rgba(5, 12, 18, .94); }
+/* Video surfaces stay dark in both themes, so their controls keep light ink. */
+body[data-theme="light"] .video-feed,
+body[data-theme="light"] .media-thumb {
+  --t1: #f4f8fb;
+  --t2: rgba(238, 247, 252, .82);
+  --t3: rgba(228, 241, 248, .68);
+  --ice: #7ec8e3;
+  --green: #4ade80;
+  --orange: #fb923c;
+  --red: #ef4444;
+}
+body[data-theme="light"] .media-thumb,
+body[data-theme="light"] .media-thumb video {
+  background: #0d1722;
+  color-scheme: dark;
+  transform: translateZ(0);
+}
+body[data-theme="light"] .media-thumb .media-rate-select {
+  background: #17232d;
+  color: #f6fbff;
+  border-color: rgba(255, 255, 255, .28);
+  color-scheme: dark;
+}
+body[data-theme="light"] .media-thumb .media-rate-select option { background: #17232d; color: #f6fbff; }
+body[data-theme="light"] .quad,
+body[data-theme="light"] .control-toolbar,
+body[data-theme="light"] .device-card,
+body[data-theme="light"] .media-card { box-shadow: none; }
+.media-card.featured {
+  border-color: var(--ice);
+  box-shadow: none;
+}
+.media-card:hover { transform: none; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+@media (hover: hover) and (pointer: fine) {
+  .media-card:hover { transform: translateY(-2px); }
+}
+.media-download-btn, .media-segment, .gimbal-action-btn, .gimbal-mode-btn,
+.nav-tab, .icon-btn, .relative-radar-expand {
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms cubic-bezier(.23, 1, .32, 1);
+}
+.media-download-btn:active, .media-segment:active, .gimbal-action-btn:active,
+.gimbal-mode-btn:active, .nav-tab:active, .icon-btn:active,
+.relative-radar-expand:active { transform: scale(.97); }
+
+/* Keyboard focus must remain visible in the dark and light themes. */
+:where(button, input, select, [role="slider"], [role="button"]):focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+.device-option:focus-visible, .pin-input:focus-visible,
+.demo-slider input:focus-visible { outline: 2px solid var(--ice); outline-offset: 2px; }
+.demo-slider input { height: 44px; background: transparent; }
+.demo-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border2);
+}
+.media-card:focus-within .media-player-bar { opacity: 1; }
+
+@media (pointer: coarse) and (orientation: landscape) {
+  .relative-radar-expand, .relative-range-select, .media-rate-select,
+  .media-scrubber, .imu-calibrate-btn, .tracking-method-btn,
+  .status-pill, .device-picker-rescan, .arm-slider,
+  .gimbal-fault-overlay button { min-height: 44px; }
+  .media-scrubber { touch-action: pan-y; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+.media-info-left strong { color: var(--t1); }
+.media-info-left small { color: var(--t2); }
+.media-download-btn { font-size: 12px; font-weight: 600; }
+.media-empty { padding: 24px; line-height: 1.5; color: var(--t2); }
+
+/* Board power and session exit are different actions. */
+#shutdownBoardButton { border: 1px solid rgba(239, 68, 68, .42); }
+#disconnectButton {
+  border: 1px solid var(--border2);
+  background: var(--bg2);
+  color: var(--t2);
+}
+#disconnectButton:hover { border-color: var(--ice); background: var(--ice-dim); color: var(--t1); }
+
+@media (orientation: landscape) and (max-width: 1366px) {
+  .media-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .media-card {
+    min-width: 0;
+  }
+
+  .media-info-left strong { font-size: 14px; }
+  .media-info-left small { font-size: 12px; }
+  .media-count { color: var(--t2); }
+
+  .drive-body > .relative-position-panel {
+    min-height: 390px;
+    padding: 10px;
+    grid-template-rows: 92px auto 32px 22px 20px 42px auto;
+    row-gap: 4px;
+  }
+  .drive-body .relative-position-head {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-rows: 44px 44px;
+    overflow: visible;
+    gap: 4px;
+  }
+  .drive-body .relative-position-head > span {
+    align-self: center;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .drive-body .relative-radar-expand {
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--border2);
+    border-radius: 8px;
+    background: var(--bg2);
+    font-size: 19px;
+    line-height: 1;
+  }
+  .drive-body .relative-head-controls { height: 44px; gap: 8px; }
+  .drive-body .relative-range-select {
+    min-width: 68px;
+    max-width: 68px;
+    height: 44px;
+    padding: 3px 6px;
+    border-color: var(--border2);
+    background: var(--bg2);
+    color: var(--t1);
+    color-scheme: dark;
+    font: 600 11px var(--fm);
+  }
+  body[data-theme="light"] .drive-body .relative-range-select { color-scheme: light; }
+  .drive-body .relative-head-controls b { font-size: 10px; line-height: 18px; }
+  .drive-body .relative-sample-row[data-kind="trusted"] { font-size: 10px; line-height: 26px; }
+  .drive-body .relative-position-foot strong,
+  .drive-body .uwb-quality-row,
+  .drive-body .relative-decision { font-size: 10px; }
+  .drive-body .uwb-path-card header { font-size: 10px; line-height: 16px; }
+  .drive-body .uwb-path-card header b { font-size: 9px; line-height: 16px; }
+  .drive-body .uwb-path-card small { font-size: 10px; line-height: 14px; }
+  .motor-status-card header, .motor-status-card small { font-size: 10px; }
+  .tracking-method-btn small { font-size: 10px; line-height: 1.25; }
+  .gimbal-mode-btn { font-size: 12px; }
+}
+
+@media (orientation: landscape) and (max-width: 1000px) {
+  .quad-video { height: clamp(205px, 54dvh, 270px); }
+  .media-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .media-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(175px, .75fr);
+    grid-template-rows: 210px;
+  }
+  .media-thumb { grid-column: 1; grid-row: 1; height: 210px; aspect-ratio: auto; }
+  .media-info {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: space-between;
+    padding: 14px;
+    border-left: 1px solid var(--border);
+  }
+  .media-info-left small { white-space: normal; }
+  .media-info-right { flex-direction: column; align-items: stretch; width: 100%; gap: 10px; }
+  .media-download-btn { min-height: 44px; }
+  .drive-body > .relative-position-panel { min-height: 390px; }
+}
