@@ -11,24 +11,26 @@ import {
 } from '../backend/gimbal_track_modes.js';
 
 test('new visual targets have stable mode IDs and existing modes remain available', () => {
+  const models = { resolveModel: mode => ({ available: mode !== 'vessel', modelId: mode }) };
   assert.equal(normalizeGimbalTrackMode('swim_cap'), 'swim_cap');
   assert.equal(normalizeGimbalTrackMode('swimcap'), 'swim_cap');
   assert.equal(normalizeGimbalTrackMode('boat'), 'vessel');
   assert.equal(normalizeGimbalTrackMode('uwb'), 'beacon');
-  assert.deepEqual(gimbalTrackModeCapabilities(), {
+  assert.deepEqual(gimbalTrackModeCapabilities(models), {
     face: true, swimmer: true, swim_cap: true, vessel: false, beacon: true
   });
-  for (const mode of ['face', 'swimmer', 'swim_cap', 'beacon']) assert.equal(gimbalTrackModeAvailability(mode).ok, true);
+  for (const mode of ['face', 'swimmer', 'swim_cap', 'beacon']) assert.equal(gimbalTrackModeAvailability(mode, models).ok, true);
+  assert.equal(gimbalTrackModeAvailability('vessel', { resolveModel: () => ({ available: true, modelId: 'vessel-v1' }) }).ok, true);
 });
 
 test('unconfigured models and unknown modes fail explicitly without falling back to face', () => {
   for (const mode of ['vessel']) {
-    const result = gimbalTrackModeAvailability(mode);
+    const result = gimbalTrackModeAvailability(mode, { resolveModel: () => ({ available: false, reason: '模型待配置或下载' }) });
     assert.equal(result.ok, false);
     assert.equal(result.statusCode, 409);
     assert.equal(result.code, 'GIMBAL_MODEL_NOT_CONFIGURED');
     assert.equal(result.mode, mode);
-    assert.match(result.error, /模型待接入/);
+    assert.match(result.error, /模型待配置或下载/);
     assert.notEqual(gimbalTrackLostMessage(mode), gimbalTrackLostMessage('face'));
   }
   const unknown = gimbalTrackModeAvailability('unexpected');
@@ -44,7 +46,7 @@ test('HTTP start rejects unavailable modes before opening the gimbal port', () =
   assert.ok(route.indexOf('gimbalTrackModeAvailability(') >= 0);
   assert.ok(route.indexOf('gimbalTrackModeAvailability(') < route.indexOf("openGimbalPort('web')"));
   const startAt = server.indexOf('function startGimbalTracking(');
-  const start = server.slice(startAt, startAt + 2700);
+  const start = server.slice(startAt, server.indexOf('\n}', startAt) + 2);
   assert.ok(start.indexOf('gimbalTrackModeAvailability(') >= 0);
   assert.ok(start.indexOf('gimbalTrackModeAvailability(') < start.indexOf('cleanupStaleGimbalTrackWorkers('));
   assert.match(route, /FUSION_USES_STEREO/);

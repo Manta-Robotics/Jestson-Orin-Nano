@@ -615,9 +615,10 @@ def run(args: argparse.Namespace) -> None:
     last_emit = 0.0
     last_status_emit = 0.0
     last_measured_frame_id = None
+    names_checked = False
 
     print(json.dumps({
-        "event": "ready",
+        "event": "loading",
         "source": source,
         "weights": str(weights),
         "tracker": str(tracker),
@@ -682,6 +683,15 @@ def run(args: argparse.Namespace) -> None:
                 if elapsed < min_interval:
                     time.sleep(min_interval - elapsed)
                 continue
+        if not names_checked:
+            names = list(model.names.values()) if isinstance(model.names, dict) else list(model.names)
+            if args.expected_class and names != args.expected_class:
+                emit_frame_result(frame_meta, 'error', 'swimmer', last_measured_frame_id=last_measured_frame_id)
+                emit_status('model_error', error='Model class metadata differs from configured swimmer classes')
+                cap.release()
+                raise RuntimeError('Swimmer model class metadata mismatch')
+            names_checked = True
+            print(json.dumps({'event': 'ready', 'detector': 'swimmer', 'model_id': args.model_id}), flush=True)
         measured_ids = result.boxes is not None and result.boxes.id is not None
         if result.boxes is not None and len(result.boxes) > 0:
             xyxy = result.boxes.xyxy.cpu().numpy()
@@ -810,6 +820,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--single-target-output", action="store_true", help="Publish only the selected swimmer in per-frame observations")
     p.add_argument("--source", default=DEFAULT_SOURCE)
     p.add_argument("--weights", default=str(DEFAULT_WEIGHTS))
+    p.add_argument("--expected-class", action="append")
+    p.add_argument("--model-id", default="swimmer")
     p.add_argument("--tracker", default=str(DEFAULT_TRACKER))
     p.add_argument("--conf", type=float, default=0.1)
     p.add_argument("--iou", type=float, default=0.5)

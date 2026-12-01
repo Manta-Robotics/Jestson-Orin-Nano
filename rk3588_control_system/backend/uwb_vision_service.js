@@ -3,8 +3,11 @@ import path from 'node:path';
 import { FUSION_DEFAULTS, validateFusionConfig } from '../frontend/js/uwb-vision-core.js';
 import { stereoDiagnostics } from './relative_position_control.js';
 import { evaluateUwbStereo } from './uwb_stereo_fusion.js';
+import { PERCEPTION_TARGETS } from './perception_service.js';
 
-export function installUwbVisionApi(app, { filename, getInputs, getStereo = () => null, model = '', defaults = {}, followInProgress = () => false, onFollowSourceChange = () => {} }) {
+export function installUwbVisionApi(app, { filename, getInputs, getStereo = () => null, model = '', defaults = {},
+    getTaskState = () => null, getTargetCapabilities = () => ({}),
+    followInProgress = () => false, onFollowSourceChange = () => {} }) {
     let config = { ...FUSION_DEFAULTS, ...validateFusionConfig(defaults) }, enabled = false;
     if (fs.existsSync(filename)) {
         try { config = { ...config, ...validateFusionConfig(JSON.parse(fs.readFileSync(filename, 'utf8'))) }; }
@@ -21,17 +24,24 @@ export function installUwbVisionApi(app, { filename, getInputs, getStereo = () =
         : evaluateUwbStereo({ ...getInputs(now, visionTarget), enabled, config, now });
     const read = () => {
         const state = evaluate(Date.now());
-        return { success: true, model: state.vision?.modelId || model, followSource, visionTarget, config: { ...config }, state };
+        const perception_task = getTaskState(), vision_targets = getTargetCapabilities() || {};
+        const capability = vision_targets[visionTarget];
+        const unavailable = capability?.configured === false || capability?.available === false;
+        const taskFailed = perception_task?.desired_target === visionTarget && perception_task?.state === 'error';
+        return { success: true, model: state.vision?.modelId || model, followSource, visionTarget, config: { ...config }, state,
+            perception_task, vision_targets, can_start: followSource === 'uwb' || (!unavailable && !taskFailed),
+            start_blocker: followSource === 'uwb' ? null : unavailable ? capability.reason || '双目模型未配置'
+                : taskFailed ? perception_task.reason || '双目模型启动失败' : null };
     };
     app.post('/api/uwb-vision/follow-source', (req, res) => {
         const source = req.body?.source;
         const target = req.body?.vision_target ?? visionTarget;
-        if (!['uwb', 'uwb+vision', 'stereo'].includes(source) || !['swimmer', 'swim_cap'].includes(target))
+        if (!['uwb', 'uwb+vision', 'stereo'].includes(source) || !PERCEPTION_TARGETS.includes(target))
             return res.status(400).json({ success: false, message: '跟随定位源无效' });
         if ((source !== followSource || target !== visionTarget) && followInProgress())
             return res.status(409).json({ success: false, code: 'FOLLOW_ACTIVE', message: '请停止船体跟随后再切换定位源' });
         try { selectSource(source, target); }
-        catch (error) { return res.status(409).json({ success: false, message: error.message }); }
+        catch (error) { return res.status(error.statusCode || 409).json({ success: false, code: error.code, message: error.message }); }
         return res.json(read());
     });
     app.get('/api/uwb-vision/state', (_req, res) => res.json(read()));

@@ -58,7 +58,7 @@ test('a provider advertises its modes and controls transition state from authori
   assert.equal((await (await api('stop', {})).json()).data.state, 'idle');
 });
 
-test('an unavailable swim cap model rejects vision selection without changing a running session', async (t) => {
+test('an unavailable class can be selected while the provider controls readiness', async (t) => {
   let selected = 'swimmer';
   const calls = [];
   const api = await mount(t, {
@@ -69,11 +69,11 @@ test('an unavailable swim cap model rejects vision selection without changing a 
     setVision: async (enabled, target) => { calls.push([enabled, target]); selected = target; }
   });
   const unavailable = await api('vision', { p_enabled: true, vision_target: 'swim_cap' });
-  assert.equal(unavailable.status, 409);
-  assert.equal((await unavailable.json()).code, 'CINEMATOGRAPHY_VISION_TARGET_UNAVAILABLE');
-  assert.equal(selected, 'swimmer');
-  assert.deepEqual(calls, []);
+  assert.equal(unavailable.status, 200);
+  assert.equal((await unavailable.json()).data.vision_target, 'swim_cap');
+  assert.equal(selected, 'swim_cap');
+  assert.deepEqual(calls, [[true, 'swim_cap']]);
   assert.equal((await api('vision', { p_enabled: true, vision_target: 'unknown' })).status, 400);
   assert.equal((await api('vision', { p_enabled: true, vision_target: 'swimmer' })).status, 200);
-  assert.deepEqual(calls, [[true, 'swimmer']]);
+  assert.deepEqual(calls, [[true, 'swim_cap'], [true, 'swimmer']]);
 });

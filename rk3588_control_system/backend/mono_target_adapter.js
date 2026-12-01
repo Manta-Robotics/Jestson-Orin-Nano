@@ -10,7 +10,7 @@ export function measuredMonoTargetTime(target, frame, { now = Date.now(),
 // coasted TARGET box. The two line protocols must refer to exactly the same frame.
 export function monoTargetObservation(target, frame, { mode, sensorId = 'gimbal',
   now = Date.now(), monotonicMs = Number(process.hrtime.bigint()) / 1e6 } = {}) {
-  if (!['swimmer', 'swim_cap'].includes(mode) || target?.coasting === true || frame?.state !== 'detected'
+  if (!['swimmer', 'swim_cap', 'vessel'].includes(mode) || target?.coasting === true || frame?.state !== 'detected'
     || frame.detector !== mode || !target.frame_id || target.frame_id !== frame.frame_id
     || !frame.stream_epoch || !Number.isSafeInteger(frame.source_sequence)
     || frame.time_kind !== 'host_decode' || target.obs_ns !== frame.obs_ns) return null;
@@ -22,7 +22,7 @@ export function monoTargetObservation(target, frame, { mode, sensorId = 'gimbal'
     : frame.targets?.[frame.selected_index ?? -1];
   if (!selected || ![selected.x, selected.y, selected.w, selected.h, selected.confidence].every(Number.isFinite)) return null;
   return { schema_version: 1, source: 'mono', sensor_id: sensorId, target_type: mode,
-    model_id: mode === 'swim_cap' ? 'pink_cap_v1' : 'swimmer', stream_epoch: frame.stream_epoch,
+    model_id: target.model_id || (mode === 'swim_cap' ? 'pink_cap_v1' : mode), stream_epoch: frame.stream_epoch,
     frame_id: frame.frame_id, sequence: frame.source_sequence, captured_at_ms: capturedAt,
     status: 'detected', model_confidence: selected.confidence,
     image: { width, height, bbox_xyxy_px: [selected.x * width, selected.y * height,

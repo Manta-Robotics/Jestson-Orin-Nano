@@ -53,6 +53,11 @@
 .uv-target-control { display: inline-flex; align-items: center; gap: 8px; }
 .uv-target-control[hidden] { display: none; }
 .uv-route { margin: 7px 0 3px; color: var(--t2); line-height: 1.5; }
+.uv-task { margin: 4px 0; color: var(--t2); line-height: 1.5; }
+.uv-task[data-phase="ready"] { color: var(--green); }
+.uv-task[data-phase="error"] { color: var(--orange); }
+body[data-theme="light"] .uv-task[data-phase="ready"] { color: #116e40; }
+body[data-theme="light"] .uv-task[data-phase="error"] { color: #9b4b13; }
 #uwbVisionModule :is(select, .uv-btn, .uv-fields input) {
   min-height: 30px;
   max-width: 100%;

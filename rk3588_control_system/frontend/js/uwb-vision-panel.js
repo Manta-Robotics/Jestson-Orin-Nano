@@ -1,4 +1,5 @@
 import { FUSION_DEFAULTS, evaluateUwbVision, validateFusionConfig } from './uwb-vision-core.js';
+import { stereoTaskStatus } from './perception-task-status.js';
 
 const host = document.getElementById('uwbVisionModule');
 if (host) mountFusionPanel(host);
@@ -15,9 +16,10 @@ function mountFusionPanel(host) {
     host.innerHTML = `<div class="uv-controls">
       <label for="followPositionSource">跟随定位</label>
       <select id="followPositionSource" disabled><option value="uwb">仅 UWB</option><option value="fusion">UWB＋双目融合</option><option value="stereo">双目视觉</option></select>
-      <label class="uv-target-control" for="followVisionTarget" hidden>识别目标 <select id="followVisionTarget"><option value="swimmer">泳者</option><option value="swim_cap">泳帽</option></select></label>
+      <label class="uv-target-control" for="followVisionTarget" hidden>识别目标 <select id="followVisionTarget"><option value="swimmer">泳者</option><option value="swim_cap">泳帽</option><option value="vessel">船体</option></select></label>
       <span class="uv-pill" data-uv="status" role="status">等待设备</span></div>
     <p class="uv-route" data-uv="route">船体定位：UWB</p>
+    <p class="uv-task" data-uv="task" role="status" hidden></p>
     <p class="uv-guidance" data-uv="guidance" hidden></p>
     <p class="uv-message" data-uv="message" role="status"></p>
     <details id="followFusionOptions"><summary>定位详情与融合配置</summary>
@@ -27,7 +29,7 @@ function mountFusionPanel(host) {
       <div class="uv-metrics"><div><small>目标距离</small><strong data-uv="distance">-- m</strong></div><div><small>目标方位</small><strong data-uv="bearing">--°</strong></div><div><small>前向 X</small><strong data-uv="x">-- m</strong></div><div><small>左向 Y</small><strong data-uv="y">-- m</strong></div></div>
       <div class="uv-sources"><article class="uv-source" data-uv="uwb-diagnostics"><header>UWB <span data-uv="uwb-health">等待</span></header><p>距离 <b data-uv="uwb-distance">--</b> · 方位 <b data-uv="uwb-bearing">--</b><br>测量年龄 <b data-uv="uwb-age">--</b></p></article><article class="uv-source"><header><span data-uv="vision-name">双目视觉</span> <span data-uv="vision-health">等待</span></header><p>距离 <b data-uv="vision-distance">--</b> · 置信度 <b data-uv="confidence">--</b><br>ID <b data-uv="track-id">--</b> · 测量年龄 <b data-uv="vision-age">--</b></p></article></div>
 
-      <p class="uv-note" data-uv="source-note">融合定位需要两路传感器指向同一名佩戴信标的泳者。</p>
+      <p class="uv-note" data-uv="source-note">UWB 信标与双目必须对应同一目标。</p>
       <section class="uv-radar-panel"><div class="uv-section-head"><strong>相对目标位置</strong><span data-uv="radar-range">量程 10 m</span></div><canvas class="uv-radar" data-uv="radar" aria-label="目标相对船体位置雷达图" role="img"></canvas><div class="uv-legend"><span data-uv="uwb-legend">● UWB</span><span data-uv="vision-legend">┄ 双目位置</span><span data-uv="result-legend">● 融合位置</span></div></section>
       <div class="uv-section-head" data-uv="fusion-diagnostics"><span>时间差 <b data-uv="skew">--</b></span><span>距离差 <b data-uv="distance-difference">--</b></span><span>双目贡献 <b data-uv="weight">--</b></span></div>
       <details class="uv-config"><summary>融合有效性与权重</summary><form class="uv-form">
@@ -98,7 +100,8 @@ function mountFusionPanel(host) {
         return { source: selectedSource, result: available && Date.now() - receivedAt <= 1500 && result?.valid !== false
             && [result?.xM, result?.yM, result?.distanceM, result?.bearingDeg].every(Number.isFinite) ? result : null };
     }
-    window.MantaFollowFusion = { open, usesGimbal, requiresRelease, release, position };
+    const startBlocked = () => selected && payload?.can_start === false ? payload.start_blocker || '等待感知任务就绪' : null;
+    window.MantaFollowFusion = { open, usesGimbal, requiresRelease, release, position, startBlocked };
     function message(value) { text('message', value); }
     async function request(url, body) {
         const fetcher = window.MantaAppTransport?.request || window.fetch.bind(window);
@@ -113,7 +116,7 @@ function mountFusionPanel(host) {
         const distanceM = 5.8 + Math.sin(phase / 2) * 0.5;
         const scene = find('scenario').value;
         const angle = bearing + (scene === 'conflict' ? 55 : Math.sin(phase * 2) * 2);
-        const uValid = !['uwb-lost', 'stale'].includes(scene), vValid = !['vision-lost', 'stale'].includes(scene);
+        const uValid = !['uwb-lost', 'stale'].includes(scene), vValid = demoTarget !== 'vessel' && !['vision-lost', 'stale'].includes(scene);
         const state = { ...evaluateUwbVision({ now }), enabled: demoSource !== 'uwb',
             uwb: { valid: uValid, ageMs: uValid ? 70 : null, distanceM: uValid ? distanceM : null, bearingDeg: uValid ? bearing : null },
             vision: { valid: vValid, confidence: vValid ? .91 : null, ageMs: vValid ? 50 : null,
@@ -137,13 +140,16 @@ function mountFusionPanel(host) {
             }
         }
         if (demoSource === 'stereo') {
-            const valid = !['vision-lost', 'stale'].includes(scene);
+            const valid = vValid;
             state.status = valid ? 'stereo' : 'unavailable'; state.reason = valid ? 'stereo_ready' : 'stereo_unavailable';
             state.result = valid ? { valid: true, source: 'stereo', distanceM, bearingDeg: bearing, xM: distanceM * Math.cos(bearing * Math.PI / 180), yM: distanceM * Math.sin(bearing * Math.PI / 180) } : null;
             state.uwb = { valid: false };
             state.vision = { valid, confidence: valid ? .91 : null, ageMs: valid ? 50 : null, trackId: valid ? 7 : null, distanceM: valid ? distanceM : null };
         }
-        return { success: true, followSource: demoSource, visionTarget: demoTarget, model: '演示模型（无真实推理）', config: demoConfig, state };
+        return { success: true, followSource: demoSource, visionTarget: demoTarget, model: '演示模型（无真实推理）', config: demoConfig, state,
+            can_start: demoTarget !== 'vessel' || demoSource === 'uwb', start_blocker: '船体模型待配置，等待双目',
+            perception_task: demoSource === 'uwb' ? null : { target_type: demoTarget, state: vValid ? 'ready' : 'requested', ready: vValid, position_ready: vValid,
+                loaded: demoTarget === 'vessel' ? null : { target_type: demoTarget, state: 'ready', model_id: 'interface_demo' } } };
     }
     function fillConfig(config) {
         for (const node of form.elements) {
@@ -156,6 +162,10 @@ function mountFusionPanel(host) {
         if (!state) return;
         const demoMode = isDemo();
         const stereo = selectedSource === 'stereo';
+        const task = stereoTaskStatus(payload.perception_task, payload.visionTarget);
+        find('task').hidden = !selected;
+        text('task', task.text);
+        find('task').dataset.phase = task.phase;
         const result = state.result?.valid === false ? null : state.result;
         text('vision-name', '双目视觉');
         for (const key of ['uwb-diagnostics', 'uwb-legend', 'vision-legend', 'fusion-diagnostics']) find(key).hidden = stereo;
@@ -184,13 +194,13 @@ function mountFusionPanel(host) {
         text('model', '模型：' + (payload.model || '等待接入'));
         text('clock', Number.isFinite(state.evaluatedAt) ? new Date(state.evaluatedAt).toLocaleTimeString('zh-CN') + (demoMode ? ' · 模拟' : ' · 设备更新') : '等待设备采样');
         text('route', stereo ? '船体定位：双目视觉 → 相对位置 → 跟随控制' : selectedSource === 'uwb+vision' ? '船体定位：UWB＋双目相对位置融合 · 云台独立控制' : '船体定位：UWB 距离与方位');
-        text('source-note', stereo ? '双目深度无效或过期时停止船体输出；二维框不会转换成距离。' : 'UWB 与双目须对应同一名佩戴信标的泳者。双目失效时使用有效 UWB；UWB 失效则停止船体输出。');
+        text('source-note', stereo ? '双目深度无效或过期时停止船体输出；二维框不会转换成距离。' : 'UWB 信标与双目必须对应同一目标。双目失效时使用有效 UWB；UWB 失效则停止船体输出。');
         source.value = selectedSource === 'uwb+vision' ? 'fusion' : selectedSource;
         source.disabled = busy || !available || !canControl() || bridge().followRequested();
         source.title = bridge().followRequested() ? '停止船体跟随后可切换定位' : '';
         if (source.title) text('route', find('route').textContent + ' · 停止跟随后可切换');
         visionTarget.closest('label').hidden = !selected;
-        visionTarget.value = payload.visionTarget === 'swim_cap' ? 'swim_cap' : 'swimmer';
+        visionTarget.value = ['swimmer', 'swim_cap', 'vessel'].includes(payload.visionTarget) ? payload.visionTarget : 'swimmer';
         visionTarget.disabled = source.disabled;
         host.querySelector('.uv-config').hidden = stereo;
         for (const field of form.elements) field.disabled = busy || !available || !canControl() || bridge().followRequested();

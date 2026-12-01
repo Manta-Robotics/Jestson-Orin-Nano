@@ -8,7 +8,7 @@ function response() {
     json(body) { this.body = body; return this; } };
 }
 
-test('vision API rejects an unconfigured swim cap before touching the running swimmer tracker', async () => {
+test('vision API records all desired classes while provider owns readiness and safe transitions', async () => {
   const routes = new Map();
   const app = { get(path, handler) { routes.set('GET ' + path, handler); },
     post(path, handler) { routes.set('POST ' + path, handler); } };
@@ -25,16 +25,19 @@ test('vision API rejects an unconfigured swim cap before touching the running sw
   const handler = routes.get('POST /api/cinematography/vision');
   const blocked = response();
   await handler({ body: { p_enabled: true, vision_target: 'swim_cap' } }, blocked);
-  assert.equal(blocked.statusCode, 409);
-  assert.equal(blocked.body.code, 'CINEMATOGRAPHY_VISION_TARGET_UNAVAILABLE');
-  assert.deepEqual(calls, []);
+  assert.equal(blocked.statusCode, 200);
+  assert.deepEqual(calls, [[true, 'swim_cap']]);
   const disabledSelection = response();
   await handler({ body: { p_enabled: false, vision_target: 'swim_cap' } }, disabledSelection);
-  assert.equal(disabledSelection.statusCode, 409);
-  assert.deepEqual(calls, []);
+  assert.equal(disabledSelection.statusCode, 200);
+  assert.deepEqual(calls, [[true, 'swim_cap'], [false, 'swim_cap']]);
 
   const accepted = response();
   await handler({ body: { p_enabled: true, vision_target: 'swimmer' } }, accepted);
   assert.equal(accepted.statusCode, 200);
-  assert.deepEqual(calls, [[true, 'swimmer']]);
+  assert.deepEqual(calls, [[true, 'swim_cap'], [false, 'swim_cap'], [true, 'swimmer']]);
+  const vessel = response();
+  await handler({ body: { p_enabled: true, vision_target: 'vessel' } }, vessel);
+  assert.equal(vessel.statusCode, 200);
+  assert.deepEqual(calls.at(-1), [true, 'vessel']);
 });

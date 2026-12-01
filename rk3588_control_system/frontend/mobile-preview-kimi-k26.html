@@ -527,8 +527,8 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 #relativeRadarDialog .relative-position-plot{aspect-ratio:auto;height:100%;min-height:160px}
 
 </style>
-<link rel="stylesheet" href="css/experiment-console.css?v=5">
-<link rel="stylesheet" href="css/uwb-vision.css?v=20261201-stereo2">
+<link rel="stylesheet" href="css/experiment-console.css?v=6">
+<link rel="stylesheet" href="css/uwb-vision.css?v=20261201-vessel">
 <link rel="stylesheet" href="css/responsive-k26.css?v=20261201-follow">
 <link rel="stylesheet" href="css/console-refinements.css?v=20261130">
 </head>
@@ -1536,7 +1536,8 @@ function renderUwbFollow(){
   $("#trackingMethodState").textContent=trackingMethod==="neural"?"SMARTUSV PPO":"TRADITIONAL";
   button.classList.toggle("active",requested);
   button.classList.toggle("busy",busy);
-  button.disabled=Boolean(state.disarmPending)||!pageCanControl()||state.driveMode!=="auto"||(!requested&&(!state.connected||!state.controlLink));
+  var perceptionBlocker=globalThis.MantaFollowFusion?.startBlocked?.();
+  button.disabled=Boolean(state.disarmPending)||!pageCanControl()||state.driveMode!=="auto"||(!requested&&(!state.connected||!state.controlLink||Boolean(perceptionBlocker)));
   label.textContent=follow.active?localize("停止跟随","Stop follow"):searching?localize("停止搜索","Stop search"):busy?localize("取消启动","Cancel start"):localize("启动跟随","Start follow");
   var labels={awaiting_signal:localize("搜索 UWB","Searching for UWB"),awaiting_trusted_uwb:localize("搜索 UWB","Searching for UWB"),auto_resume_ready:localize("UWB 已找到，准备跟随","UWB acquired; preparing to follow"),confirming_recovered_uwb:localize("确认连续有效 UWB","Confirming valid UWB samples"),auto_resume_recovering:localize("定位恢复中","Recovering target"),acro_velocity_unavailable:localize("等待有效航速数据","Waiting for valid velocity"),acro_parameters_not_ready:localize("等待ACRO控制参数","Waiting for ACRO parameters"),imu_stale:localize("航向数据过期，已退出","Stale heading; stopped"),prediction_clock_reset:localize("时钟变化，已退出","Clock changed; stopped"),predicting:localize("短时预测跟随","Predicted following"),waiting_target:localize("等待目标出水","Waiting for swimmer"),recovering:localize("定位恢复中","Recovering target"),prediction_tracking:localize("短时预测跟随","Predicted following"),prediction_recovering:localize("定位恢复中","Recovering target"),prediction_reacquiring:localize("校验出水测量","Checking new measurements"),prediction_pose_unavailable:localize("运动状态不足，等待出水","Motion estimate unavailable; waiting"),prediction_warming_up:localize("等待连续有效测量","Waiting for valid samples"),prediction_limit:localize("预测到限，等待出水","Prediction limit; waiting"),prediction_clearance:localize("间距不足，等待出水","Insufficient clearance; waiting"),prediction_speed_limit:localize("船速过高，暂停预测推进","Vessel too fast; waiting"),prediction_wait_timeout:localize("目标失联超时，已退出","Target timeout; stopped"),target_identity_changed:localize("目标身份变化，已退出","Target changed; stopped"),tracking:localize("跟随中","Tracking"),holding:localize("间距保护，保持停止","Separation protection; holding"),holding_distance:localize("间距保护，保持停止","Separation protection; holding"),method_selected:localize("等待启动","Ready to start"),disarming:localize("正在解除武装","Disarming"),switching_mode:localize("正在切换控制模式","Switching control mode"),arming:localize("正在自动武装","Auto arming"),gps_fix_invalid:localize("GPS无效","GPS invalid"),ekf_unhealthy:localize("EKF无效","EKF invalid"),imu_invalid:localize("IMU航向无效","IMU yaw invalid"),uwb_stale:localize("UWB失效","UWB stale"),guided_required:localize("需要GUIDED模式","GUIDED required"),manual_required:localize("需要MANUAL模式","MANUAL required"),pilot_steering_not_ready:localize("等待电机控制参数","Waiting for motor control parameters"),manual_mode_timeout:localize("MANUAL切换超时","MANUAL timeout"),acro_required:localize("需要ACRO模式","ACRO required"),guided_mode_timeout:localize("GUIDED切换超时","GUIDED timeout"),acro_mode_timeout:localize("ACRO切换超时","ACRO timeout"),arming_timeout:localize("武装超时","Arming timeout"),manual_stop:localize("已停止","Stopped"),not_started:localize("未启动","Not started")};
   var estimate=follow.targetEstimate||{};
@@ -1563,6 +1564,7 @@ function renderUwbFollow(){
   if(follow.active&&["innovation_outlier","occlusion_suspected","distance_out_of_range","azimuth_out_of_range","elevation_out_of_range","non_finite_measurement"].includes(state.uwb&&state.uwb.rejectionReason))status.textContent=localize("拒绝异常值 · ","Outlier rejected · ")+status.textContent;
   if(follow.lastPointApproach&&follow.lastPointApproach.active)status.textContent=localize("估算接近最后位置","Estimated approach to last position");
   if(follow.active&&estimate.source==="predicted"&&Number.isFinite(estimate.predictionAgeMs))status.textContent+=" · "+(estimate.predictionAgeMs/1000).toFixed(1)+"s · "+(estimate.modelBased?localize("位移为模型估算","Displacement is model-estimated"):localize("误差界 ","Error bound ")+Number(estimate.uncertaintyM||0).toFixed(2)+"m");
+  if(!requested&&perceptionBlocker)status.textContent=perceptionBlocker;
   renderRelativePosition();
   if(state.driveMode==="auto"){
     if(follow.active){
@@ -2008,7 +2010,7 @@ function renderRelativePosition(){
   $("#relativeDecision").title=$("#relativeDecision").textContent;
   $("#relativePositionValue").title=$("#relativePositionValue").textContent;
 }
-window.addEventListener("manta-follow-position-change",renderRelativePosition);
+window.addEventListener("manta-follow-position-change",renderUwbFollow);
 
 var relativeRadarHome=null;
 function setRadarExpanded(open){
@@ -3291,8 +3293,8 @@ function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messa
 installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};if(autoConnectMockPreview&&state.transportMode==="mock")startConnection();
 })()
 </script>
-<script type="module" src="js/uwb-vision-panel.js?v=20261201-stereo2"></script>
+<script type="module" src="js/uwb-vision-panel.js?v=20261201-vessel"></script>
 <script type="module" src="js/experiment-panel.js?v=2"></script>
-<script type="module" src="js/cinematography-panel.js?v=4"></script>
+<script type="module" src="js/cinematography-panel.js?v=5"></script>
 </body>
 </html>

@@ -31,10 +31,11 @@ export class CinematographySession {
   get active() { return this.phase === 'starting' || this.phase === 'running'; }
   visionTargets() {
     const modes = this.board.visionTargets?.() || {};
-    return {
-      swimmer: { available: modes.swimmer !== false, reason: modes.swimmer === false ? '泳者跟踪模型不可用' : null },
-      swim_cap: { available: modes.swim_cap === true, reason: modes.swim_cap === true ? null : '泳帽跟踪模型待接入' }
-    };
+    return Object.fromEntries(['swimmer', 'swim_cap', 'vessel'].map(target => {
+      const entry = modes[target];
+      const available = typeof entry === 'object' ? entry.available === true : target === 'swimmer' ? entry !== false : entry === true;
+      return [target, { available, reason: available ? null : entry?.reason || '视觉模型待配置或下载' }];
+    }));
   }
   sceneState() {
     const scene = this.active ? this.execution?.scene : null;
@@ -58,21 +59,27 @@ export class CinematographySession {
     };
   }
   state() {
-    const blocker = this.active ? null : this.board.blocker();
+    const model = this.visionTargets()[this.visionTarget];
+    const blocker = this.active ? null : this.board.blocker() || (this.visual && !model.available ? model.reason : null);
     return {available:true, state:this.phase, mode:this.active?'ppo':null, modes:['ppo'],
       p_enabled:this.visual, vision_target:this.visionTarget, vision_targets:this.visionTargets(),
+      perception_task:this.board.perceptionTask?.() ?? null,
+      gimbal_model:this.board.gimbalModel?.(this.visionTarget) ?? null,
       position_source:this.visual ? 'stereo' : 'uwb', gimbal_tracking_source:this.visual ? 'mono' : 'uwb',
       scene:this.sceneState(), can_set_p:this.phase !== 'starting',
       target_state:this.targetState, intent_mode:this.decision?.mode.toUpperCase() ?? null,
       executed_mode:this.execution?.executedMode?.toUpperCase() ?? null,
       target_distance_m:this.execution?.distanceM ?? null,
       uwb_distance_m:this.visual ? null : this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
-      policy_version:this.version || null, reason: this.lastReason || blocker,
+      policy_version:this.version || null, reason: this.lastReason || blocker ||
+        (this.execution?.reverseBlocked ? '倒退请求已拦截，推进器保持静止' : null),
       can_start:!this.active && !blocker, can_stop:this.active};
   }
   start() {
     const reason = this.board.blocker();
     if (this.active || reason) throw new Error(reason || '运镜已经启动');
+    if (this.visual && !this.visionTargets()[this.visionTarget].available)
+      throw new Error(this.visionTargets()[this.visionTarget].reason);
     this.phase = 'starting';
     this.lastReason = null;
     this.acquiredCamera = false;
@@ -81,6 +88,7 @@ export class CinematographySession {
     const generation = ++this.generation;
     try {
       this.board.neutral('cinema_start');
+      this.board.prepare?.(this.visual, this.visionTarget);
       this.policy = this.board.openPolicy({
         ready: version => {
           if (generation !== this.generation) return;
@@ -91,7 +99,7 @@ export class CinematographySession {
         error: message => { if (generation === this.generation) this.stop(message); }
       });
       this.acquiredCamera = true;
-      this.board.camera(this.visual, this.visionTarget);
+      this.cameraReady = this.board.camera(this.visual, this.visionTarget) !== false;
       this.timer = setInterval(() => this.tick(), 50);
       this.timer.unref?.();
       this.board.event('start', {visual:this.visual, vision_target:this.visionTarget});
@@ -130,24 +138,27 @@ export class CinematographySession {
     this.policy = null;
     this.board.neutral(reason || 'cinema_stop');
     if (this.acquiredCamera) this.board.releaseCamera();
+    this.board.releasePerception?.();
     this.acquiredCamera = false;
+    this.cameraReady = false;
     this.clearObservation();
     this.targetState = 'idle';
     this.board.event('stop', {reason});
   }
   setVision(enabled, target = this.visionTarget) {
     if (this.phase === 'starting') throw new Error('运镜正在启动');
-    if (target !== 'swimmer' && target !== 'swim_cap') throw new Error('未知的视觉目标');
+    if (!['swimmer', 'swim_cap', 'vessel'].includes(target)) throw new Error('未知的视觉目标');
     const capability = this.visionTargets()[target];
-    if ((enabled || target !== this.visionTarget) && !capability.available) throw new Error(capability.reason);
-    if (this.visual === enabled && this.visionTarget === target) return;
+    if (this.active && this.visual === enabled && this.visionTarget === target) return;
+    const wasActive = this.active;
+    if (wasActive) this.stop();
+    this.board.prepare?.(enabled, target);
     this.visual = enabled;
     this.visionTarget = target;
-    if (this.active) {
-      // Invalidate both the pending image and the previous recurrent context.
-      this.stop();
-      this.start();
-    }
+    this.lastReason = enabled && !capability.available ? capability.reason : null;
+    // An unavailable target remains selected, with motion stopped until its
+    // model is installed. Selecting a class is not evidence of runtime readiness.
+    if (wasActive && (!enabled || capability.available)) this.start();
     this.board.event('vision', {visual:enabled, vision_target:target});
   }
   vision(result) {
@@ -204,6 +215,15 @@ export class CinematographySession {
       const blocker = this.board.blocker(true);
       if (blocker) return this.stop(blocker);
       if (this.phase === 'starting' && now - this.startedAt > 45000) return this.stop('策略或带时间戳的相机画面未就绪');
+      if (this.cameraReady === false) {
+        this.cameraReady = this.board.camera(this.visual, this.visionTarget) !== false;
+        if (!this.cameraReady) return;
+      }
+      const acquiring = this.board.acquiring?.();
+      if (acquiring) {
+        if (this.phase === 'running') return this.stop(acquiring);
+        return; // Initial neutral remains in force; no policy or motor output.
+      }
       if (this.phase === 'running' && now - this.decisionTime > DECISION_MAX_AGE_MS) return this.stop('策略或画面超时');
       if (this.ready && !this.pending && !this.inflight && now >= this.nextFrameAt) {
         this.nextFrameAt = now + 190;

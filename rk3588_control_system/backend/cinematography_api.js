@@ -45,13 +45,8 @@ export function installCinematographyApi(app, provider = null) {
             return fail(res, 400, 'INVALID_ARGUMENT', 'p_enabled 必须为布尔值');
           if (!before.can_set_p) return fail(res, 409, 'CINEMATOGRAPHY_STATE', '请等待运镜切换完成');
           const target = req.body?.vision_target ?? before.vision_target ?? 'swimmer';
-          if (target !== 'swimmer' && target !== 'swim_cap')
+          if (!['swimmer', 'swim_cap', 'vessel'].includes(target))
             return fail(res, 400, 'INVALID_ARGUMENT', '未知的视觉目标');
-          const capability = before.vision_targets?.[target];
-          if ((req.body.p_enabled || target !== before.vision_target) && (capability?.available === false ||
-              (target === 'swim_cap' && capability?.available !== true)))
-            return fail(res, 409, 'CINEMATOGRAPHY_VISION_TARGET_UNAVAILABLE',
-              capability?.reason || '所选视觉模型待接入');
           await provider.setVision(req.body.p_enabled, target);
           return res.json({ success: true, data: await state() });
         }

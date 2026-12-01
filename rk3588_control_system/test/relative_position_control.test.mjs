@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import vm from 'node:vm';
 import { PerceptionService } from '../backend/perception_service.js';
+import { PerceptionTaskService } from '../backend/perception_task_service.js';
 import { selectRelativeControlTelemetry, uwbRelativeObservation } from '../backend/relative_position_control.js';
 import { monoTargetObservation, measuredMonoTargetTime } from '../backend/mono_target_adapter.js';
 import { evaluateUwbStereo } from '../backend/uwb_stereo_fusion.js';
@@ -28,8 +30,7 @@ const server = fs.readFileSync(new URL('../backend/server.js', import.meta.url),
 function serverFunction(name, context) {
   const start = server.indexOf(`function ${name}(`);
   const tail = server.slice(start);
-  const next = tail.slice(1).search(/\n(?:async )?function /);
-  const code = next < 0 ? tail : tail.slice(0, next + 1);
+  const code = tail.slice(0, tail.indexOf('\n}') + 2);
   return vm.runInNewContext(`(${code.trim()})`, context);
 }
 
@@ -156,6 +157,7 @@ test('fusion gates target type, confidence, time, bearing and range; UWB loss ne
 test('source HTTP transaction leaves independent gimbal workers untouched, neutralizes switches and rejects active owners', () => {
   const effects = [], state = { trackingActive: false, connected: true };
   const context = { cinema: { active: false }, gimbalState: state, followFusionOwnsTracker: false,
+    coordinateStereoDemand() {},
     isBeaconCalibrationActive: () => false, forceNeutralRoverControl: () => effects.push('neutral'),
     startGimbalTracking: ({ mode }) => { effects.push('start:' + mode); context.followFusionOwnsTracker = true; state.trackingActive = true; return { ok: true }; },
     stopGimbalTracking: () => { effects.push('stop'); state.trackingActive = false; context.followFusionOwnsTracker = false; },
@@ -225,7 +227,7 @@ test('actual cinema output sends the selected stereo command to the same motor w
   const execute = vm.runInNewContext('(' + server.slice(start, end).trim().replace(/^execute/, 'function') + ')', {
     Date: { now: () => at }, cinemaControlTelemetry: () => selected(p, at), cinemaExecutor: executor,
     systemState: { isConnected: true }, gimbalState: { feedback: { yawDeg: 0 } },
-    buildCinematographyScene: () => null, sendManualRoverOutput: (out, owner) => writes.push({ ...out, owner }), lastRoverCommandAt: 0 });
+    buildCinematographyScene: () => null, sendManualRoverOutput: (out, owner) => { writes.push({ ...out, owner }); return out; }, lastRoverCommandAt: 0 });
   execute(decision, 0);
   at += 100;
   p.ingest(packet({ sequence: 2, captured_at_ms: at, position: { ...packet().position, forward_m: 6.5, right_m: 0 } }), at);
@@ -252,4 +254,108 @@ test('cinema declares separate boat/camera sources and no-target mono never repo
   session.phase = 'running'; session.setVision(false);
   assert.equal(session.state().position_source, 'uwb'); assert.equal(session.state().gimbal_tracking_source, 'uwb');
   assert.ok(writes.includes('cinema_stop')); session.stop();
+});
+
+test('inactive requests hand over the stereo target without duplicating a matching load or stealing an active owner', () => {
+  const p = new PerceptionService(), tasks = new PerceptionTaskService({ perception: p, clock: () => now });
+  const context = { perceptionTasks: tasks, cinema: { active: false },
+    uwbFollowState: { active: false }, uwbFollowTransitionBusy: false, uwbAutoResume: { pending: false }, isVisionActive: () => false };
+  const request = serverFunction('coordinateStereoDemand', context);
+  request('follow', 'swim_cap');
+  const generation = tasks.getTask().generation;
+  request('cinema', 'swim_cap');
+  assert.equal(tasks.getTask().generation, generation);
+  assert.deepEqual(tasks.getTask().owners, ['cinema']);
+  request('follow', 'vessel');
+  assert.equal(tasks.getTask().target_type, 'vessel'); assert.deepEqual(tasks.getTask().owners, ['follow']);
+  context.uwbFollowState.active = true;
+  const before = tasks.getTask();
+  assert.throws(() => request('cinema', 'swimmer'), /停止其他船体跟随/);
+  assert.deepEqual(tasks.getTask(), before);
+  context.uwbFollowState.active = false; context.cinema.active = true;
+  assert.throws(() => request('follow', 'swimmer'), /停止自主运镜/);
+  assert.deepEqual(tasks.getTask(), before);
+});
+
+test('an existing same-target gimbal worker is reused and cinema cannot commandeer it', () => {
+  const start = serverFunction('startGimbalTracking', {
+    gimbalTrackModeAvailability: () => ({ ok: true, mode: 'vessel', model: { modelId: 'vessel-v1' } }),
+    resolveGimbalVisualModel() {}, VISUAL_TARGETS: ['swimmer', 'swim_cap', 'vessel'], isBeaconCalibrationActive: () => false,
+    gimbalState: { trackingActive: true, trackMode: 'vessel', trackRuntime: { model_id: 'vessel-v1' } },
+    isGimbalTrackingActive: () => true });
+  assert.equal(start({ mode: 'vessel' }).alreadyRunning, true);
+  assert.equal(start({ mode: 'vessel', cinema: true }).code, 'GIMBAL_ALREADY_OWNED');
+});
+
+test('cinema pivot demand can require one motor below neutral despite zero forward throttle', () => {
+  const p = new PerceptionService(); p.ingest(packet(), now);
+  const executor = new CinematographyExecutor(config);
+  executor.step({ now, telemetry: selected(p), connected: true, decision, decisionAt: now, gimbalYawDeg: 150 });
+  const result = executor.step({ now: now + 100, telemetry: selected(p, now + 100), connected: true,
+    decision, decisionAt: now + 100, gimbalYawDeg: 150 });
+  assert.equal(result.safe, true); assert.equal(result.throttlePercent, 0); assert.ok(result.steeringDegrees > 0);
+  const normalize = serverFunction('normalizeRoverControl', {
+    asFiniteNumber: (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback,
+    clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), toPwm: v => Math.round(Math.max(1000, Math.min(2000, v))),
+    PWM_CENTER: 1500, PWM_MAX: 2000, ROVER_THROTTLE_MIN: -100, ROVER_THROTTLE_MAX: 100,
+    ROVER_STEERING_MIN: -45, ROVER_STEERING_MAX: 45, ROVER_MANUAL_THROTTLE_LIMIT: 100, ROVER_MANUAL_STEERING_LIMIT: 45 });
+  const mixed = normalize({ throttle: result.throttlePercent, steering: result.steeringDegrees });
+  assert.ok(mixed.leftPwm > 1500); assert.ok(mixed.rightPwm < 1500);
+});
+
+test('a signalled old model still blocks the next camera worker until actual exit', () => {
+  const context = { gimbalTrackProcess: { exitCode: null, signalCode: null, killed: true },
+    gimbalTrackModeAvailability: () => ({ ok: true, mode: 'swim_cap', model: { modelId: 'pink_cap_v1' } }),
+    resolveGimbalVisualModel() {}, VISUAL_TARGETS: ['swimmer', 'swim_cap', 'vessel'],
+    isBeaconCalibrationActive: () => false, isGimbalTrackingActive: () => false,
+    gimbalState: { trackingActive: false } };
+  context.gimbalWorkerPendingExit = serverFunction('gimbalWorkerPendingExit', context);
+  assert.equal(context.gimbalWorkerPendingExit(), true);
+  const start = serverFunction('startGimbalTracking', context);
+  assert.equal(start({ mode: 'swim_cap', cinema: true }).code, 'GIMBAL_WORKER_RETIRING');
+  context.gimbalTrackProcess.signalCode = 'SIGTERM';
+  assert.equal(context.gimbalWorkerPendingExit(), false);
+});
+
+test('switching away from a warm face worker retires it without spawning another category', () => {
+  const calls = [], context = { gimbalTrackProcess: { exitCode: null, signalCode: null, killed: false },
+    gimbalTrackModeAvailability: () => ({ ok: true, mode: 'swim_cap', model: { modelId: 'pink_cap_v1' } }),
+    resolveGimbalVisualModel() {}, VISUAL_TARGETS: ['swimmer', 'swim_cap', 'vessel'],
+    isBeaconCalibrationActive: () => false, isGimbalTrackingActive: () => true,
+    gimbalState: { trackingActive: false, trackMode: 'face' } };
+  context.stopGimbalTracking = (reset, options) => { calls.push([reset, options.keepWarm]); context.gimbalTrackProcess.killed = true; };
+  context.gimbalWorkerPendingExit = serverFunction('gimbalWorkerPendingExit', context);
+  const start = serverFunction('startGimbalTracking', context);
+  assert.equal(start({ mode: 'swim_cap', cinema: true }).code, 'GIMBAL_WORKER_RETIRING');
+  assert.deepEqual(calls, [[true, false]]);
+});
+
+test('server launches one selected registry model with its exact input shape and class validation', () => {
+  for (const mode of ['swimmer', 'swim_cap', 'vessel']) {
+    const writes = [], model = { modelId: mode + '-v1', path: 'fixture/' + mode + '.engine',
+      inputSize: mode === 'swimmer' ? [640, 640] : [192, 352], classNames: [mode === 'swim_cap' ? 'pink_cap' : mode] };
+    const context = { path, fs: { existsSync: () => true }, PROJECT_ROOT: 'fixture',
+      gimbalTrackModeAvailability: () => ({ ok: true, mode, model }),
+      resolveGimbalVisualModel() {}, VISUAL_TARGETS: ['swimmer', 'swim_cap', 'vessel'],
+      isBeaconCalibrationActive: () => false, isGimbalTrackingActive: () => false,
+      gimbalWorkerPendingExit: () => false, gimbalTrackRestartTimer: null,
+      gimbalState: { trackingActive: false }, perceptionService: { invalidate() {} }, cleanupStaleGimbalTrackWorkers() {},
+      GIMBAL_STREAM_PROXY_PORT: 5001, gimbalConfig: { swimmer: { imgsz: 320 } },
+      randomUUID: () => 'fixture-epoch', experimentTrackGeneration: 0, experimentLive: { visionWorker() {} },
+      process: { env: {} }, PYTHON_EXEC: 'python', resetGimbalTrackMotionState() {}, updateGimbalTrackStatus() {},
+      gimbalTrackLostMessage: () => 'searching', addLog() {},
+      spawn(command, args) { writes.push({ command, args }); return { stdout: { on() {} }, stderr: { on() {} }, on() {} }; } };
+    const result = serverFunction('startGimbalTracking', context)({ mode, cinema: true });
+    assert.equal(result.ok, true); assert.equal(writes.length, 1);
+    const args = writes[0].args, value = flag => args[args.indexOf(flag) + 1];
+    assert.equal(value('--weights'), model.path); assert.equal(value('--model-id'), model.modelId);
+    assert.equal(value(mode === 'swimmer' ? '--expected-class' : '--class-name'), model.classNames[0]);
+    assert.equal(value(mode === 'swimmer' ? '--imgsz' : '--imgsz-height'), String(model.inputSize[0]));
+    if (mode !== 'swimmer') {
+      assert.equal(value('--target'), mode); assert.equal(value('--imgsz-width'), String(model.inputSize[1]));
+    }
+    assert.ok(args.includes('--single-target-output'));
+    assert.equal(context.gimbalState.trackRuntime.target_type, mode);
+    assert.equal(context.gimbalState.trackRuntime.state, 'loading');
+  }
 });

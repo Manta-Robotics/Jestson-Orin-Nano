@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stereoPacket, validateCalibration } from '../scripts/stereo_observation_producer.mjs';
+import { stereoPacket, validateCalibration, StereoTaskAdapter } from '../scripts/stereo_observation_producer.mjs';
 import { PerceptionService } from '../backend/perception_service.js';
 
 const calibration = { calibration_id: 'test-extrinsics', rotation_body_from_camera: [[0, 0, 1], [1, 0, 0], [0, 1, 0]], translation_body_m: [.2, -.1, .05] };
@@ -33,4 +33,39 @@ test('missing, reflected or scaled extrinsics and invalid depth cannot become co
   assert.throws(() => stereoPacket({ ...sample, xyz_camera_m: [0, 0, NaN] }, calibration, producer));
   assert.throws(() => stereoPacket({ ...sample, xyz_camera_m: [0, 0, -1] }, calibration, producer));
   assert.equal(new PerceptionService().ingest(stereoPacket(sample, calibration, producer), 11000).code, 'PERCEPTION_STALE');
+});
+
+test('live task adapter forwards one desired model and only its acknowledged current measurements', async () => {
+  const tasks = [], posts = [];
+  const adapter = new StereoTaskAdapter({ calibration, sensorId: 'stereo-front', streamEpoch: 'worker-1',
+    clock: () => 10020, writeTask: task => tasks.push(task), post: async (path, data) => posts.push({ path, data }) });
+  const task = { request_id: 'request-1', generation: 1, target_type: 'swim_cap', requested_at_ms: 9990 };
+  adapter.acceptTask(task); adapter.acceptTask(task);
+  assert.equal(tasks.length, 1);
+  const header = { request_id: task.request_id, generation: 1, target_type: 'swim_cap', model_id: 'pink_cap_v1' };
+  assert.equal((await adapter.consume({ ...sample, ...header, type: 'observation' })).accepted, false);
+  await adapter.consume({ ...header, type: 'ack', state: 'loading' });
+  await adapter.consume({ ...header, type: 'ack', state: 'ready' });
+  const output = await adapter.consume({ ...sample, ...header, type: 'observation' });
+  assert.equal(output.accepted, true);
+  assert.equal(output.packet.task_request_id, 'request-1');
+  assert.equal(output.packet.task_generation, 1);
+  assert.equal(output.packet.captured_at_ms, sample.captured_at_ms);
+  assert.equal(posts.at(-1).path, '/api/perception/observations');
+  adapter.acceptTask({ ...task, request_id: 'request-2', generation: 2, target_type: 'vessel' });
+  assert.equal((await adapter.consume({ ...sample, ...header, type: 'observation' })).reason, 'retired_task');
+  assert.equal((await adapter.consume({ ...header, type: 'ack', state: 'ready' })).reason, 'retired_task');
+  assert.equal(posts.length, 3);
+});
+
+test('a delayed ready response cannot mark a replacement task loaded', async () => {
+  let resolve;
+  const adapter = new StereoTaskAdapter({ calibration, sensorId: 'stereo-front',
+    writeTask() {}, post: () => new Promise(done => { resolve = done; }) });
+  adapter.acceptTask({ request_id: 'old', generation: 1, target_type: 'swimmer', requested_at_ms: 10000 });
+  const pending = adapter.consume({ request_id: 'old', generation: 1, target_type: 'swimmer', model_id: 'swimmer', type: 'ack', state: 'ready' });
+  adapter.acceptTask({ request_id: 'new', generation: 2, target_type: 'vessel', requested_at_ms: 10001 });
+  resolve();
+  assert.equal((await pending).accepted, false);
+  assert.equal(adapter.loaded, null);
 });

@@ -10,3 +10,4 @@ wheelhouse*/
 .env
 .coverage
 *.tmp
+rk3588_control_system/models/installed/

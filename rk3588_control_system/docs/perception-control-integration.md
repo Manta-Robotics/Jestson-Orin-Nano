@@ -2,11 +2,11 @@
 
 此交接对应本地源码集成。GitHub 中的代码、模型和自动化测试不代表 Jetson 已部署、相机已标定或电机已完成实艇验收。
 
-## 三层责任与唯一控制出口
+## 三层责任与下行控制
 
 ```mermaid
 flowchart LR
-  M1[一级：泳者 / 粉色泳帽模型] --> C[二级：云台单目感知]
+  M1[一级：泳者 / 泳帽 / 船体模型] --> C[二级：云台单目感知]
   M1 --> S[二级：双目感知与深度、外参变换]
   U[二级：UWB 接收与标定] --> H[统一相对观测头 body_frd 米]
   S --> F[UWB 与双目位置融合]
@@ -19,7 +19,7 @@ flowchart LR
   P --> E
   C --> G[独立云台视觉跟踪]
   U --> G
-  B --> W[现有 sendManualRoverOutput 出口]
+  B --> W[现有 MANUAL / ACRO / GUIDED 命令出口]
   E --> W
   W --> FCU[Pixhawk / 电机控制端]
 ```
@@ -28,7 +28,7 @@ flowchart LR
 - 二级负责采集时间、同帧关联、目标选择、标定和坐标转换。公共观测字段为 `schema_version`、`source`、`target_type`、`captured_at_ms`、`frame_id`、`status`、`image`、`model_confidence`、`position`。视觉外部接口另带生产者、序号和流代次；UWB 由内部适配器产生同一相对位置头。
 - `position` 统一为以船体为原点的 **前、右、下（FRD），单位米**。`image` 是该感知器自己画面的原始像素框；两台相机的框不可互换。单目 `position` 永远为空。
 - 三级只消费通过有效性检查的相对位置。`relative_position_control.js` 是到现有控制器 `telemetry.uwb` 字段的唯一兼容边界；此字段保留是兼容旧算法，不代表双目使用了 UWB。`positionSource` / `guidanceSource` 明确实际来源。
-- 传感器 POST、模型进程和前端均不直接写电机。船体跟随和运镜共用现有输出函数、模式检查、连接检查和停止路径，不能同时拥有船体控制。
+- 传感器 POST、模型进程和前端均不直接写电机。船体跟随按现有模式选择 `ROVER_DRIVE`、`ROVER_ACRO` 或 `ROVER_BODY_VELOCITY`；自主运镜走既有 `ROVER_DRIVE` 油门／转向请求，下位机完成实际电机输出。两种自动任务不能同时拥有船体控制。当前不是只发坐标点的下行协议，迁移协议需要下位机明确支持。
 
 ## 行为矩阵
 
@@ -58,14 +58,16 @@ flowchart LR
 | --- | --- |
 | `POST /api/perception/observations` | 板端本机感知生产者写入一帧观测，默认只接受真实 loopback socket 来源 |
 | `GET /api/perception/state` | 查询当前感知通道、检测状态、坐标可用性与年龄，不启动设备 |
-| `POST /api/uwb-vision/follow-source` | `{ "source": "uwb\|uwb+vision\|stereo", "vision_target": "swimmer\|swim_cap" }`；来源和目标一次提交 |
+| `POST /api/uwb-vision/follow-source` | `{ "source": "uwb\|uwb+vision\|stereo", "vision_target": "swimmer\|swim_cap\|vessel" }`；来源和目标一次提交 |
 | `GET /api/uwb-vision/state` | 返回服务端确认的来源、目标及融合/双目诊断 |
 | `POST /api/uwb-follow/start` / `stop` | 沿用现有船体启动和停止，不另建双目电机接口 |
 | `POST /api/cinematography/vision` | `{ "p_enabled": true, "vision_target": "swim_cap" }`；一次更新整条运镜来源组合 |
 | `GET /api/cinematography/state` | `position_source`、`gimbal_tracking_source`、场景相对位置/轨迹/实测云台指向 |
 | `POST /api/cinematography/start` / `stop` | 沿用现有运镜控制所有权与策略生命周期 |
 
-前端以响应中的状态回显，不先假定切换成功。`vision_targets.*.available` 表示代码支持的模型入口；不表示模型进程、相机、双目深度或电机此时已经在线。实时有效性由观测状态及启动检查提供。
+前端以响应中的状态回显，不先假定切换成功。运镜 `vision_targets.*.available` 表示本地配置了云台模型文件，不代表工作进程已经加载；跟随接口的双目能力由实际加载回执与任务状态提供，未收到回执时配置状态可为未知。`gimbal_model` 与 `perception_task` 分别表示两路实际状态。每条相机链路只运行当前选中的一个类别；任务切换后旧代次的观测立即失效。加载期间保持船体中性输出。`vessel` 可保存为待配置目标，缺少模型时不能启动视觉运镜。
+
+部署下载与单模型握手说明见 [Jetson 模型部署](jetson-model-deployment.md)及[感知任务接口](perception-interface-v1.md)。
 
 ## 可运行双目适配示例
 
@@ -84,8 +86,8 @@ flowchart LR
 ```sh
 # 默认仅校验并打印，不写入服务。
 node scripts/stereo_observation_producer.mjs --calibration measured-calibration.json --sensor stereo-front --model pink_cap_v1 --target swim_cap < measured.ndjson
-# 用实时感知输出替代文件；--send 明确启用本机发布。
-your-stereo-producer | node scripts/stereo_observation_producer.mjs --calibration measured-calibration.json --sensor stereo-front --model pink_cap_v1 --target swim_cap --send http://127.0.0.1:3000/api/perception/observations
+# 在线任务模式：实际双目程序接收任务并返回真实加载回执及观测。
+node scripts/stereo_observation_producer.mjs --task-server http://127.0.0.1:3000 --calibration measured-calibration.json --sensor stereo-front --upstream python3 --upstream-arg actual_stereo_worker.py
 ```
 
 脚本为每次进程启动创建 `stream_epoch`，维护单调序号并保留原帧时间；拒绝错误标定、过期数据和非本机提交地址。实际端口以板端服务配置为准。该示例没有运行或上传任何真实相机数据。

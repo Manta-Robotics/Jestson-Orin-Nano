@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canRequestCinematography, cinemaScenePlot, normalizeCinemaScene, normalizeCinematography } from '../frontend/js/cinematography-panel.js';
+import { canRequestCinematography, cinematographyTargetLabel, cinemaScenePlot, normalizeCinemaScene, normalizeCinematography } from '../frontend/js/cinematography-panel.js';
 
 const now = 1_700_000_000_000;
 const wireScene = {
@@ -53,4 +53,21 @@ test('boat position and independent gimbal tracking sources are server-owned', (
   const invalid = normalizeCinematography({ ...base, position_source: 'gps', gimbal_tracking_source: 'stereo' });
   assert.equal(invalid.position_source, null);
   assert.equal(invalid.gimbal_tracking_source, null);
+});
+
+test('vessel selection is preserved while server blocks start until its model is configured', () => {
+  const state = normalizeCinematography({ schema_version: 1, available: true, state: 'idle',
+    p_enabled: true, vision_target: 'vessel', can_set_p: true, can_start: false, gimbal_source: 'mono',
+    vision_targets: { vessel: { available: false, reason: '船体模型待配置' } },
+    perception_task: { target_type: 'vessel', state: 'requested', loaded: null, ready: false },
+    gimbal_model: { target_type: 'vessel', configured: false, state: 'unconfigured' } });
+  const owner = { mode: 'live', connected: true, canControl: true };
+  assert.equal(state.vision_target, 'vessel');
+  assert.equal(state.gimbal_source, 'mono');
+  assert.equal(state.vision_targets.vessel.available, false);
+  assert.equal(state.perception_task.loaded, null);
+  assert.equal(state.gimbal_model.configured, false);
+  assert.equal(cinematographyTargetLabel({ ...state, target_state: 'searching' }), '等待船体模型配置');
+  assert.equal(canRequestCinematography(state, owner, 'vision'), true);
+  assert.equal(canRequestCinematography(state, owner, 'start'), false);
 });

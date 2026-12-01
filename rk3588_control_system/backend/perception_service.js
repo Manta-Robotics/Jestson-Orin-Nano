@@ -2,7 +2,8 @@
 // Position is calibrated vessel FRD (forward/right/down, metres), never inferred
 // from a monocular box or from a model's association ranking.
 const SOURCES = ['mono', 'stereo'];
-const TARGETS = ['swimmer', 'swim_cap'];
+export const PERCEPTION_TARGETS = Object.freeze(['swimmer', 'swim_cap', 'vessel']);
+const TARGETS = PERCEPTION_TARGETS;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
 // Frame IDs are opaque broker correlation keys, never filesystem paths.
@@ -12,13 +13,15 @@ const failure = (statusCode, code, message) => ({ ok: false, statusCode, code, m
 const clone = value => structuredClone(value);
 
 export class PerceptionService {
-  constructor({ maxAgeMs = 500, maxFutureMs = 50, maxDistanceM = 100, maxImageSize = 16384 } = {}) {
+  constructor({ maxAgeMs = 500, maxFutureMs = 50, maxDistanceM = 100, maxImageSize = 16384, taskGuard = null } = {}) {
     if (![maxAgeMs, maxDistanceM, maxImageSize].every(value => finite(value) && value > 0)
         || !finite(maxFutureMs) || maxFutureMs < 0) throw new TypeError('Invalid perception limits');
     this.maxAgeMs = maxAgeMs;
     this.maxFutureMs = maxFutureMs;
     this.maxDistanceM = maxDistanceM;
     this.maxImageSize = maxImageSize;
+    if (taskGuard !== null && typeof taskGuard !== 'function') throw new TypeError('Invalid task guard');
+    this.taskGuard = taskGuard;
     this.channels = new Map();
     this.producers = new Map();
   }
@@ -30,6 +33,13 @@ export class PerceptionService {
         || !identifier(packet.sensor_id) || !identifier(packet.model_id) || !identifier(packet.stream_epoch)
         || !frameIdentifier(packet.frame_id) || !Number.isSafeInteger(packet.sequence) || packet.sequence < 0)
       return failure(400, 'PERCEPTION_IDENTITY', 'Invalid source, target, frame or producer identity');
+    if ((packet.task_request_id != null || packet.task_generation != null)
+        && (!identifier(packet.task_request_id) || !Number.isSafeInteger(packet.task_generation) || packet.task_generation < 0))
+      return failure(400, 'PERCEPTION_TASK_IDENTITY', 'Invalid task request or generation');
+    if (packet.source === 'stereo' && this.taskGuard) {
+      const gate = this.taskGuard(packet, now);
+      if (!gate?.ok) return gate || failure(409, 'PERCEPTION_TASK_REJECTED', 'Stereo task is unavailable');
+    }
     if (!finite(packet.captured_at_ms) || packet.captured_at_ms <= 0)
       return failure(400, 'PERCEPTION_CLOCK', 'captured_at_ms must be a board-clock epoch timestamp');
     const age = now - packet.captured_at_ms;
@@ -111,6 +121,10 @@ export class PerceptionService {
       model_confidence: confidence, selection_score: packet.selection_score ?? null,
       position, depth_valid: position !== null, diagnostics, stream_path: packet.stream_path ?? null
     };
+    if (packet.task_request_id != null) {
+      observation.task_request_id = packet.task_request_id;
+      observation.task_generation = packet.task_generation;
+    }
     const retired = history?.retired || new Set();
     if (history && packet.stream_epoch !== history.stream_epoch) retired.add(history.stream_epoch);
     this.producers.set(producerKey, { stream_epoch: packet.stream_epoch, sequence: packet.sequence,
@@ -123,6 +137,7 @@ export class PerceptionService {
     const observation = this.channels.get(`${source}:${target}`);
     if (!observation || !finite(now) || now - observation.captured_at_ms > this.maxAgeMs
         || now - observation.captured_at_ms < -this.maxFutureMs) return null;
+    if (observation.source === 'stereo' && this.taskGuard && !this.taskGuard(observation, now)?.ok) return null;
     return { ...clone(observation), age_ms: Math.max(0, now - observation.captured_at_ms) };
   }
 
@@ -149,9 +164,10 @@ export class PerceptionService {
   }
 }
 
-export function installPerceptionApi(app, service, { authorize = req =>
+export function installPerceptionApi(app, service, { taskService = null, authorize = req =>
   ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) } = {}) {
-  app.get('/api/perception/state', (_req, res) => res.json({ success: true, data: service.state() }));
+  app.get('/api/perception/state', (_req, res) => res.json({ success: true,
+    data: { ...service.state(), ...(taskService ? { task: taskService.state() } : {}) } }));
   app.post('/api/perception/observations', (req, res) => {
     if (!authorize(req)) return res.status(403).json({ success: false, code: 'PERCEPTION_PRODUCER_FORBIDDEN', message: 'Board-local producer required' });
     const result = service.ingest(req.body);
