@@ -247,6 +247,13 @@ export class UwbFollowController {
     if (!estimated && (uwb.online !== true || uwb.fresh !== true || distanceM === null || azimuthDeg === null || uwbUpdatedAt === null || uwbUpdatedAt > now || now - uwbUpdatedAt > this.config.uwbTimeoutMs)) {
       return zero('uwb_stale');
     }
+    // A weighted position must never average away a measured near obstacle.
+    // Only the explicit fusion safety sample enters this new gate; legacy UWB
+    // retains its own existing distance and loss-of-position behavior.
+    if (Number.isFinite(uwb.fusedSafetyDistanceM) && uwb.fusedSafetyDistanceM >= 0
+        && Number.isFinite(uwb.fusedSafetyUpdatedAt) && uwb.fusedSafetyUpdatedAt > 0
+        && uwb.fusedSafetyUpdatedAt <= now && now - uwb.fusedSafetyUpdatedAt <= this.config.uwbTimeoutMs
+        && uwb.fusedSafetyDistanceM <= this.config.safetyDistanceM) return zero('holding_distance');
     if (yawDeg === null) return zero('imu_invalid');
     let navigationReason = null;
     if (finite(gps.fixType, 0) < this.config.minimumGpsFixType) {
@@ -612,9 +619,12 @@ export class UwbFollowController {
     const fovStopDeg = this.config.fieldOfViewHalfDeg - 10;
     const outwardRateDegS = Math.max(0, Math.sign(bearingDeg || lineOfSightRateDegS)
       * (lineOfSightRateDegS - measuredYawRateDegS));
-    const receiverBearing = Number.isFinite(telemetry.uwb?.followBearingDeg)
-      ? normalizeAngleDeg(telemetry.uwb.azimuthDeg * this.config.bearingSign * this.config.bearingScale + this.config.bearingOffsetDeg)
-      : bearingDeg;
+    // A canonical body-FRD head is already calibrated. Stereo/fused bearings
+    // must not inherit the unrelated UWB receiver mounting transform for FOV.
+    const receiverBearing = telemetry.uwb?.coordinateFrame === 'body_frd' ? bearingDeg
+      : Number.isFinite(telemetry.uwb?.followBearingDeg)
+        ? normalizeAngleDeg(telemetry.uwb.azimuthDeg * this.config.bearingSign * this.config.bearingScale + this.config.bearingOffsetDeg)
+        : bearingDeg;
     const fovProjectedBearingDeg = Math.max(Math.abs(receiverBearing), Math.abs(bearingDeg), Math.abs(controlBearingDeg))
       + .5 * outwardRateDegS;
     const fovSpeedScale = acroVelocity

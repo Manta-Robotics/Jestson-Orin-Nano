@@ -37,3 +37,20 @@ test('vision capability keeps swim cap pending on old boards while simulation ca
   assert.equal(canRequestCinematography(data, { mode: 'live', connected: true, canControl: false }, 'vision'), false);
   assert.equal(canRequestCinematography(data, { mode: 'mock', connected: true }, 'vision'), true);
 });
+
+test('boat position and independent gimbal tracking sources are server-owned', () => {
+  const base = { schema_version: 1, available: true, p_enabled: true };
+  const on = normalizeCinematography({ ...base, position_source: 'stereo', gimbal_tracking_source: 'mono', vision_target: 'swim_cap' });
+  assert.equal(on.position_source, 'stereo');
+  assert.equal(on.gimbal_tracking_source, 'mono');
+  assert.equal(on.vision_target, 'swim_cap');
+  const off = normalizeCinematography({ ...base, p_enabled: false, position_source: 'uwb', gimbal_tracking_source: 'uwb' });
+  assert.equal(off.position_source, 'uwb');
+  assert.equal(off.gimbal_tracking_source, 'uwb');
+  const unknown = normalizeCinematography(base);
+  assert.equal(unknown.position_source, null);
+  assert.equal(unknown.gimbal_tracking_source, null);
+  const invalid = normalizeCinematography({ ...base, position_source: 'gps', gimbal_tracking_source: 'stereo' });
+  assert.equal(invalid.position_source, null);
+  assert.equal(invalid.gimbal_tracking_source, null);
+});

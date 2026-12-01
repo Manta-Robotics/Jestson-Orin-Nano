@@ -1,28 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FUSION_DEFAULTS, validateFusionConfig, evaluateUwbVision } from '../frontend/js/uwb-vision-core.js';
+import { FUSION_DEFAULTS, validateFusionConfig } from '../frontend/js/uwb-vision-core.js';
+import { stereoDiagnostics } from './relative_position_control.js';
+import { evaluateUwbStereo } from './uwb_stereo_fusion.js';
 
-export function installUwbVisionApi(app, { filename, getInputs, model = '', defaults = {}, followInProgress = () => false, onFollowSourceChange = () => {} }) {
+export function installUwbVisionApi(app, { filename, getInputs, getStereo = () => null, model = '', defaults = {}, followInProgress = () => false, onFollowSourceChange = () => {} }) {
     let config = { ...FUSION_DEFAULTS, ...validateFusionConfig(defaults) }, enabled = false;
     if (fs.existsSync(filename)) {
         try { config = { ...config, ...validateFusionConfig(JSON.parse(fs.readFileSync(filename, 'utf8'))) }; }
         catch (error) { console.error('[UWB Vision] Invalid saved config; using uncalibrated defaults:', error.message); }
     }
-    let followSource = 'uwb';
-    function selectSource(source) {
-        if (source !== followSource) onFollowSourceChange(source);
+    let followSource = 'uwb', visionTarget = 'swimmer';
+    function selectSource(source, target = visionTarget) {
+        if (source !== followSource || target !== visionTarget) onFollowSourceChange(source, target);
         followSource = source;
+        visionTarget = target;
         enabled = source === 'uwb+vision';
     }
-    const evaluate = now => evaluateUwbVision({ ...getInputs(now), enabled, config, now });
-    const read = () => ({ success: true, model, followSource, config: { ...config }, state: evaluate(Date.now()) });
+    const evaluate = now => followSource === 'stereo' ? stereoDiagnostics(getStereo(visionTarget, now), now)
+        : evaluateUwbStereo({ ...getInputs(now, visionTarget), enabled, config, now });
+    const read = () => {
+        const state = evaluate(Date.now());
+        return { success: true, model: state.vision?.modelId || model, followSource, visionTarget, config: { ...config }, state };
+    };
     app.post('/api/uwb-vision/follow-source', (req, res) => {
         const source = req.body?.source;
-        if (source !== 'uwb' && source !== 'uwb+vision')
+        const target = req.body?.vision_target ?? visionTarget;
+        if (!['uwb', 'uwb+vision', 'stereo'].includes(source) || !['swimmer', 'swim_cap'].includes(target))
             return res.status(400).json({ success: false, message: '跟随定位源无效' });
-        if (source !== followSource && followInProgress())
+        if ((source !== followSource || target !== visionTarget) && followInProgress())
             return res.status(409).json({ success: false, code: 'FOLLOW_ACTIVE', message: '请停止船体跟随后再切换定位源' });
-        selectSource(source);
+        try { selectSource(source, target); }
+        catch (error) { return res.status(409).json({ success: false, message: error.message }); }
         return res.json(read());
     });
     app.get('/api/uwb-vision/state', (_req, res) => res.json(read()));
@@ -52,12 +61,6 @@ export function installUwbVisionApi(app, { filename, getInputs, model = '', defa
         enabled = req.body.enabled;
         return res.json(read());
     });
-    function checkAssociation(now, sample) {
-        if (!config.calibrated || !sample) return 'unavailable';
-        const inputs = getInputs(now);
-        return evaluateUwbVision({...inputs,now,enabled:true,config,trackerActive:true,
-            target:sample.target,pose:sample.pose}).status;
-    }
-    return { read, checkAssociation, get followSource() { return followSource; }, guidance: now => followSource === 'uwb+vision' ? evaluate(now) : null,
+    return { read, get followSource() { return followSource; }, get visionTarget() { return visionTarget; }, guidance: now => followSource === 'uwb+vision' ? evaluate(now) : null,
         stop: () => selectSource('uwb') };
 }

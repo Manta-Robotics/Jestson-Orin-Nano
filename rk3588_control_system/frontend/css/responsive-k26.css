@@ -44,6 +44,11 @@
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     grid-template-rows: auto auto;
   }
+  /* Follow diagnostics scroll inside steering; expanding them must not stretch
+     the adjacent camera and turn its letterboxing into a full-screen gap. */
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid:has(#uwbVisionModule:not([hidden])) {
+    grid-template-rows: clamp(520px, calc(100dvh - 154px), 720px) auto;
+  }
   .quadrant-grid .quad-video { grid-column: 1; grid-row: 1; min-height: 520px; }
   .quad-drive { grid-column: 2; grid-row: 1; }
   .quadrant-grid .quad-imu { grid-column: 1; grid-row: 2; min-height: 300px; }

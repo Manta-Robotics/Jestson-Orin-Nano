@@ -228,6 +228,7 @@ body[data-theme="light"] .experiment-summary strong[data-state="error"] { color:
 #cinematographyPanel :is(input, button, select):focus-visible { outline: 2px solid var(--ice); outline-offset: 3px; }
 .cinema-readings { margin: 0; padding: 7px 0; border-block: 1px solid var(--border); }
 .cinema-readings div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; }
+.cinema-readings dt { flex-shrink: 0; }
 .cinema-readings dd { margin: 0; text-align: end; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; }
 .cinema-commands { padding: 13px 0; }
 .cinema-commands label { display: block; margin-bottom: 8px; }

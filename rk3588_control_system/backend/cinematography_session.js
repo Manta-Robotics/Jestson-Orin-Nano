@@ -38,7 +38,8 @@ export class CinematographySession {
   }
   sceneState() {
     const scene = this.active ? this.execution?.scene : null;
-    if (!scene) return { ...unavailableCinemaScene(this.active ? 'awaiting_uwb' : 'inactive'), age_ms: null };
+    if (!scene) return { ...unavailableCinemaScene(this.active ? (this.visual ? 'awaiting_stereo' : 'awaiting_uwb') : 'inactive',
+      this.visual ? 'stereo_relative' : 'uwb_relative'), age_ms: null };
     const now = Date.now(), at = scene.sample_at_ms;
     const ageMs = Number.isFinite(at) && at > 0 ? Math.max(0, now - at) : null;
     const live = scene.status === 'live' && ageMs !== null && ageMs <= (this.board.sceneMaxAgeMs ?? 1000);
@@ -48,7 +49,7 @@ export class CinematographySession {
       && gimbalAgeMs <= (this.board.gimbalMaxAgeMs ?? 300);
     return {
       ...scene, status: live ? 'live' : 'unavailable',
-      reason: live ? null : scene.reason || 'uwb_stale', age_ms: ageMs,
+      reason: live ? null : scene.reason || (this.visual ? 'stereo_stale' : 'uwb_stale'), age_ms: ageMs,
       boat: live ? scene.boat : { north_m: null, east_m: null, heading_deg: null },
       swimmer: live ? scene.swimmer : { north_m: null, east_m: null },
       trail: this.sceneTrail.slice(),
@@ -60,10 +61,12 @@ export class CinematographySession {
     const blocker = this.active ? null : this.board.blocker();
     return {available:true, state:this.phase, mode:this.active?'ppo':null, modes:['ppo'],
       p_enabled:this.visual, vision_target:this.visionTarget, vision_targets:this.visionTargets(),
+      position_source:this.visual ? 'stereo' : 'uwb', gimbal_tracking_source:this.visual ? 'mono' : 'uwb',
       scene:this.sceneState(), can_set_p:this.phase !== 'starting',
       target_state:this.targetState, intent_mode:this.decision?.mode.toUpperCase() ?? null,
       executed_mode:this.execution?.executedMode?.toUpperCase() ?? null,
-      uwb_distance_m:this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
+      target_distance_m:this.execution?.distanceM ?? null,
+      uwb_distance_m:this.visual ? null : this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
       policy_version:this.version || null, reason: this.lastReason || blocker,
       can_start:!this.active && !blocker, can_stop:this.active};
   }
@@ -151,7 +154,7 @@ export class CinematographySession {
     if (!this.active || !this.visual || result?.detector !== this.visionTarget
         || !result.frame_id || !['detected','predicted','no_target'].includes(result.state)) return;
     const target = selectedSwimmer(result);
-    this.latest = {id:result.frame_id, target, state:target?'detected':result.state==='predicted'?'coasting':'uwb'};
+    this.latest = {id:result.frame_id, target, state:target?'detected':result.state==='predicted'?'coasting':'searching'};
   }
   async pollFrame(generation) {
     const selection = this.visual ? this.latest : null;
@@ -224,7 +227,8 @@ export class CinematographySession {
           this.lastExecution = {frame:this.decisionFrameId,reason:this.execution.reason};
           this.board.event('execution', {frame_id:this.decisionFrameId, intent_id:this.decision.intentId,
             requested_mode:this.decision.mode, executed_mode:this.execution.executedMode,
-            reason:this.execution.reason, uwb_distance_m:this.execution.distanceM,
+            reason:this.execution.reason, position_source:this.visual ? 'stereo' : 'uwb',
+            target_distance_m:this.execution.distanceM, uwb_distance_m:this.visual ? null : this.execution.distanceM,
             reference_offset_ne:this.execution.referenceOffsetNE, actual_offset_ne:this.execution.actualOffsetNE,
             throttle_percent:this.execution.throttlePercent, steering_deg:this.execution.steeringDegrees});
         }

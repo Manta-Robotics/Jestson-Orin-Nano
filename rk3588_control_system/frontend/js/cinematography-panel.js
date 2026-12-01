@@ -3,11 +3,12 @@ const unavailable = Object.freeze({
     schema_version: 1, available: false, state: 'unavailable', mode: null, modes: [],
     reason: '自主运镜服务不可用', can_start: false, can_stop: false, can_set_p: false,
     p_enabled: null, vision_target: 'swimmer', vision_targets: { swimmer: { available: false, reason: null }, swim_cap: { available: false, reason: '泳帽跟踪模型待接入' } },
-    target_state: null, intent_mode: null, executed_mode: null, gimbal_source: null, uwb_distance_m: null, scene: null
+    target_state: null, intent_mode: null, executed_mode: null, gimbal_source: null,
+    position_source: null, gimbal_tracking_source: null, target_distance_m: null, uwb_distance_m: null, scene: null
 });
 const states = { unavailable: '未就绪', idle: '待机', starting: '启动中', running: '运镜中', stopping: '停止中', stopped: '已停止', failed: '异常', fault: '已中止', error: '异常' };
 const targets = {
-    detected: '已检测到一名泳者', coasting: '视觉预测中，云台使用 UWB', uwb: '使用 UWB 信标',
+    detected: '已检测到一名泳者', coasting: '视觉预测中', uwb: '使用 UWB 信标',
     searching: '正在寻找泳者', lost: '已丢失目标', idle: '尚未跟踪'
 };
 const intents = { MOVE: '移动取景', RELATIVE_HOLD: '保持相对位置', WORLD_HOLD: '原地保持', STOP: '停机' };
@@ -80,6 +81,9 @@ export function normalizeCinematography(data) {
         intent_mode: Object.hasOwn(intents, data.intent_mode) ? data.intent_mode : null,
         executed_mode: Object.hasOwn(intents, data.executed_mode) ? data.executed_mode : null,
         gimbal_source: ['uwb', 'yolo'].includes(data.gimbal_source) ? data.gimbal_source : null,
+        position_source: ['stereo', 'uwb'].includes(data.position_source) ? data.position_source : null,
+        gimbal_tracking_source: ['mono', 'uwb'].includes(data.gimbal_tracking_source) ? data.gimbal_tracking_source : null,
+        target_distance_m: Number.isFinite(data.target_distance_m) && data.target_distance_m > 0 ? data.target_distance_m : null,
         uwb_distance_m: Number.isFinite(data.uwb_distance_m) && data.uwb_distance_m > 0 ? data.uwb_distance_m : null,
         vision_target: data.vision_target === 'swim_cap' ? 'swim_cap' : 'swimmer',
         vision_targets: { swimmer: visionSpec(data.vision_targets?.swimmer, true), swim_cap: visionSpec(data.vision_targets?.swim_cap, false) },
@@ -91,7 +95,7 @@ export function cinematographyTargetLabel(data) {
     const label = data.vision_target === 'swim_cap' && data.p_enabled
         ? ({ detected: '已检测到泳帽', searching: '正在寻找泳帽' }[data.target_state] || targets[data.target_state] || '—')
         : targets[data.target_state] || '—';
-    return data.target_state === 'detected' && data.gimbal_source === 'uwb' ? label + '，云台使用 UWB' : label;
+    return ['detected', 'coasting'].includes(data.target_state) && data.gimbal_source === 'uwb' ? label + '，云台使用 UWB' : label;
 }
 
 export function canRequestCinematography(data, transport, action) {
@@ -126,7 +130,7 @@ function mount(preview, request) {
             <div id="cinemaSceneEmpty" class="cinema-scene-empty">等待板端有效相对位置</div>
             <span id="cinemaSceneRange" class="cinema-range">外圈 —</span>
           </div>
-          <div class="cinema-scene-legend"><span><i class="cinema-legend-boat"></i>船体</span><span><i class="cinema-legend-swimmer"></i>泳者</span><span><i class="cinema-legend-trail"></i>目标相对轨迹（UWB）</span><span><i class="cinema-legend-aim"></i>云台指向</span></div>
+          <div class="cinema-scene-legend"><span><i class="cinema-legend-boat"></i>船体</span><span><i class="cinema-legend-swimmer"></i>泳者</span><span><i class="cinema-legend-trail"></i><span id="cinemaTrailLegend">目标相对轨迹</span></span><span><i class="cinema-legend-aim"></i>云台指向</span></div>
           <dl class="cinema-scene-readings">
             <div><dt>目标距离</dt><dd id="cinematographyDistance">—</dd></div>
             <div><dt>目标相对船首</dt><dd id="cinemaRelativeBearing">—</dd></div>
@@ -135,7 +139,7 @@ function mount(preview, request) {
           <p id="cinemaSceneDescription" class="cinema-scene-description" role="status">显示板端计算的相对位置；轨迹不是地理航迹。</p>
         </section>
         <section class="cinema-operator" aria-label="自主运镜控制">
-          <div class="cinema-section-heading"><div><h3>视觉识别</h3><p>选择目标，再开启视觉</p></div><span id="cinemaVisionSource" class="cinema-source">UWB</span></div>
+          <div class="cinema-section-heading"><div><h3>视觉识别</h3><p>云台画面构图，双目提供船体位置</p></div><span id="cinemaVisionSource" class="cinema-source">等待确认</span></div>
           <div class="cinema-target-choice" role="group" aria-label="视觉识别目标">
             <button type="button" data-cinema-target="swimmer" aria-pressed="true">泳者</button>
             <button type="button" data-cinema-target="swim_cap" aria-pressed="false">泳帽 <small id="cinemaCapPending" hidden>模型待接入</small></button>
@@ -145,6 +149,8 @@ function mount(preview, request) {
             <input id="cinematographyVision" type="checkbox" role="switch" aria-label="开启视觉识别" aria-describedby="cinematographyVisionDetail" disabled>
           </label>
           <dl class="cinema-readings">
+            <div><dt>船体定位</dt><dd id="cinemaPositionSource">等待设备反馈</dd></div>
+            <div><dt>云台跟踪</dt><dd id="cinemaGimbalSource">等待设备反馈</dd></div>
             <div><dt>当前目标</dt><dd id="cinematographyTarget">—</dd></div>
             <div><dt>策略意图</dt><dd id="cinematographyIntent">—</dd></div>
           </dl>
@@ -192,6 +198,8 @@ function mount(preview, request) {
             target_state: demo.running ? (demo.p_enabled ? 'detected' : 'uwb') : 'idle',
             intent_mode: demo.running ? 'RELATIVE_HOLD' : 'STOP', executed_mode: demo.running ? 'RELATIVE_HOLD' : 'STOP',
             gimbal_source: demo.p_enabled && demo.running ? 'yolo' : 'uwb',
+            position_source: demo.p_enabled ? 'stereo' : 'uwb', gimbal_tracking_source: demo.p_enabled ? 'mono' : 'uwb',
+            target_distance_m: Math.hypot(swimmer.north_m, swimmer.east_m),
             uwb_distance_m: Math.hypot(swimmer.north_m, swimmer.east_m),
             scene: { status: 'live', source: 'interface_demo', frame: 'boat_origin_ne', sample_at_ms: now, age_ms: 0,
                 boat: { north_m: 0, east_m: 0, heading_deg: heading }, swimmer,
@@ -217,14 +225,18 @@ function mount(preview, request) {
         if (plot) swimmer.setAttribute('transform', `translate(${plot.swimmer.x.toFixed(1)} ${plot.swimmer.y.toFixed(1)})`);
         if (plot?.aim) { aim.setAttribute('x2', plot.aim.x.toFixed(1)); aim.setAttribute('y2', plot.aim.y.toFixed(1)); }
         find('#cinemaSceneRange').textContent = plot ? `外圈 ${plot.range_m} m` : '外圈 —';
-        find('#cinemaSceneSource').textContent = simulated ? '界面模拟' : plot ? '板端 · UWB' : '等待数据';
-        find('#cinematographyDistance').textContent = data.uwb_distance_m === null ? '—' : data.uwb_distance_m.toFixed(2) + ' m';
+        const positionLabel = data.position_source === 'stereo' ? '双目' : data.position_source === 'uwb' ? 'UWB' : null;
+        find('#cinemaSceneSource').textContent = simulated ? '界面模拟' : plot ? `板端${positionLabel ? ' · ' + positionLabel : ''}` : '等待数据';
+        find('#cinemaTrailLegend').textContent = `目标相对轨迹${positionLabel ? '（' + positionLabel + '）' : ''}`;
+        const distance = plot?.distance_m ?? (data.position_source === 'uwb' ? data.uwb_distance_m : null);
+        find('#cinematographyDistance').textContent = distance === null ? '—' : distance.toFixed(2) + ' m';
         const relativeBearing = plot && plot.heading !== null ? (plot.bearing_deg - plot.heading + 540) % 360 - 180 : null;
         find('#cinemaRelativeBearing').textContent = relativeBearing === null ? '—' : `${relativeBearing >= 0 ? '右' : '左'} ${Math.abs(relativeBearing).toFixed(0)}°`;
         const yaw = plot && scene.gimbal.valid ? scene.gimbal.yaw_relative_deg : null;
         find('#cinemaGimbalAngle').textContent = yaw === null ? '—' : `${yaw >= 0 ? '右' : '左'} ${Math.abs(yaw).toFixed(0)}°`;
         find('#cinemaSceneDescription').textContent = simulated ? '本地界面模拟。轨迹仅展示目标相对船体的位置变化。'
-            : plot ? '板端 UWB 相对解算；轨迹不是泳者的地理航迹。' : '位置或姿态尚无有效数据；不会用估计值代替实测方向。';
+            : plot ? `板端${positionLabel ? ' ' + positionLabel : ''}相对解算；轨迹表示目标相对船体的位置变化。`
+            : data.position_source === 'stereo' ? '等待双目有效深度与相对位置。云台独立视觉跟踪，不使用双目控制云台。' : '位置或姿态尚无有效数据；不会用估计值代替实测方向。';
         find('#cinemaSceneSvg').setAttribute('aria-label', plot
             ? `泳者在船体${find('#cinemaRelativeBearing').textContent}，距离${find('#cinematographyDistance').textContent}；云台相对船首${find('#cinemaGimbalAngle').textContent}`
             : '船体与泳者相对位置暂无有效数据');
@@ -237,11 +249,13 @@ function mount(preview, request) {
         reason.textContent = [data.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
         vision.checked = data.p_enabled === true;
         const visualReady = data.vision_targets[data.vision_target]?.available === true;
-        vision.disabled = busy || !visualReady || !canRequestCinematography(data, authority, 'vision');
+        vision.disabled = busy || (!visualReady && data.p_enabled !== true) || !canRequestCinematography(data, authority, 'vision');
         find('#cinematographyVisionDetail').textContent = !visualReady ? data.vision_targets[data.vision_target]?.reason || '模型待接入'
-            : data.p_enabled === true ? `${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}识别已开启`
-            : data.p_enabled === false ? '关闭 · 云台跟随信标，PPO 继续读取画面' : '等待设备反馈';
-        find('#cinemaVisionSource').textContent = data.p_enabled ? (data.vision_target === 'swim_cap' ? '泳帽视觉' : '泳者视觉') : 'UWB 指向';
+            : data.p_enabled === true ? '船体用双目定位，云台独立视觉跟踪'
+            : data.p_enabled === false ? '关闭 · 船体和云台均使用 UWB' : '等待设备反馈';
+        find('#cinemaVisionSource').textContent = data.p_enabled === null ? '等待确认' : data.p_enabled ? '视觉已开启' : 'UWB 跟踪';
+        find('#cinemaPositionSource').textContent = data.position_source === 'stereo' ? '双目相对位置' : data.position_source === 'uwb' ? 'UWB 信标' : '等待设备反馈';
+        find('#cinemaGimbalSource').textContent = data.gimbal_tracking_source === 'mono' ? `独立视觉 · ${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}` : data.gimbal_tracking_source === 'uwb' ? 'UWB 信标' : '等待设备反馈';
         find('#cinemaCapPending').hidden = data.vision_targets.swim_cap.available;
         for (const button of targetButtons) {
             const target = button.dataset.cinemaTarget;
@@ -257,7 +271,7 @@ function mount(preview, request) {
         find('#cinematographyIntent').textContent = data.intent_mode === 'WORLD_HOLD' && data.executed_mode === 'STOP'
             ? '原地停机（策略请求原地保持）' : intents[data.intent_mode] || '—';
         if (cameraMode) cameraMode.textContent = data.state !== 'running' ? '运镜待机 · 云台未接管'
-            : data.p_enabled ? `视觉目标：${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}` : '视觉关闭 · UWB 指向';
+            : data.p_enabled ? `云台独立视觉：${data.vision_target === 'swim_cap' ? '泳帽' : '泳者'}` : '视觉关闭 · UWB 指向';
         renderScene(simulated);
         const signature = JSON.stringify(data.modes);
         if (mode.dataset.signature !== signature) {

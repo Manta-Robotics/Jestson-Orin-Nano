@@ -1,0 +1,36 @@
+{
+  "schema": "pink-cap-training-summary-v1",
+  "model_id": "pink_cap_v1",
+  "provenance": {
+    "source_report_schema": "pink-cap-training-report-v1",
+    "source_report_name": "pink_cap_training_report.json",
+    "transformation": "Selected training and validation fields; local absolute paths omitted. Metrics copied from the delivery report, not reproduced during integration.",
+    "independently_reproduced": false
+  },
+  "weights_sha256": "3d23f17fefbc5900b1fd905bc5b4a8f099b0ee14faacafb78963b4e4151b270d",
+  "dataset": {
+    "manifest_sha256": "a46cc70cda3a498b14030579da29bf9c97a25546c5212ff3c27553069d98a717",
+    "review_sha256": "8b4c1f0aae23048022e7db2b17b12812ee1cf048ea54ad0e4efb1f7540525664",
+    "candidates_sha256": "5c00db32cd848bea571acee7b298be0579ab8b79bc88d6617149f1722b151deb",
+    "dataset_stats_sha256": "6d39a225fdcff90c30425c7fcfa090e0cce5718805c050a3d253336eb1e1e4a7",
+    "source_frames": 1423,
+    "inspected_frames": 1423,
+    "reviewed_exported_frames": 1348,
+    "ignored_frames": 75,
+    "unreviewed_frames": 0,
+    "partial": false,
+    "train_videos": ["01", "02", "03", "05", "06"],
+    "validation_videos": ["07"],
+    "held_out_test_video": "04",
+    "held_out_video_04_used_for_training": false,
+    "train": { "inspected": 1207, "exported": 1135, "positive": 562, "NA": 573, "ignored": 72 },
+    "validation": { "inspected": 216, "exported": 213, "positive": 114, "NA": 99, "ignored": 3 }
+  },
+  "training": { "imgsz": 768, "epochs_requested": 80, "batch": 8 },
+  "reported_validation": {
+    "precision": 0.9827351754121066,
+    "recall": 0.8947368421052632,
+    "map50": 0.9555425481416662,
+    "map50_95": 0.4843328934431371
+  }
+}

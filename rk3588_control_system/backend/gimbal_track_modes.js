@@ -4,7 +4,7 @@
 const MODES = Object.freeze({
   face: { available: true, lostMessage: 'CAN NOT FIND FACE' },
   swimmer: { available: true, lostMessage: 'can not find swimmer' },
-  swim_cap: { available: false, lostMessage: 'CAN NOT FIND SWIM CAP' },
+  swim_cap: { available: true, lostMessage: 'CAN NOT FIND SWIM CAP' },
   vessel: { available: false, lostMessage: 'CAN NOT FIND VESSEL' },
   beacon: { available: true, lostMessage: 'UWB signal stale' }
 });

@@ -16,13 +16,13 @@ test('new visual targets have stable mode IDs and existing modes remain availabl
   assert.equal(normalizeGimbalTrackMode('boat'), 'vessel');
   assert.equal(normalizeGimbalTrackMode('uwb'), 'beacon');
   assert.deepEqual(gimbalTrackModeCapabilities(), {
-    face: true, swimmer: true, swim_cap: false, vessel: false, beacon: true
+    face: true, swimmer: true, swim_cap: true, vessel: false, beacon: true
   });
-  for (const mode of ['face', 'swimmer', 'beacon']) assert.equal(gimbalTrackModeAvailability(mode).ok, true);
+  for (const mode of ['face', 'swimmer', 'swim_cap', 'beacon']) assert.equal(gimbalTrackModeAvailability(mode).ok, true);
 });
 
 test('unconfigured models and unknown modes fail explicitly without falling back to face', () => {
-  for (const mode of ['swim_cap', 'vessel']) {
+  for (const mode of ['vessel']) {
     const result = gimbalTrackModeAvailability(mode);
     assert.equal(result.ok, false);
     assert.equal(result.statusCode, 409);
@@ -47,5 +47,5 @@ test('HTTP start rejects unavailable modes before opening the gimbal port', () =
   const start = server.slice(startAt, startAt + 2700);
   assert.ok(start.indexOf('gimbalTrackModeAvailability(') >= 0);
   assert.ok(start.indexOf('gimbalTrackModeAvailability(') < start.indexOf('cleanupStaleGimbalTrackWorkers('));
-  assert.match(route, /mode !== 'swimmer' \|\| uwbVisionService\.followSource/);
+  assert.match(route, /FUSION_USES_STEREO/);
 });

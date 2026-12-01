@@ -39,8 +39,9 @@ import { validateSystemConfig } from '../scripts/validate_config.mjs';
 import { isSameOriginRequest, rejectCrossOrigin } from './origin_policy.js';
 import { createControlAccess, loadControlPin } from './control_access.js';
 import { installUwbVisionApi } from './uwb_vision_service.js';
-import { withFollowBearing } from './uwb_follow_source.js';
-import { captureSwimmerVisionSample, swimmerVisionInputs, fusionBodyLeftUwb } from './swimmer_vision_input.js';
+import { PerceptionService, installPerceptionApi } from './perception_service.js';
+import { selectRelativeControlTelemetry, uwbRelativeObservation } from './relative_position_control.js';
+import { monoTargetObservation, measuredMonoTargetTime } from './mono_target_adapter.js';
 import { createGimbalWebrtcProxy } from './gimbal_webrtc_proxy.js';
 import { WifiLatestDelivery, WIFI_COMPRESSION, restrictCompressionToWifi, emitWifiAwareState } from './wifi_latest_delivery.js';
 import { computeBeaconControl, normalizeAngleDeg } from './gimbal_beacon.js';
@@ -508,7 +509,6 @@ let gimbalHoldUntil = 0;
 let gimbalLastFrame = Buffer.alloc(GIMBAL_FRAME_LENGTH, 0);
 let gimbalTxEnabled = false;
 let gimbalTrackProcess = null;
-let followFusionOwnsTracker = false;
 let experimentTrackGeneration = 0;
 let experimentTrackWorker = null;
 let gimbalTrackRestartTimer = null;
@@ -534,7 +534,6 @@ let gimbalTrackCounterBrakeY = 0;
 let gimbalTrackCounterBrakeSettled = true;
 let gimbalTrackCommandPauseUntil = 0;
 let gimbalTrackTarget = null;
-let swimmerVisionSample = null;
 let gimbalTrackHolding = true;
 let gimbalTrackLastTargetAt = 0;
 let gimbalRxBuffer = Buffer.alloc(0);
@@ -1035,6 +1034,10 @@ app.use((_req, res, next) => {
 });
 app.use(bodyParser.json({ limit: '1mb', inflate: false }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '64kb', parameterLimit: 100, inflate: false }));
+const perceptionService = new PerceptionService({ maxAgeMs: 500 });
+// Producer ingress has its own loopback-only guard and cannot select modes or
+// write motors. Browser control routes remain behind the existing owner gate.
+installPerceptionApi(app, perceptionService);
 controlAccess.installRoutes(app);
 app.use('/api', controlAccess.middleware);
 const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig);
@@ -1058,7 +1061,6 @@ const cinema = new CinematographySession({
     stopGimbalTracking(true);
     // Late exit/FRAME_RESULT from a retired swimmer must not stop a new beacon session.
     if (gimbalTrackProcess?.killed) gimbalTrackProcess = null;
-    swimmerVisionSample = null;
   },
   neutral: reason => forceNeutralRoverControl('PPO',reason),
   event(type, detail) {
@@ -1067,7 +1069,7 @@ const cinema = new CinematographySession({
   },
   execute(decision, ageMs) {
     const now = Date.now();
-    const telemetry = sharedUwbControlTelemetry(now);
+    const telemetry = cinemaControlTelemetry(now);
     const result = cinemaExecutor.step({now,telemetry,connected:systemState.isConnected,
       decision,decisionAt:now-ageMs,gimbalYawDeg:gimbalState.feedback?.yawDeg});
     const scene = buildCinematographyScene({ execution: result, telemetry,
@@ -1087,14 +1089,14 @@ function cinemaBlocker(running = false) {
     return '请先停止其他船体跟随';
   if (!running && (gimbalState.trackingActive || isBeaconCalibrationActive())) return '请先停止云台跟踪或校准';
   if (boardPowerOffPending || systemState.telemetry.imuCalibration?.active) return '板端正在关机或校准';
-  if (UWB_USB_ENABLED && config.uwb_usb.vessel_control_enabled !== true) return '当前 USB UWB 配置仅允许控制云台';
-  if (GIMBAL_BEACON_CONFIG.enabled === false || GIMBAL_BEACON_DRY_RUN ||
-      (IS_SIYI && GIMBAL_BEACON_CONFIG.calibration_required === true)) return '请先完成云台 UWB 标定并启用实际跟踪';
+  if (!cinema.visual && UWB_USB_ENABLED && config.uwb_usb.vessel_control_enabled !== true) return '当前 USB UWB 配置仅允许控制云台';
+  if (!cinema.visual && (GIMBAL_BEACON_CONFIG.enabled === false || GIMBAL_BEACON_DRY_RUN ||
+      (IS_SIYI && GIMBAL_BEACON_CONFIG.calibration_required === true))) return '请先完成云台 UWB 标定并启用实际跟踪';
   const now = Date.now(), feedback = gimbalState.feedback;
   if (!gimbalState.connected || feedback?.checksumValid !== true || feedback.attitudeValid === false ||
       ![feedback.updatedAt,feedback.yawDeg,feedback.pitchDeg].every(Number.isFinite) ||
       now < feedback.updatedAt || now-feedback.updatedAt > 300) return '等待新鲜的云台姿态';
-  const preflight = cinemaExecutor.preflight({now,telemetry:sharedUwbControlTelemetry(now),connected:systemState.isConnected});
+  const preflight = cinemaExecutor.preflight({now,telemetry:cinemaControlTelemetry(now),connected:systemState.isConnected});
   if (!preflight.safe) return preflight.reason;
   if (systemState.telemetry.armed !== true || String(systemState.telemetry.flightMode).toUpperCase() !== 'MANUAL')
     return '请将飞控设为 MANUAL 并解锁船体';
@@ -1141,14 +1143,13 @@ app.use(express.static(path.join(PROJECT_ROOT, 'frontend')));
 
 const uwbVisionService = installUwbVisionApi(app, {
   filename: process.env.MANTA_UWB_VISION_CONFIG || path.join(PROJECT_ROOT, 'data', 'uwb-vision.json'),
-  model: String(gimbalConfig.swimmer?.weights || 'scripts/best.pt'),
-  // A8 feedback is right-positive; fusion uses left-positive, bow-zero bearings.
-  defaults: IS_SIYI ? { yawSign: -1 } : {},
+  model: '等待双目模型',
   followInProgress: () => uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending,
-  onFollowSourceChange: source => {
-    const conflictingTracker = gimbalState.trackingActive && gimbalState.trackMode !== 'swimmer';
-    if ((source === 'uwb+vision' && (conflictingTracker || isBeaconCalibrationActive()))
-        || (source === 'uwb' && followFusionOwnsTracker)) stopGimbalTracking(true);
+  getStereo: (target, now) => perceptionService.latest('stereo', target, now),
+  onFollowSourceChange: (source, target) => {
+    if (cinema.active) throw new Error('请先停止自主运镜');
+    forceNeutralRoverControl('FOLLOW_SOURCE_CHANGE', 'follow_source_change');
+    uwbAutoResume.cancel('source_changed');
     experimentLive.modes({ follow_source: source });
     uwbFollowController.reset();
     intermittentUwbFollow.reset();
@@ -1156,17 +1157,11 @@ const uwbVisionService = installUwbVisionApi(app, {
     uwbPathPlanner.planner.reset();
     systemState.telemetry.uwbPath = null;
   },
-  getInputs: now => ({
-    uwb: fusionBodyLeftUwb(sharedUwbControlTelemetry(now).uwb, {
-      bearingSign: traditionalUwbFollowController.config.bearingSign,
-      bearingScale: traditionalUwbFollowController.config.bearingScale,
-      bearingOffsetDeg: traditionalUwbFollowController.config.bearingOffsetDeg
-    }),
-    ...swimmerVisionInputs(swimmerVisionSample, {
-      mode: gimbalState.trackMode, trackingActive: gimbalState.trackingActive,
-      workerActive: isGimbalTrackingActive(), locked: gimbalState.trackStatus.locked,
-      connected: gimbalState.connected
-    })
+  getInputs: (now, target) => ({
+    uwb: uwbRelativeObservation(sharedUwbControlTelemetry(now).uwb, {
+      now, target, calibration: traditionalUwbFollowController.config,
+      maxAgeMs: traditionalUwbFollowController.config.uwbTimeoutMs }),
+    stereo: perceptionService.latest('stereo', target, now)
   })
 });
 
@@ -1870,7 +1865,17 @@ function sharedUwbControlTelemetry(now = Date.now(), forFollow = false) {
     uwb: { ...stabilizeBeaconUwb(now, systemState.telemetry.uwb), directControl: directUwbGuidance }
   };
   if (!forFollow) return telemetry;
-  return withFollowBearing(telemetry, uwbVisionService.guidance(now), now, uwbFollowController.config.uwbTimeoutMs);
+  return selectRelativeControlTelemetry({ telemetry, source: uwbVisionService.followSource,
+    target: uwbVisionService.visionTarget, perception: perceptionService,
+    fusion: uwbVisionService.guidance(now), now, maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
+    calibration: uwbFollowController.config });
+}
+
+function cinemaControlTelemetry(now = Date.now()) {
+  return selectRelativeControlTelemetry({ telemetry: sharedUwbControlTelemetry(now),
+    source: cinema.visual ? 'stereo' : 'uwb', target: cinema.visionTarget,
+    perception: perceptionService, now, maxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
+    calibration: cinemaExecutor.config });
 }
 
 function setBeaconAbsoluteCommand(yawDeg, pitchDeg, now = Date.now()) {
@@ -2025,14 +2030,10 @@ function computeGimbalBeaconDesiredRate(now) {
 function computeActiveGimbalDesiredRate(now) {
   if (cinema.active) {
     if (!cinema.execution?.safe) return {x:0,y:0,stale:true,gated:true};
-    const sample = swimmerVisionSample;
-    const observationAt = sample?.target?.timestamp;
-    const visualRecent = cinema.visual && cinema.targetState === 'detected' && gimbalTrackTarget &&
-      !gimbalTrackTarget.coasting && Number.isFinite(observationAt) && now >= observationAt &&
-      now-observationAt <= GIMBAL_TRACK_TARGET_TIMEOUT_MS;
-    const measured = visualRecent && uwbVisionService.checkAssociation(now,sample) !== 'conflict';
-    cinema.gimbalSource = measured ? 'yolo' : 'uwb';
-    const base = measured ? computeGimbalTrackDesiredRate(now) : computeGimbalBeaconDesiredRate(now);
+    // Independent camera tracking. Losing monocular vision holds the gimbal;
+    // it must not silently switch to a beacon while boat positioning is stereo.
+    cinema.gimbalSource = cinema.visual ? 'mono' : 'uwb';
+    const base = cinema.visual ? computeGimbalTrackDesiredRate(now) : computeGimbalBeaconDesiredRate(now);
     return composeCinemaGimbalRate({now,base,execution:cinema.execution,feedback:gimbalState.feedback,
       axis:GIMBAL_AXIS,beacon:GIMBAL_BEACON_CONFIG,limits:{yawMinDeg:GIMBAL_YAW_MIN_DEG,yawMaxDeg:GIMBAL_YAW_MAX_DEG,
         pitchMinDeg:GIMBAL_PITCH_MIN_DEG,pitchMaxDeg:GIMBAL_PITCH_MAX_DEG}});
@@ -2047,7 +2048,7 @@ function computeGimbalTrackDesiredRate(now) {
     return { x: 0, y: 0, gated: true, stale: true };
   }
   const ageMs = now - gimbalTrackLastTargetAt;
-  if (ageMs > GIMBAL_TRACK_TARGET_TIMEOUT_MS) {
+  if (ageMs < 0 || ageMs > GIMBAL_TRACK_TARGET_TIMEOUT_MS) {
     return { x: 0, y: 0, gated: true, stale: true };
   }
 
@@ -2376,7 +2377,7 @@ function setFaceTrackerActive(active) {
 }
 
 function stopGimbalTracking(resetState = true, options = {}) {
-  followFusionOwnsTracker = false;
+  perceptionService.invalidate('mono', gimbalState.trackMode);
   if (options.cancelCalibration !== false) cancelBeaconCalibrationSession();
   gimbalTrackStopRequested = true;
   if (experimentTrackWorker) experimentLive?.visionWorker('stopped', {
@@ -2433,7 +2434,6 @@ function updateGimbalTrackStatus(update = {}) {
   gimbalState.trackWorkerActive = isGimbalTrackingActive();
   gimbalState.trackStatus = next;
   if (!next.locked) {
-    swimmerVisionSample = null;
     gimbalState.lastTarget = next;
   }
   io.emit('gimbal_track_status', next);
@@ -3036,7 +3036,8 @@ function sendGimbalTrackDelta(dx, dy, vx = 0, vy = 0, metadata = {}) {
     predictionAgeMs: Math.max(0, asFiniteNumber(metadata.prediction_age_ms, 0)),
     detectorAgeMs: Math.max(0, asFiniteNumber(metadata.detector_age_ms, 0))
   };
-  gimbalTrackLastTargetAt = now;
+  gimbalTrackLastTargetAt = Number.isFinite(metadata.captured_at_ms) && metadata.captured_at_ms <= now
+    ? metadata.captured_at_ms : now;
   const desired = computeGimbalTrackDesiredRate(now);
   gimbalTrackDesiredRateX = desired.x;
   gimbalTrackDesiredRateY = desired.y;
@@ -3075,6 +3076,7 @@ function cleanupStaleGimbalTrackWorkers(reason = 'cleanup') {
   if (SIMULATION_MODE) return;
   const scriptMarkers = [
     path.join(PROJECT_ROOT, 'scripts', 'infer_video.py'),
+    path.join(PROJECT_ROOT, 'scripts', 'pink_cap_track.py'),
     path.join(PROJECT_ROOT, 'scripts', 'face_track.py')
   ];
   const protectedPid = gimbalTrackProcess && gimbalTrackProcess.pid ? Number(gimbalTrackProcess.pid) : 0;
@@ -3149,7 +3151,7 @@ function startGimbalTracking(options = {}) {
   if (isBeaconCalibrationActive()) return beaconCalibrationTrackingConflict();
   const requestedMode = availability.mode;
   // Add new worker branches here when their model interfaces are supplied.
-  if (requestedMode !== 'face' && requestedMode !== 'swimmer' && requestedMode !== 'beacon') {
+  if (!['face', 'swimmer', 'swim_cap', 'beacon'].includes(requestedMode)) {
     return { ok: false, statusCode: 409, code: 'GIMBAL_MODEL_NOT_CONFIGURED', error: '云台跟踪模型待接入' };
   }
   if (requestedMode === 'beacon') return startGimbalBeaconTracking();
@@ -3174,7 +3176,6 @@ function startGimbalTracking(options = {}) {
       return { ok: true, alreadyRunning: true, warm: true, mode: gimbalState.trackMode };
     }
     const previousWorker = gimbalTrackProcess;
-    followFusionOwnsTracker = false;
     gimbalTrackProcess = null;
     try { previousWorker.kill('SIGTERM'); } catch (_) {}
     cleanupStaleGimbalTrackWorkers(`switch-${gimbalState.trackMode}-to-${requestedMode}`);
@@ -3184,6 +3185,7 @@ function startGimbalTracking(options = {}) {
     gimbalTrackRestartTimer = null;
   }
   gimbalTrackStopRequested = false;
+  perceptionService.invalidate('mono', requestedMode);
   gimbalState.trackMode = requestedMode;
   cleanupStaleGimbalTrackWorkers(`start-${requestedMode}`);
   const sharedSource = `http://127.0.0.1:${GIMBAL_STREAM_PROXY_PORT}/stream.mjpg`;
@@ -3230,6 +3232,13 @@ function startGimbalTracking(options = {}) {
       '--deadzone-beta', String(swimmer.deadzone_beta ?? 0.15),
       '--center-median-window', String(swimmer.center_median_window ?? 11)
     ];
+  } else if (requestedMode === 'swim_cap') {
+    const cap = gimbalConfig.swim_cap || {};
+    script = path.join(PROJECT_ROOT, 'scripts', 'pink_cap_track.py');
+    const weights = path.join(PROJECT_ROOT, 'models', 'pink_cap_v1', 'pink_cap_yolov8n_v1.pt');
+    if (!fs.existsSync(script) || !fs.existsSync(weights)) return { ok: false, error: '泳帽工作进程或模型文件缺失' };
+    args = ['-u', script, '--source', sharedSource, '--weights', weights,
+      '--device', String(cap.device || gimbalConfig.swimmer?.device || '0'), '--loop-hz', '10', '--conf', '0.25'];
   } else if (requestedMode === 'face') {
     const face = gimbalConfig.face || {};
     detector = String(face.detector || 'yolo_face').trim().toLowerCase();
@@ -3264,7 +3273,7 @@ function startGimbalTracking(options = {}) {
       args.push('--tracker', String(face.tracker));
     }
   }
-  if (requestedMode === 'swimmer' && options.cinema) args.push('--single-target-output');
+  if (['swimmer', 'swim_cap'].includes(requestedMode)) args.push('--single-target-output');
   try {
     const trackerThreadLimitText = String(trackerThreadLimit);
     const workerEpoch = randomUUID();
@@ -3282,9 +3291,9 @@ function startGimbalTracking(options = {}) {
       TORCH_NUM_THREADS: trackerThreadLimitText,
       OPENCV_OPENCL_RUNTIME: 'disabled'
     };
-    const trackerPythonExec = requestedMode === 'swimmer'
+    const trackerPythonExec = ['swimmer', 'swim_cap'].includes(requestedMode)
       ? (process.env.SWIMMER_PYTHON_EXEC || PYTHON_EXEC) : PYTHON_EXEC;
-    if (requestedMode === 'swimmer') {
+    if (['swimmer', 'swim_cap'].includes(requestedMode)) {
       childEnv.YOLO_OFFLINE = 'true';
       childEnv.YOLO_AUTOINSTALL = 'false';
       if (process.env.SWIMMER_LD_LIBRARY_PATH) childEnv.LD_LIBRARY_PATH = process.env.SWIMMER_LD_LIBRARY_PATH;
@@ -3295,7 +3304,6 @@ function startGimbalTracking(options = {}) {
     experimentTrackWorker = worker;
     if (!warmOnly) experimentLive?.visionWorker('start', worker);
     gimbalTrackProcess = child;
-    followFusionOwnsTracker = requestedMode === 'swimmer' && options.followFusion === true;
     gimbalTrackTarget = null;
     gimbalTrackHolding = true;
     gimbalTrackLastTargetAt = 0;
@@ -3305,7 +3313,7 @@ function startGimbalTracking(options = {}) {
     gimbalState.trackWorkerActive = true;
     gimbalState.mode = warmOnly ? 'idle' : 'track';
     updateGimbalTrackStatus({ status: warmOnly ? 'warming' : 'starting', mode: requestedMode, message: warmOnly ? 'warming face detector' : gimbalTrackLostMessage(), workerActive: true, warm: warmOnly });
-    let stdoutBuf = '';
+    let stdoutBuf = '', measuredFrame = null;
     child.stdout.on('data', (data) => {
       stdoutBuf += String(data);
       let index;
@@ -3316,7 +3324,17 @@ function startGimbalTracking(options = {}) {
         if (line.startsWith('FRAME_RESULT:')) {
           try {
             const result = JSON.parse(line.slice(13));
-            if (options.cinema && child === gimbalTrackProcess && result.worker_epoch === workerEpoch
+            if (child === gimbalTrackProcess && !gimbalTrackStopRequested && gimbalState.trackingActive
+                && gimbalState.trackMode === requestedMode && result.worker_epoch === workerEpoch
+                && result.mode_generation === experimentTrackGeneration) {
+              measuredFrame = result;
+              if (['no_target', 'error', 'predicted'].includes(result.state)) {
+                perceptionService.invalidate('mono', requestedMode);
+                if (result.state !== 'predicted' || options.cinema) holdGimbalTrackIdle(`${requestedMode}-not-found`);
+              }
+            }
+            if (options.cinema && child === gimbalTrackProcess && !gimbalTrackStopRequested && gimbalState.trackingActive
+                && gimbalState.trackMode === requestedMode && result.worker_epoch === workerEpoch
                 && result.mode_generation === experimentTrackGeneration) cinema.vision(result);
             if (result.worker_epoch === workerEpoch) experimentLive?.visionResult(result, {
               frame_id: result.frame_id || null, stream_epoch: result.stream_epoch || null,
@@ -3327,7 +3345,8 @@ function startGimbalTracking(options = {}) {
           } catch (error) { addLog('GIMBAL_TRACK_ERR', error.message); }
           continue;
         }
-        if (child !== gimbalTrackProcess) {
+        if (child !== gimbalTrackProcess || workerEpoch !== experimentTrackWorker?.worker_epoch
+            || (requestedMode !== 'face' && modeGeneration !== experimentTrackGeneration)) {
           continue;
         }
         if (line.startsWith('{')) {
@@ -3358,17 +3377,24 @@ function startGimbalTracking(options = {}) {
         if (line.startsWith('TARGET:')) {
           try {
             const target = JSON.parse(line.slice(7));
-            const sent = sendGimbalTrackDelta(target.dx, target.dy, target.vx, target.vy, target);
+            let capturedAt;
+            if (options.cinema || requestedMode === 'swim_cap') {
+              capturedAt = measuredMonoTargetTime(target, measuredFrame, {
+                now: Date.now(), monotonicMs: Number(process.hrtime.bigint()) / 1e6, maxAgeMs: GIMBAL_TRACK_TARGET_TIMEOUT_MS });
+              if (capturedAt === null || measuredFrame?.worker_epoch !== workerEpoch) {
+                holdGimbalTrackIdle('vision_frame_stale');
+                perceptionService.invalidate('mono', requestedMode);
+                continue;
+              }
+            }
+            const sent = sendGimbalTrackDelta(target.dx, target.dy, target.vx, target.vy, { ...target, captured_at_ms: capturedAt });
             const lockedLabel = requestedMode === 'swimmer' ? 'SWIMMER LOCKED' : 'FACE LOCKED';
             const message = { ...target, mode: requestedMode, commandDx: sent.x, commandDy: sent.y, predictedDx: sent.predictedX, predictedDy: sent.predictedY, targetSpeed: sent.targetSpeed, rawVx: sent.rawVx, rawVy: sent.rawVy, filteredVx: sent.filteredVx, filteredVy: sent.filteredVy, leadMs: sent.leadMs, detectorAgeMs: sent.detectorAgeMs, angleGain: sent.angleGain, rateX: sent.rateX, rateY: sent.rateY, desiredRateX: sent.desiredRateX ?? sent.rateX, desiredRateY: sent.desiredRateY ?? sent.rateY, holdMs: sent.holdMs || 0, axis: sent.axis || '', pulse: Boolean(sent.pulse), smooth: Boolean(sent.smooth), gated: Boolean(sent.gated), limited: Boolean(sent.limited), locked: true, message: target.message || lockedLabel, workerActive: true, timestamp: Date.now() };
             gimbalState.lastTarget = message;
-            if (requestedMode === 'swimmer') {
-              const sampleAgeMs = Number(process.hrtime.bigint())/1e6 - Number(target.obs_ns)/1e6;
-              const observation = options.cinema ? {...message,timestamp: Number.isFinite(sampleAgeMs) && sampleAgeMs >= 0
-                ? Date.now()-sampleAgeMs : null} : message;
-              swimmerVisionSample = captureSwimmerVisionSample(observation, gimbalState.feedback, {
-                protocol: GIMBAL_PROTOCOL, connected: gimbalState.connected
-              });
+            if (['swimmer', 'swim_cap'].includes(requestedMode)) {
+              const observation = monoTargetObservation(target, measuredFrame, { mode: requestedMode,
+                sensorId: 'gimbal', now: Date.now(), monotonicMs: Number(process.hrtime.bigint()) / 1e6 });
+              if (observation) perceptionService.ingest(observation);
             }
             updateGimbalTrackStatus({ ...message, status: target.status || 'track', detections: Number(target.detections || 0) });
             emitDashboardState('gimbal_target', message);
@@ -3378,6 +3404,7 @@ function startGimbalTracking(options = {}) {
         } else if (line.startsWith('STATUS:')) {
           try {
             const status = JSON.parse(line.slice(7));
+            perceptionService.invalidate('mono', requestedMode);
             holdGimbalTrackIdle(`${requestedMode}-not-found`);
             updateGimbalTrackStatus({ ...status, mode: requestedMode, locked: false, message: status.message || gimbalTrackLostMessage(), workerActive: true });
           } catch (error) {
@@ -3396,6 +3423,7 @@ function startGimbalTracking(options = {}) {
     child.on('exit', (code, signalName) => {
       addLog('GIMBAL_TRACK', `Tracker exited code=${code} signal=${signalName || ''}`);
       if (child !== gimbalTrackProcess) return;
+      perceptionService.invalidate('mono', requestedMode);
       if (options.cinema && cinema.active && !gimbalTrackStopRequested) {
         cinema.stop('泳者检测器已退出');
         return;
@@ -3411,7 +3439,7 @@ function startGimbalTracking(options = {}) {
         gimbalTrackRestartTimer = setTimeout(() => {
           gimbalTrackRestartTimer = null;
           if (!gimbalTrackStopRequested && gimbalState.trackingActive) {
-            startGimbalTracking({ mode: gimbalState.trackMode, followFusion: followFusionOwnsTracker });
+            startGimbalTracking({ mode: gimbalState.trackMode });
           }
         }, 1000);
         return;
@@ -4297,13 +4325,16 @@ function selectUwbFollowMode(requestedMode, distanceM) {
 }
 
 function requireUwbFollowStartClearance(controlMode = uwbFollowControlMode) {
-  if (UWB_USB_ENABLED && config.uwb_usb.vessel_control_enabled !== true) {
+  if (uwbVisionService.followSource !== 'stereo' && UWB_USB_ENABLED && config.uwb_usb.vessel_control_enabled !== true) {
     return { safe: false, reason: 'usb_uwb_gimbal_only', controlMode };
   }
   const now = Date.now();
+  const telemetry = sharedUwbControlTelemetry(now, true);
+  if (uwbVisionService.followSource === 'stereo' && telemetry.guidanceSource === 'unavailable')
+    return { safe: false, reason: 'stereo_unavailable', controlMode };
   return uwbFollowController.preflight({
     now,
-    telemetry: sharedUwbControlTelemetry(now, true),
+    telemetry,
     connected: systemState.isConnected,
     controlMode
   });
@@ -4589,7 +4620,12 @@ function updateUwbFollow() {
   // Side guidance requires live measurements and its own confirmed ground
   // track. Rear-follow prediction cannot turn stale data into a side route.
   let result;
-  if (controlTelemetry.guidanceSource === 'unavailable') {
+  if (uwbVisionService.followSource === 'stereo') {
+    // No UWB prediction, last-point approach or automatic resume in stereo mode.
+    result = controlTelemetry.guidanceSource === 'unavailable'
+      ? { safe: false, reason: 'stereo_unavailable', throttlePercent: 0, steeringDegrees: 0 }
+      : uwbFollowController.update(followInput);
+  } else if (controlTelemetry.guidanceSource === 'unavailable') {
     // Visual bearing alone has no range. Do not enter rear prediction, last-point
     // approach, or GPS drift guidance. The existing mode/arm/link checks still apply.
     const reason = controlTelemetry.uwb.rejectionReason === 'target_identity_changed' ? 'target_identity_changed' : 'uwb_stale';
@@ -4606,7 +4642,7 @@ function updateUwbFollow() {
       appliedCommand: systemState.roverControl, calibration: uwbFollowController.config });
   }
   if (controlTelemetry.guidanceSource) {
-    result.followSource = 'uwb+vision';
+    result.followSource = uwbVisionService.followSource;
     result.guidanceSource = controlTelemetry.guidanceSource;
     result.fusionReason = controlTelemetry.fusionReason;
   }
@@ -5061,9 +5097,9 @@ setInterval(refreshPeripheralState, 5000);
 setInterval(refreshHardwareState, 1000);
 function updateUwbPathTelemetry() {
   const now=Date.now();
-  const telemetry = uwbVisionService.followSource === 'uwb+vision' ? sharedUwbControlTelemetry(now, true) : systemState.telemetry;
+  const telemetry = sharedUwbControlTelemetry(now, true);
   const path={...uwbPathPlanner.update(now,telemetry),
-    controlEnabled:!UWB_USB_ENABLED||config.uwb_usb.vessel_control_enabled===true};
+    controlEnabled:uwbVisionService.followSource === 'stereo'||!UWB_USB_ENABLED||config.uwb_usb.vessel_control_enabled===true};
   systemState.telemetry={...systemState.telemetry,uwbPath:path};
   emitDashboardState('uwb_path_update',path);
 }
@@ -5294,7 +5330,7 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
   lastUwbPointApproach.reset();
   const initialPreflight = requireUwbFollowStartClearance('auto');
   if (!initialPreflight.safe) {
-    if (!automatic && !UWB_HOLD_ON_POSITION_LOSS && initialPreflight.reason === 'uwb_stale') {
+    if (uwbVisionService.followSource !== 'stereo' && !automatic && !UWB_HOLD_ON_POSITION_LOSS && initialPreflight.reason === 'uwb_stale') {
       // Retain the explicit follow request, without entering mode/arm startup.
       uwbFollowTransitionId += 1;
       sendUwbFollowStop('awaiting_trusted_uwb');
@@ -5361,11 +5397,11 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
     });
     if (!result.safe) throw new Error(result.reason);
     if (controlTelemetry.guidanceSource) {
-      result.followSource = 'uwb+vision';
+      result.followSource = uwbVisionService.followSource;
       result.guidanceSource = controlTelemetry.guidanceSource;
       result.fusionReason = controlTelemetry.fusionReason;
     }
-    uwbAutoResume.started(sharedUwbControlTelemetry(now), now, automatic);
+    if (uwbVisionService.followSource !== 'stereo') uwbAutoResume.started(sharedUwbControlTelemetry(now), now, automatic);
     result = uwbAutoResume.ramp(result, now);
     // Establish an actual neutral ACRO command before publishing an active
     // session. Otherwise the watchdog may see the pre-arming stale lease before
@@ -5720,14 +5756,6 @@ app.post('/api/gimbal/disconnect', (_req, res) => {
   res.json({ success: true, state: gimbalState });
 });
 
-// A late standalone camera command must not take over the fusion camera after a source switch.
-app.post(['/api/gimbal/home', '/api/gimbal/click', '/api/gimbal/beacon/calibration/start', '/api/gimbal/track/start'], (req, res, next) => {
-  if (uwbVisionService.followSource !== 'uwb+vision') return next();
-  const mode = req.body?.mode || req.body?.target || req.body?.detectorMode;
-  if (req.path === '/api/gimbal/track/start' && mode === 'swimmer') return next();
-  return res.status(409).json({ success: false, message: '自主跟随正在使用云台，请先切回仅 UWB' });
-});
-
 app.post('/api/gimbal/home', (req, res) => {
   if (!gimbalStream) {
     gimbalPendingHomeSource = 'web';
@@ -5901,12 +5929,7 @@ app.post('/api/gimbal/track/start', (req, res) => {
   }
   const mode = availability.mode;
   if (body.followFusion === true) {
-    if (mode !== 'swimmer' || uwbVisionService.followSource !== 'uwb+vision') {
-      return res.status(409).json({ success: false, message: '请先在自主跟随中选择 UWB＋视觉融合' });
-    }
-    if (gimbalState.trackingActive && gimbalState.trackMode === 'swimmer' && isGimbalTrackingActive()) {
-      return res.json({ success: true, active: true, alreadyRunning: true, mode, state: gimbalState });
-    }
+    return res.status(409).json({ success: false, code: 'FUSION_USES_STEREO', message: '船体融合使用双目模块，无需启动云台跟踪' });
   }
   if (!gimbalStream || !gimbalState.connected) {
     const opened = openGimbalPort('web');
@@ -5919,7 +5942,7 @@ app.post('/api/gimbal/track/start', (req, res) => {
     res.status(500).json({ success: false, message: 'Gimbal serial open failed.', state: gimbalState });
     return;
   }
-  const result = startGimbalTracking({ mode, followFusion: body.followFusion === true });
+  const result = startGimbalTracking({ mode });
   if (!result.ok) {
     res.status(result.statusCode || 500).json({ success: false, ...(result.code ? { code: result.code } : {}), message: result.error, state: gimbalState });
     return;

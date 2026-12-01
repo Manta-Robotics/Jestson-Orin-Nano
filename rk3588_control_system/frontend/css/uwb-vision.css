@@ -50,6 +50,9 @@
   gap: 6px 12px;
 }
 .uv-controls label, .uv-section-head strong { font-weight: 650; }
+.uv-target-control { display: inline-flex; align-items: center; gap: 8px; }
+.uv-target-control[hidden] { display: none; }
+.uv-route { margin: 7px 0 3px; color: var(--t2); line-height: 1.5; }
 #uwbVisionModule :is(select, .uv-btn, .uv-fields input) {
   min-height: 30px;
   max-width: 100%;
@@ -61,6 +64,8 @@
   background: var(--bg2);
 }
 #uwbVisionModule :disabled { opacity: .55; }
+#uwbVisionModule select { color-scheme: dark; }
+[data-theme="light"] #uwbVisionModule select { color-scheme: light; }
 #uwbVisionModule summary { padding: 5px 0; cursor: pointer; font-weight: 600; }
 #followFusionOptions > summary { color: var(--t2); }
 .uv-content { display: grid; gap: 8px; padding: 5px 0; }
@@ -68,7 +73,7 @@
 .uv-foot, .uv-note, .uv-legend, .uv-section-head { color: var(--t2); font-size: 11px; }
 .uv-section-head { justify-content: space-between; }
 .uv-pill { margin-left: auto; color: var(--t2); }
-.uv-pill[data-status="fused"] { color: var(--green); }
+.uv-pill[data-status="fused"], .uv-pill[data-status="stereo"] { color: var(--green); }
 .uv-pill[data-status="conflict"], .uv-message, .uv-state-note[data-error="true"] { color: var(--warning, #e39b48); }
 .uv-message:empty { display: none; }
 .uv-guidance { margin: 3px 0; color: var(--t2); font-size: 11px; }
@@ -96,4 +101,8 @@
 @media (max-height: 600px) {
   #uwbVisionModule { padding: 3px 7px; }
   #uwbVisionModule summary { padding: 2px 0; }
+}
+@media (pointer: coarse) {
+  #uwbVisionModule :is(select, .uv-btn, .uv-fields input), #uwbVisionModule summary { min-height: 44px; }
+  #uwbVisionModule summary { align-content: center; }
 }

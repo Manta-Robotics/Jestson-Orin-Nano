@@ -527,9 +527,9 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 #relativeRadarDialog .relative-position-plot{aspect-ratio:auto;height:100%;min-height:160px}
 
 </style>
-<link rel="stylesheet" href="css/experiment-console.css?v=4">
-<link rel="stylesheet" href="css/uwb-vision.css?v=20261118-follow">
-<link rel="stylesheet" href="css/responsive-k26.css?v=20261201-cinema">
+<link rel="stylesheet" href="css/experiment-console.css?v=5">
+<link rel="stylesheet" href="css/uwb-vision.css?v=20261201-stereo2">
+<link rel="stylesheet" href="css/responsive-k26.css?v=20261201-follow">
 <link rel="stylesheet" href="css/console-refinements.css?v=20261130">
 </head>
 <body data-theme="dark" data-language="zh">
@@ -701,7 +701,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
             <div class="relative-position-panel" id="relativePositionPanel" data-state="offline">
               <div class="relative-position-head"><span id="relativePositionTitle">目标相对位置</span><button type="button" id="relativeRadarExpand" class="relative-radar-expand" aria-label="放大雷达图" aria-expanded="false" title="放大雷达图查看距离刻度">⛶</button><div class="relative-head-controls"><select class="relative-range-select" id="relativeRangeSelect" aria-label="雷达图量程" title="固定外圈量程，不随坐标自动缩放"><option value="1">1 m</option><option value="2" selected>2 m</option><option value="5">5 m</option><option value="10">10 m</option><option value="20">20 m</option><option value="50">50 m</option></select><b id="relativeFusionMode">等待 UWB</b></div></div>
               <div class="relative-position-plot">
-                <svg viewBox="0 0 240 220" role="img" aria-label="UWB目标相对船体坐标，距离单位米">
+                <svg viewBox="0 0 240 220" role="img" aria-label="目标相对船体坐标，距离单位米">
                   <g class="relative-grid">
                     <circle cx="120" cy="110" r="28"/><circle cx="120" cy="110" r="56"/><circle class="major" cx="120" cy="110" r="84"/>
                     <line class="major" x1="120" y1="24" x2="120" y2="196"/><line class="major" x1="34" y1="110" x2="206" y2="110"/>
@@ -1488,7 +1488,7 @@ function setDriveMode(mode,viewOnly){
   function renderMode(){renderDriveMode();renderUwbFollow();renderArmControl();}
   async function enableManual(){
     if(generation!==driveModeGeneration||state.driveMode!=="manual")return;
-    if(globalThis.MantaFollowFusion?.usesGimbal()){
+    if(globalThis.MantaFollowFusion?.requiresRelease()){
       try { await globalThis.MantaFollowFusion.release(); }
       catch(error){
         if(generation!==driveModeGeneration)return;
@@ -1904,12 +1904,15 @@ function renderRelativePosition(){
   var panel=$("#relativePositionPanel"),point=$("#relativeTargetPoint"),vector=$("#relativeTargetVector");
   if(!panel||!point||!vector)return;
   var now=uwbDisplayNow(),uwb=state.uwb||{},display=uwbDisplaySmoother.view(uwbDisplayConnected(uwb)?uwb:{},now),distance=display.distanceM,azimuth=display.azimuthDeg;
+  var selectedPosition=globalThis.MantaFollowFusion?.position?.(),perception=selectedPosition&&selectedPosition.source!=="uwb",perceptionResult=perception?selectedPosition.result:null;
+  $("#uwbPathCard").hidden=Boolean(perception);panel.querySelector(".uwb-quality-row").hidden=Boolean(perception);
+  if(perception){distance=perceptionResult?.distanceM;azimuth=perceptionResult?.bearingDeg;}
   var raw={valid:false},rawPoint=$("#relativeRawPoint"),rawVector=$("#relativeRawVector");
   var showRaw=$("#relativeShowRaw").checked===true,radar=window.MantaUwbRadar;
   var follow=state.uwbFollow||{},estimate=follow.targetEstimate||{};
-  var predicted=Boolean(follow.active&&estimate.usable&&estimate.source==="predicted");
+  var predicted=Boolean(!perception&&follow.active&&estimate.usable&&estimate.source==="predicted");
   if(predicted){distance=Math.hypot(estimate.relativeBodyM.x,estimate.relativeBodyM.y);azimuth=Math.atan2(-estimate.relativeBodyM.y,estimate.relativeBodyM.x)*180/Math.PI}
-  var valid=Boolean(uwbDisplayConnected(uwb)&&(predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
+  var valid=Boolean(uwbDisplayConnected(uwb)&&(perception?perceptionResult:predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
   point.setAttribute("visibility",valid?"visible":"hidden");vector.setAttribute("visibility",valid?"visible":"hidden");
   rawPoint.setAttribute("visibility",raw.valid?"visible":"hidden");rawVector.setAttribute("visibility",raw.valid?"visible":"hidden");
   point.style.opacity=predicted?"0.55":"1";vector.setAttribute("stroke-dasharray",predicted?"3 2":"none");
@@ -1920,9 +1923,9 @@ function renderRelativePosition(){
   $("#relativeRawValue").title=raw.valid?localize("模块原始值，未筛选，不用于控制。标签 ","Unscreened module values; not used for control. Tag ")+raw.tagId:localize("未收到新鲜完整定位帧","No fresh complete measurement");
   $("#relativeJudgedLabel").textContent=predicted?localize("◌ 预测","◌ Predicted"):uwb.source==="USB_SERIAL"?localize("● 平滑","● Smoothed"):localize("● 可信","● Trusted");
   // Trusted points always describe admitted UWB, not the raw control target.
-  var relative=predicted?estimate.relativeBodyM:null;
-  if(valid&&!predicted&&Number.isFinite(uwb.relativeXM)&&Number.isFinite(uwb.relativeYM))relative=window.MantaUwbPathPanel?window.MantaUwbPathPanel.bodyMeasurement(uwb):{x:uwb.relativeXM,y:-uwb.relativeYM};
-  if(valid&&relative&&!predicted){
+  var relative=perceptionResult?{x:perceptionResult.xM,y:-perceptionResult.yM}:predicted?estimate.relativeBodyM:null;
+  if(valid&&!perception&&!predicted&&Number.isFinite(uwb.relativeXM)&&Number.isFinite(uwb.relativeYM))relative=window.MantaUwbPathPanel?window.MantaUwbPathPanel.bodyMeasurement(uwb):{x:uwb.relativeXM,y:-uwb.relativeYM};
+  if(valid&&relative&&!perception&&!predicted){
     var relativeView=relativeDisplaySmoother.view(Object.assign({},uwb,{distanceM:Math.hypot(relative.x,relative.y),azimuthDeg:Math.atan2(-relative.y,relative.x)*180/Math.PI}),now);
     if(relativeView.valid)relative={x:relativeView.distanceM*Math.cos(relativeView.azimuthDeg*Math.PI/180),y:-relativeView.distanceM*Math.sin(relativeView.azimuthDeg*Math.PI/180)};
   }else relativeDisplaySmoother.reset();
@@ -1933,7 +1936,8 @@ function renderRelativePosition(){
   // Labels and markers share one boat-relative coordinate; never mix a module
   // range with a translated/rotated body point.
   if(valid){distance=Math.hypot(forward,left);azimuth=Math.atan2(left,forward)*180/Math.PI;}
-  var retained=relativePositionHold.view({valid:valid&&!predicted,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth},uwbDisplayConnected(uwb),uwbDisplayIdentity(uwb));
+  var retained=relativePositionHold.view({valid:valid&&!predicted&&!perception,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth},!perception&&uwbDisplayConnected(uwb),uwbDisplayIdentity(uwb));
+  if(perception)retained={valid:valid,stale:false,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth};
   if(predicted)retained={valid:true,stale:false,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth};
   if(retained.stale){forward=retained.forward;left=retained.left;distance=retained.distanceM;azimuth=retained.azimuthDeg;}
   point.classList.toggle("is-last-position",Boolean(retained.stale));
@@ -1954,7 +1958,7 @@ function renderRelativePosition(){
     label.textContent=(p.outside?localize("超量程 ","OFF SCALE "):prefix)+p.distanceM.toFixed(2)+" m";
   }
   var targetArrow=$("#relativeTargetOffscale");targetArrow.classList.toggle("is-last-position",Boolean(retained.stale));
-  plot(point,vector,targetArrow,$("#relativeTargetDistanceLabel"),forward,left,retained.valid,retained.stale?localize("上次 ","LAST "):predicted?localize("预测 ","PRED "):localize("平滑 ","SMOOTH "),false);
+  plot(point,vector,targetArrow,$("#relativeTargetDistanceLabel"),forward,left,retained.valid,perception?localize("目标 ","TARGET "):retained.stale?localize("上次 ","LAST "):predicted?localize("预测 ","PRED "):localize("平滑 ","SMOOTH "),false);
   plot(rawPoint,rawVector,$("#relativeRawOffscale"),$("#relativeRawDistanceLabel"),raw.forward,raw.left,raw.valid&&showRaw,localize("原始 ","RAW "),true);
   var rawOutside=raw.valid&&Math.hypot(raw.forward,raw.left)>scale;
   var judgedOutside=retained.valid&&Math.hypot(forward,left)>scale;
@@ -1962,7 +1966,7 @@ function renderRelativePosition(){
   if(judgedOutside)point.style.opacity="0.55";
   rawPoint.setAttribute("data-outside-range",String(rawOutside));rawPoint.style.opacity=rawOutside?"0.55":"1";
   if(rawOutside)$("#relativeRawValue").title+=localize("；原始点超出当前图示范围，请以数值为准","; raw point outside chart range; see numeric values");
-  if(window.MantaUwbPathPanel)window.MantaUwbPathPanel.render({uwb:uwb,path:state.uwbPath,follow:follow,now:now,range:scale});
+  if(window.MantaUwbPathPanel)window.MantaUwbPathPanel.render({uwb:perception?{}:uwb,path:perception?null:state.uwbPath,follow:perception?{}:follow,now:now,range:scale});
   var ticks=radar.ticks(scale);$("#relativeRingInnerLabel").textContent=radar.meters(ticks[0]);$("#relativeRingMiddleLabel").textContent=radar.meters(ticks[1]);$("#relativeRingLabel").textContent=radar.meters(ticks[2]);
   $("#relativePositionValue").textContent=valid?localize("前 ","FWD ")+forward.toFixed(2)+" · "+localize("左 ","LEFT ")+left.toFixed(2):localize("可信位置：暂无","Trusted position unavailable");
   $("#relativeRangeValue").textContent=valid?distance.toFixed(2)+" m / "+azimuth.toFixed(1)+"°":uwbDisplayConnected(uwb)&&(raw.valid||(uwb.sensors||[]).some(function(s){return s.measurementStatus==="suspect"}))?localize("拒收 / 等待恢复","Rejected / waiting"):"-- m / --°";
@@ -1993,10 +1997,18 @@ function renderRelativePosition(){
     $("#relativeDecision").textContent=localize("上次有效位置，不代表当前定位","Last valid position; not a current measurement")+(reason==="no_radio_position"?localize("；USB 在线，仅收到心跳","; USB online, heartbeat only"):"");
     $("#relativeDecision").title=$("#relativeDecision").textContent;
   }
+  if(perception){
+    var stereo=selectedPosition.source==="stereo",sourceLabel=stereo?localize("双目视觉","STEREO"):localize("UWB＋双目","UWB + STEREO");
+    $("#relativeFusionMode").textContent=valid?sourceLabel:localize("等待 ","WAITING ")+sourceLabel;
+    $("#relativeJudgedLabel").textContent=sourceLabel;
+    $("#relativeRangeValue").textContent=valid?distance.toFixed(2)+" m / "+azimuth.toFixed(1)+"°":"-- m / --°";
+    $("#relativeDecision").textContent=valid?(perceptionResult.source==="uwb"?localize("视觉暂不可用，使用有效 UWB","Vision unavailable; valid UWB position"):localize("板端当前相对位置","Current board relative position")):localize("等待有效相对位置；旧位置已隐藏","Waiting for valid relative position; old point hidden");
+  }
   if(judgedOutside)$("#relativeDecision").textContent=localize("目标超出当前量程，请调大量程；","Target outside radar range; increase range; ")+$("#relativeDecision").textContent;
   $("#relativeDecision").title=$("#relativeDecision").textContent;
   $("#relativePositionValue").title=$("#relativePositionValue").textContent;
 }
+window.addEventListener("manta-follow-position-change",renderRelativePosition);
 
 var relativeRadarHome=null;
 function setRadarExpanded(open){
@@ -3279,8 +3291,8 @@ function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messa
 installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};if(autoConnectMockPreview&&state.transportMode==="mock")startConnection();
 })()
 </script>
-<script type="module" src="js/uwb-vision-panel.js?v=20261118-follow"></script>
+<script type="module" src="js/uwb-vision-panel.js?v=20261201-stereo2"></script>
 <script type="module" src="js/experiment-panel.js?v=2"></script>
-<script type="module" src="js/cinematography-panel.js?v=3"></script>
+<script type="module" src="js/cinematography-panel.js?v=4"></script>
 </body>
 </html>

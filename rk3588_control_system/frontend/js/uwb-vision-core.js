@@ -3,14 +3,14 @@
 export const FUSION_DEFAULTS = Object.freeze({
     horizontalFovDeg: 70, yawSign: 1, imageSign: -1, yawOffsetDeg: 0,
     calibrated: false, minConfidence: 0.35, visionWeight: 0.65,
-    maxBearingDifferenceDeg: 20, maxSkewMs: 300,
+    maxBearingDifferenceDeg: 20, maxDistanceDifferenceM: 2, maxSkewMs: 300,
     uwbTimeoutMs: 800, visionTimeoutMs: 600, poseTimeoutMs: 350
 });
 
 const bounds = {
     horizontalFovDeg: [5, 160], yawOffsetDeg: [-180, 180],
     minConfidence: [0.05, 1], visionWeight: [0, 1],
-    maxBearingDifferenceDeg: [1, 90], maxSkewMs: [20, 1000],
+    maxBearingDifferenceDeg: [1, 90], maxDistanceDifferenceM: [0.1, 20], maxSkewMs: [20, 1000],
     uwbTimeoutMs: [100, 3000], visionTimeoutMs: [100, 2000], poseTimeoutMs: [100, 1000]
 };
 export function validateFusionConfig(input) {
@@ -57,7 +57,7 @@ export function evaluateUwbVision({ now = Date.now(), enabled = false, config = 
     const boxValid = finite(target.frame_w) && finite(target.frame_h) && target.frame_w > 0 && target.frame_h > 0
         && finite(target.x) && finite(target.y) && target.x >= 0 && target.x <= target.frame_w
         && target.y >= 0 && target.y <= target.frame_h && finite(target.w) && finite(target.h) && target.w > 0 && target.h > 0;
-    const detected = trackerActive && target.locked === true && target.mode === 'swimmer'
+    const detected = trackerActive && target.locked === true && ['swimmer', 'swim_cap'].includes(target.mode)
         && target.coasting !== true && !['coast', 'predict', 'lost'].includes(target.status)
         && finite(target.conf) && target.conf >= c.minConfidence && boxValid && fresh(va, c.visionTimeoutMs);
     const poseSkewMs = target.timestamp > 0 && pose.updatedAt > 0 ? Math.abs(target.timestamp - pose.updatedAt) : null;
