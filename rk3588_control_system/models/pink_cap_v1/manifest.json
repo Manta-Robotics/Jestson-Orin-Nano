@@ -1,0 +1,78 @@
+{
+  "schema": "manta-model-handoff-v1",
+  "model_id": "pink_cap_v1",
+  "target_type": "swim_cap",
+  "classes": [
+    "pink_cap"
+  ],
+  "architecture": "YOLOv8n Detect",
+  "precision_scope": "2d_detection_only",
+  "input": {
+    "layout": "NCHW",
+    "color": "RGB",
+    "shape": [
+      1,
+      3,
+      416,
+      768
+    ],
+    "preprocessing": "Letterbox to inference size; restore boxes to original image coordinates"
+  },
+  "decoded_output": {
+    "shape": [
+      1,
+      5,
+      6552
+    ],
+    "channels": [
+      "cx",
+      "cy",
+      "w",
+      "h",
+      "pink_cap_score"
+    ],
+    "nms_included": false,
+    "evidence": "Original delivery documentation; not re-run during this handoff"
+  },
+  "assets": [
+    {
+      "path": "pink_cap_yolov8n_v1.pt",
+      "bytes": 6238883,
+      "sha256": "3d23f17fefbc5900b1fd905bc5b4a8f099b0ee14faacafb78963b4e4151b270d"
+    },
+    {
+      "path": "普通相机交付说明.md",
+      "bytes": 3288,
+      "sha256": "167aa02f05e2c45fcfe8c13148f1af6b770ef5b91253fa31e8a37689a67a01d8"
+    },
+    {
+      "path": "双目相机交付说明.md",
+      "bytes": 3895,
+      "sha256": "9a1603ad26f83076bea284318aa872648d4f8617af7ee26136a681150d608e5d"
+    },
+    {
+      "path": "training_summary.json",
+      "bytes": 1676,
+      "sha256": "10a681e8a7d2108b532293daafbc556e583435c399648a4c3021e6c7872e7179"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2878,
+      "sha256": "7efbf7c047f5aa826e0c1a0712f87dca11e9ae5894f8506f87c2144345f62295"
+    }
+  ],
+  "source_training_report_sha256": "9c87181edbe41069698dc711744ab43a4aa8e8b133f3368c1571dcec540dab79",
+  "unavailable_artifacts": [
+    "ONNX",
+    "TensorRT engine",
+    "stereo depth module",
+    "camera calibration"
+  ],
+  "verification": {
+    "file_hash_and_size": true,
+    "jetson_runtime": false,
+    "stereo_depth": false,
+    "physical_control": false,
+    "performance_reproduced": false
+  }
+}

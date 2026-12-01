@@ -50,7 +50,7 @@ export class CinematographyExecutor {
     if (!connected) return { safe: false, reason: 'pixhawk_offline' };
     if (!fresh(measurementAt, now, c.uwbTimeoutMs) || u.online !== true || u.fresh !== true
       || !Number.isFinite(u.distanceM) || u.distanceM <= 0 || !Number.isFinite(u.azimuthDeg)
-      || Math.abs(u.azimuthDeg) > 180) return { safe: false, reason: 'uwb_stale' };
+      || Math.abs(u.azimuthDeg) > 180) return { safe: false, reason: telemetry.positionSource === 'stereo' ? 'stereo_unavailable' : 'uwb_stale' };
     if (this.lastMeasurement && measurementAt < this.lastMeasurement.at) return { safe: false, reason: 'uwb_clock_reversed' };
     const sensors = u.sensors || [];
     const selected = sensors.filter(s => !u.activeReceiverIds?.length || u.activeReceiverIds.includes(s.receiverId));
@@ -72,12 +72,15 @@ export class CinematographyExecutor {
       ...selected.map(s => Number.isFinite(s.filterUncertaintyM) ? s.filterUncertaintyM : 0));
     const rawAt = u.rawDistanceUpdatedAt ?? (legacyClock ? u.updatedAt : null);
     if (u.distanceM <= minRange + uncertainty
+      || (Number.isFinite(u.fusedSafetyDistanceM) && u.fusedSafetyDistanceM <= minRange
+        && fresh(u.fusedSafetyUpdatedAt, now, c.uwbTimeoutMs))
       || (Number.isFinite(u.rawDistanceM) && u.rawDistanceM >= 0 && u.rawDistanceM <= minRange && fresh(rawAt, now, c.uwbTimeoutMs))
       || sensors.some(s => Number.isFinite(s.rawDistanceM)
       && s.rawDistanceM >= 0 && s.rawDistanceM <= minRange && fresh(s.rawDistanceUpdatedAt, now, c.uwbTimeoutMs))) {
       return { safe: false, reason: 'holding_distance' };
     }
-    const bearingDeg = normalizeAngleDeg(u.azimuthDeg * c.bearingSign * c.bearingScale + c.bearingOffsetDeg);
+    const bearingDeg = Number.isFinite(u.followBearingDeg) ? u.followBearingDeg
+      : normalizeAngleDeg(u.azimuthDeg * c.bearingSign * c.bearingScale + c.bearingOffsetDeg);
     const acquisitionYawDeg = t.yaw + t.yawRateDegS * (measurementAt - t.updatedAt) / 1000;
     const angle = (acquisitionYawDeg + bearingDeg) * RAD;
     return { safe: true, reason: 'ready', distanceM: u.distanceM, minRange, uncertainty,
@@ -127,7 +130,8 @@ export class CinematographyExecutor {
       return { safe: true, reason: 'stop', throttlePercent: 0, steeringDegrees: 0,
         forwardSpeedMps: 0, yawRateDegS: 0, gimbalYawResidualDegS: decision.yawDps,
         gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM,
-        bearingDeg: state.bearingDeg, originalMode: decision.mode, executedMode,
+        bearingDeg: state.bearingDeg, measurementAt: state.measurementAt,
+        originalMode: decision.mode, executedMode,
         referenceOffsetNE: null, actualOffsetNE: state.offset, intentId: decision.intentId,
         headingErrorDeg: 0, rangeRateMps: this.lastRange?.rate ?? 0 };
     }
@@ -218,7 +222,7 @@ export class CinematographyExecutor {
     return { safe: true, reason, throttlePercent: this.throttle, steeringDegrees: this.steering,
       forwardSpeedMps: forward, yawRateDegS: yaw, gimbalYawResidualDegS: decision.yawDps,
       gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM, bearingDeg: state.bearingDeg,
-      originalMode: decision.mode, executedMode, referenceOffsetNE: { ...this.reference },
+      measurementAt: state.measurementAt, originalMode: decision.mode, executedMode, referenceOffsetNE: { ...this.reference },
       actualOffsetNE: state.offset, intentId: decision.intentId, headingErrorDeg: headingError, rangeRateMps: rangeRate };
   }
 }

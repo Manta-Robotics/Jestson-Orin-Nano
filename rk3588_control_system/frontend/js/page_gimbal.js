@@ -11,6 +11,7 @@
     var mode = "click";
     var trackMode = "face";
     var runningTrackMode = "face";
+    var trackModeCapabilities = null;
     var trackingActive = false;
     var trackBusy = false;
     var recordBusy = false;
@@ -104,16 +105,17 @@
     function normalizeTrackMode(value) {
         var normalized = String(value || "").toLowerCase();
         if (normalized === "beacon" || normalized === "uwb") return "beacon";
-        return normalized === "swimmer" ? "swimmer" : "face";
+        return ["face", "swimmer", "swim_cap", "vessel"].includes(normalized) ? normalized : "face";
     }
     function trackLabel(value) {
         var normalized = normalizeTrackMode(value);
-        if (normalized === "beacon") return "Beacon";
-        return normalized === "swimmer" ? "Swimmer" : "Face";
+        return { face: "Face", swimmer: "Swimmer", swim_cap: "Swim cap", vessel: "Vessel", beacon: "Beacon" }[normalized];
     }
     function lostMessage(value) {
-        if (normalizeTrackMode(value) === "beacon") return "UWB signal stale";
-        return normalizeTrackMode(value) === "swimmer" ? "can not find swimmer" : "CAN NOT FIND FACE";
+        return { face: "CAN NOT FIND FACE", swimmer: "can not find swimmer", swim_cap: "CAN NOT FIND SWIM CAP", vessel: "CAN NOT FIND VESSEL", beacon: "UWB signal stale" }[normalizeTrackMode(value)];
+    }
+    function modelPending(value) {
+        return (value === "swim_cap" || value === "vessel") && trackModeCapabilities?.[value] !== true;
     }
     function activeTrackMode() {
         return trackingActive ? runningTrackMode : trackMode;
@@ -122,12 +124,23 @@
         var clickBtn = $("gimbalModeClick");
         var faceBtn = $("gimbalModeFace");
         var swimmerBtn = $("gimbalModeSwimmer");
+        var swimCapBtn = $("gimbalModeSwimCap");
+        var vesselBtn = $("gimbalModeVessel");
         var beaconBtn = $("gimbalModeBeacon");
         var currentMode = activeTrackMode();
-        if (clickBtn) clickBtn.classList.toggle("active", mode === "click" && !trackingActive);
-        if (faceBtn) faceBtn.classList.toggle("active", mode === "track" && trackMode === "face");
-        if (swimmerBtn) swimmerBtn.classList.toggle("active", mode === "track" && trackMode === "swimmer");
-        if (beaconBtn) beaconBtn.classList.toggle("active", mode === "track" && trackMode === "beacon");
+        if (clickBtn) { var clickActive = mode === "click" && !trackingActive; clickBtn.classList.toggle("active", clickActive); clickBtn.setAttribute("aria-pressed", String(clickActive)); }
+        [[faceBtn, "face"], [swimmerBtn, "swimmer"], [swimCapBtn, "swim_cap"], [vesselBtn, "vessel"], [beaconBtn, "beacon"]].forEach(function (entry) {
+            var button = entry[0], targetMode = entry[1];
+            if (!button) return;
+            var active = mode === "track" && trackMode === targetMode, pending = modelPending(targetMode);
+            button.classList.toggle("active", active);
+            button.classList.toggle("model-pending", pending);
+            button.setAttribute("aria-pressed", String(active));
+            var badge = button.querySelector(".model-pending-label");
+            if (badge) badge.hidden = !pending;
+            if (pending) { button.title = trackLabel(targetMode) + " model pending"; button.setAttribute("aria-description", button.title); }
+            else { button.removeAttribute("title"); button.removeAttribute("aria-description"); }
+        });
         setText("gimbalModeText", mode === "track" ? trackLabel(currentMode) + (trackingActive ? " Tracking" : " Ready") : "Click");
         setText("gimbalModeBadge", mode === "track" ? trackLabel(currentMode).toUpperCase() : "CLICK");
         var connectBtn = $("gimbalConnect");
@@ -156,6 +169,8 @@
         if (clickBtn) clickBtn.disabled = trackBusy;
         if (faceBtn) faceBtn.disabled = trackBusy;
         if (swimmerBtn) swimmerBtn.disabled = trackBusy;
+        if (swimCapBtn) swimCapBtn.disabled = trackBusy;
+        if (vesselBtn) vesselBtn.disabled = trackBusy;
         if (beaconBtn) beaconBtn.disabled = trackBusy;
         var osdToggle = $("gimbalOsdToggle");
         if (osdToggle && osdToggle.parentElement) osdToggle.parentElement.hidden = !osdSupported;
@@ -176,6 +191,7 @@
     function updateState(state) {
         if (!state) return;
         osdSupported = !state.capabilities || state.capabilities.osd !== false;
+        if (state.capabilities && state.capabilities.trackModes) trackModeCapabilities = state.capabilities.trackModes;
         mirrorX = state.videoMirrorX !== false;
         var image = $("gimbalCameraFeed");
         if (image) image.style.transform = mirrorX ? "scaleX(-1)" : "none";
@@ -430,11 +446,14 @@
     function startTrackMode(nextTrackMode) {
         if (trackBusy) return;
         var nextMode = normalizeTrackMode(nextTrackMode);
+        if (modelPending(nextMode)) { setText("gimbalTarget", trackLabel(nextMode) + " model pending"); return; }
         if (trackingActive && nextMode === runningTrackMode) {
             trackMode = nextMode;
             setMode("track", nextMode);
             return;
         }
+        var previousMode = mode, previousTrackMode = trackMode, previousTrackingActive = trackingActive, previousTrackStatus = trackStatus, previousTarget = trackTarget;
+        function restorePrevious() { mode = previousMode; trackMode = previousTrackMode; trackingActive = previousTrackingActive; trackStatus = previousTrackStatus; trackTarget = previousTarget; renderControls(); drawOverlay(); }
         hasClickMarker = false;
         guideAnimating = false;
         trackMode = nextMode;
@@ -447,7 +466,8 @@
         drawOverlay();
         var start = function () { return postJson("/api/gimbal/track/start", { mode: nextMode }); };
         (trackingActive ? postJson("/api/gimbal/track/stop").then(start) : start())
-            .then(function (body) { if (body && body.state) updateState(body.state); })
+            .then(function (body) { if (body && body.success === false) { restorePrevious(); setText("gimbalTarget", body.message || "Tracking unavailable"); } else if (body && body.state) updateState(body.state); })
+            .catch(function (error) { restorePrevious(); setText("gimbalTarget", error.message || "Tracking unavailable"); })
             .finally(function () {
                 trackBusy = false;
                 refreshState();
@@ -545,6 +565,8 @@
         var clickBtn = $("gimbalModeClick");
         var faceBtn = $("gimbalModeFace");
         var swimmerBtn = $("gimbalModeSwimmer");
+        var swimCapBtn = $("gimbalModeSwimCap");
+        var vesselBtn = $("gimbalModeVessel");
         var beaconBtn = $("gimbalModeBeacon");
         var connectBtn = $("gimbalConnect");
         var stopBtn = $("gimbalStop");
@@ -567,6 +589,8 @@
         }
         if (faceBtn) faceBtn.addEventListener("click", function () { selectTrackMode("face"); });
         if (swimmerBtn) swimmerBtn.addEventListener("click", function () { selectTrackMode("swimmer"); });
+        if (swimCapBtn) swimCapBtn.addEventListener("click", function () { selectTrackMode("swim_cap"); });
+        if (vesselBtn) vesselBtn.addEventListener("click", function () { selectTrackMode("vessel"); });
         if (beaconBtn) beaconBtn.addEventListener("click", function () { selectTrackMode("beacon"); });
         if (connectBtn) connectBtn.addEventListener("click", function () {
             if (connectBusy) return;

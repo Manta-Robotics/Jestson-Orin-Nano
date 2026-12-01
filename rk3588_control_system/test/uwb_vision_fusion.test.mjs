@@ -16,6 +16,12 @@ test('fusion retains UWB range, weights the synchronized bearing and returns bod
     assert.ok(Math.abs(Math.hypot(state.result.xM, state.result.yM) - 6) < 1e-9);
     assert.equal(state.skewMs, 10); assert.equal(state.vision.trackId, 8);
 });
+test('measured swim-cap detections use the same calibrated fusion path and reject predictions', () => {
+    const input = sample(); input.target.mode = 'swim_cap';
+    assert.equal(evaluateUwbVision(input).status, 'fused');
+    input.target.coasting = true;
+    assert.equal(evaluateUwbVision(input).status, 'uwb_only');
+});
 test('camera geometry handles image edge, yaw sign, offset and UWB calibration in the same body frame', () => {
     const input = sample();
     input.config = { calibrated: true, horizontalFovDeg: 90, yawSign: -1, imageSign: -1, yawOffsetDeg: 5 };
@@ -84,8 +90,11 @@ test('both sensors expiring clears the previous fix immediately', () => {
 });
 test('configuration rejects invalid types, unknown fields, excessive weights and unsafe timing ranges', () => {
     for (const value of [null, [], { minConfidence: '0.5' }, { visionWeight: 1.01 }, { yawSign: 0 }, { calibrated: 1 },
-        { horizontalFovDeg: 180 }, { maxSkewMs: 0 }, { unknown: true }, { yawOffsetDeg: Infinity }]) {
+        { horizontalFovDeg: 180 }, { maxSkewMs: 0 }, { maxDistanceDifferenceM: 0 }, { maxDistanceDifferenceM: 21 },
+        { maxDistanceDifferenceM: '2' }, { unknown: true }, { yawOffsetDeg: Infinity }]) {
         assert.throws(() => validateFusionConfig(value));
     }
     assert.deepEqual(validateFusionConfig({ ...FUSION_DEFAULTS }), FUSION_DEFAULTS);
+    assert.equal(FUSION_DEFAULTS.maxDistanceDifferenceM, 2);
+    assert.deepEqual(validateFusionConfig({ maxDistanceDifferenceM: .1 }), { maxDistanceDifferenceM: .1 });
 });

@@ -1,4 +1,6 @@
 // One owner for the policy, its swimmer tracker and both hardware outputs.
+import { unavailableCinemaScene } from './cinematography_scene.js';
+
 const monoMs = () => Number(process.hrtime.bigint()) / 1e6;
 const DECISION_MAX_AGE_MS = 1000;
 
@@ -20,25 +22,64 @@ export class CinematographySession {
     this.board = board;
     this.phase = 'idle';
     this.visual = true;
+    this.visionTarget = 'swimmer';
     this.generation = 0;
     this.lastReason = null;
     this.targetState = 'idle';
     this.clock = board.clock || monoMs;
   }
   get active() { return this.phase === 'starting' || this.phase === 'running'; }
+  visionTargets() {
+    const modes = this.board.visionTargets?.() || {};
+    return Object.fromEntries(['swimmer', 'swim_cap', 'vessel'].map(target => {
+      const entry = modes[target];
+      const available = typeof entry === 'object' ? entry.available === true : target === 'swimmer' ? entry !== false : entry === true;
+      return [target, { available, reason: available ? null : entry?.reason || '视觉模型待配置或下载' }];
+    }));
+  }
+  sceneState() {
+    const scene = this.active ? this.execution?.scene : null;
+    if (!scene) return { ...unavailableCinemaScene(this.active ? (this.visual ? 'awaiting_stereo' : 'awaiting_uwb') : 'inactive',
+      this.visual ? 'stereo_relative' : 'uwb_relative'), age_ms: null };
+    const now = Date.now(), at = scene.sample_at_ms;
+    const ageMs = Number.isFinite(at) && at > 0 ? Math.max(0, now - at) : null;
+    const live = scene.status === 'live' && ageMs !== null && ageMs <= (this.board.sceneMaxAgeMs ?? 1000);
+    const gimbalAt = scene.gimbal?.sample_at_ms;
+    const gimbalAgeMs = Number.isFinite(gimbalAt) && gimbalAt > 0 ? Math.max(0, now - gimbalAt) : null;
+    const gimbalLive = live && scene.gimbal?.valid === true && gimbalAgeMs !== null
+      && gimbalAgeMs <= (this.board.gimbalMaxAgeMs ?? 300);
+    return {
+      ...scene, status: live ? 'live' : 'unavailable',
+      reason: live ? null : scene.reason || (this.visual ? 'stereo_stale' : 'uwb_stale'), age_ms: ageMs,
+      boat: live ? scene.boat : { north_m: null, east_m: null, heading_deg: null },
+      swimmer: live ? scene.swimmer : { north_m: null, east_m: null },
+      trail: this.sceneTrail.slice(),
+      gimbal: gimbalLive ? { ...scene.gimbal, age_ms: gimbalAgeMs } :
+        { valid: false, yaw_relative_deg: null, pitch_deg: null, sample_at_ms: gimbalAt ?? null, age_ms: gimbalAgeMs }
+    };
+  }
   state() {
-    const blocker = this.active ? null : this.board.blocker();
+    const model = this.visionTargets()[this.visionTarget];
+    const blocker = this.active ? null : this.board.blocker() || (this.visual && !model.available ? model.reason : null);
     return {available:true, state:this.phase, mode:this.active?'ppo':null, modes:['ppo'],
-      p_enabled:this.visual, can_set_p:this.phase !== 'starting',
+      p_enabled:this.visual, vision_target:this.visionTarget, vision_targets:this.visionTargets(),
+      perception_task:this.board.perceptionTask?.() ?? null,
+      gimbal_model:this.board.gimbalModel?.(this.visionTarget) ?? null,
+      position_source:this.visual ? 'stereo' : 'uwb', gimbal_tracking_source:this.visual ? 'mono' : 'uwb',
+      scene:this.sceneState(), can_set_p:this.phase !== 'starting',
       target_state:this.targetState, intent_mode:this.decision?.mode.toUpperCase() ?? null,
       executed_mode:this.execution?.executedMode?.toUpperCase() ?? null,
-      uwb_distance_m:this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
-      policy_version:this.version || null, reason: this.lastReason || blocker,
+      target_distance_m:this.execution?.distanceM ?? null,
+      uwb_distance_m:this.visual ? null : this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
+      policy_version:this.version || null, reason: this.lastReason || blocker ||
+        (this.execution?.reverseBlocked ? '倒退请求已拦截，推进器保持静止' : null),
       can_start:!this.active && !blocker, can_stop:this.active};
   }
   start() {
     const reason = this.board.blocker();
     if (this.active || reason) throw new Error(reason || '运镜已经启动');
+    if (this.visual && !this.visionTargets()[this.visionTarget].available)
+      throw new Error(this.visionTargets()[this.visionTarget].reason);
     this.phase = 'starting';
     this.lastReason = null;
     this.acquiredCamera = false;
@@ -47,6 +88,7 @@ export class CinematographySession {
     const generation = ++this.generation;
     try {
       this.board.neutral('cinema_start');
+      this.board.prepare?.(this.visual, this.visionTarget);
       this.policy = this.board.openPolicy({
         ready: version => {
           if (generation !== this.generation) return;
@@ -57,10 +99,10 @@ export class CinematographySession {
         error: message => { if (generation === this.generation) this.stop(message); }
       });
       this.acquiredCamera = true;
-      this.board.camera(this.visual);
+      this.cameraReady = this.board.camera(this.visual, this.visionTarget) !== false;
       this.timer = setInterval(() => this.tick(), 50);
       this.timer.unref?.();
-      this.board.event('start', {visual:this.visual});
+      this.board.event('start', {visual:this.visual, vision_target:this.visionTarget});
     } catch (error) {
       this.stop(error.message);
       throw error;
@@ -82,6 +124,7 @@ export class CinematographySession {
     this.startedAt = this.clock();
     this.lastDriveTick = null;
     this.targetState = this.visual ? 'searching' : 'uwb';
+    this.sceneTrail = [];
     this.board.reset();
   }
   stop(reason = null) {
@@ -95,27 +138,34 @@ export class CinematographySession {
     this.policy = null;
     this.board.neutral(reason || 'cinema_stop');
     if (this.acquiredCamera) this.board.releaseCamera();
+    this.board.releasePerception?.();
     this.acquiredCamera = false;
+    this.cameraReady = false;
     this.clearObservation();
     this.targetState = 'idle';
     this.board.event('stop', {reason});
   }
-  setVision(enabled) {
+  setVision(enabled, target = this.visionTarget) {
     if (this.phase === 'starting') throw new Error('运镜正在启动');
-    if (this.visual === enabled) return;
+    if (!['swimmer', 'swim_cap', 'vessel'].includes(target)) throw new Error('未知的视觉目标');
+    const capability = this.visionTargets()[target];
+    if (this.active && this.visual === enabled && this.visionTarget === target) return;
+    const wasActive = this.active;
+    if (wasActive) this.stop();
+    this.board.prepare?.(enabled, target);
     this.visual = enabled;
-    if (this.active) {
-      // Invalidate both the pending image and the previous recurrent context.
-      this.stop();
-      this.start();
-    }
-    this.board.event('vision', {visual:enabled});
+    this.visionTarget = target;
+    this.lastReason = enabled && !capability.available ? capability.reason : null;
+    // An unavailable target remains selected, with motion stopped until its
+    // model is installed. Selecting a class is not evidence of runtime readiness.
+    if (wasActive && (!enabled || capability.available)) this.start();
+    this.board.event('vision', {visual:enabled, vision_target:target});
   }
   vision(result) {
-    if (!this.active || !this.visual || result?.detector !== 'swimmer'
+    if (!this.active || !this.visual || result?.detector !== this.visionTarget
         || !result.frame_id || !['detected','predicted','no_target'].includes(result.state)) return;
     const target = selectedSwimmer(result);
-    this.latest = {id:result.frame_id, target, state:target?'detected':result.state==='predicted'?'coasting':'uwb'};
+    this.latest = {id:result.frame_id, target, state:target?'detected':result.state==='predicted'?'coasting':'searching'};
   }
   async pollFrame(generation) {
     const selection = this.visual ? this.latest : null;
@@ -165,6 +215,15 @@ export class CinematographySession {
       const blocker = this.board.blocker(true);
       if (blocker) return this.stop(blocker);
       if (this.phase === 'starting' && now - this.startedAt > 45000) return this.stop('策略或带时间戳的相机画面未就绪');
+      if (this.cameraReady === false) {
+        this.cameraReady = this.board.camera(this.visual, this.visionTarget) !== false;
+        if (!this.cameraReady) return;
+      }
+      const acquiring = this.board.acquiring?.();
+      if (acquiring) {
+        if (this.phase === 'running') return this.stop(acquiring);
+        return; // Initial neutral remains in force; no policy or motor output.
+      }
       if (this.phase === 'running' && now - this.decisionTime > DECISION_MAX_AGE_MS) return this.stop('策略或画面超时');
       if (this.ready && !this.pending && !this.inflight && now >= this.nextFrameAt) {
         this.nextFrameAt = now + 190;
@@ -176,11 +235,20 @@ export class CinematographySession {
         this.lastDriveTick = now;
         this.execution = this.board.execute(this.decision, now - this.decisionTime);
         if (!this.execution.safe) return this.stop(this.execution.reason);
+        const scene = this.execution.scene;
+        if (scene?.status === 'live' && Number.isFinite(scene.sample_at_ms) &&
+            Number.isFinite(scene.swimmer?.north_m) && Number.isFinite(scene.swimmer?.east_m) &&
+            scene.sample_at_ms > (this.sceneTrail.at(-1)?.at_ms ?? -Infinity)) {
+          this.sceneTrail.push({ at_ms: scene.sample_at_ms,
+            north_m: scene.swimmer.north_m, east_m: scene.swimmer.east_m });
+          if (this.sceneTrail.length > 60) this.sceneTrail.shift();
+        }
         if (this.lastExecution?.frame !== this.decisionFrameId || this.lastExecution?.reason !== this.execution.reason) {
           this.lastExecution = {frame:this.decisionFrameId,reason:this.execution.reason};
           this.board.event('execution', {frame_id:this.decisionFrameId, intent_id:this.decision.intentId,
             requested_mode:this.decision.mode, executed_mode:this.execution.executedMode,
-            reason:this.execution.reason, uwb_distance_m:this.execution.distanceM,
+            reason:this.execution.reason, position_source:this.visual ? 'stereo' : 'uwb',
+            target_distance_m:this.execution.distanceM, uwb_distance_m:this.visual ? null : this.execution.distanceM,
             reference_offset_ne:this.execution.referenceOffsetNE, actual_offset_ne:this.execution.actualOffsetNE,
             throttle_percent:this.execution.throttlePercent, steering_deg:this.execution.steeringDegrees});
         }

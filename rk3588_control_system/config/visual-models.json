@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "models": {
+    "swimmer": {
+      "model_id": "swimmer",
+      "class_names": ["swimmer"],
+      "input_size": [640, 640],
+      "fallback_path": "scripts/best.pt"
+    },
+    "swim_cap": {
+      "model_id": "pink_cap_v1",
+      "class_names": ["pink_cap"],
+      "input_size": [416, 768],
+      "fallback_path": "models/pink_cap_v1/pink_cap_yolov8n_v1.pt"
+    },
+    "vessel": {
+      "model_id": "vessel",
+      "class_names": ["vessel"],
+      "input_size": [640, 640],
+      "fallback_path": null
+    }
+  }
+}

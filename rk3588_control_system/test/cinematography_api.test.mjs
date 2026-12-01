@@ -57,3 +57,23 @@ test('a provider advertises its modes and controls transition state from authori
   assert.equal((await api('start', {})).status, 409);
   assert.equal((await (await api('stop', {})).json()).data.state, 'idle');
 });
+
+test('an unavailable class can be selected while the provider controls readiness', async (t) => {
+  let selected = 'swimmer';
+  const calls = [];
+  const api = await mount(t, {
+    state: () => ({ available: true, state: 'running', mode: 'ppo', modes: ['ppo'],
+      can_set_p: true, p_enabled: true, vision_target: selected,
+      vision_targets: { swimmer: { available: true, reason: null },
+        swim_cap: { available: false, reason: '泳帽跟踪模型待接入' } } }),
+    setVision: async (enabled, target) => { calls.push([enabled, target]); selected = target; }
+  });
+  const unavailable = await api('vision', { p_enabled: true, vision_target: 'swim_cap' });
+  assert.equal(unavailable.status, 200);
+  assert.equal((await unavailable.json()).data.vision_target, 'swim_cap');
+  assert.equal(selected, 'swim_cap');
+  assert.deepEqual(calls, [[true, 'swim_cap']]);
+  assert.equal((await api('vision', { p_enabled: true, vision_target: 'unknown' })).status, 400);
+  assert.equal((await api('vision', { p_enabled: true, vision_target: 'swimmer' })).status, 200);
+  assert.deepEqual(calls, [[true, 'swim_cap'], [true, 'swimmer']]);
+});

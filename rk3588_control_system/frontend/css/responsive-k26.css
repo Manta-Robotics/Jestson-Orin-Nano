@@ -44,6 +44,11 @@
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     grid-template-rows: auto auto;
   }
+  /* Follow diagnostics scroll inside steering; expanding them must not stretch
+     the adjacent camera and turn its letterboxing into a full-screen gap. */
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid:has(#uwbVisionModule:not([hidden])) {
+    grid-template-rows: clamp(520px, calc(100dvh - 154px), 720px) auto;
+  }
   .quadrant-grid .quad-video { grid-column: 1; grid-row: 1; min-height: 520px; }
   .quad-drive { grid-column: 2; grid-row: 1; }
   .quadrant-grid .quad-imu { grid-column: 1; grid-row: 2; min-height: 300px; }
@@ -253,4 +258,58 @@
   .pin-input { flex: 1 1 0; min-width: 0; width: auto; height: 48px; }
   .media-info { flex-wrap: wrap; }
   .media-info-right { width: 100%; justify-content: space-between; }
+}
+
+/* Cinematography keeps the camera and relative plot visible together. */
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 1366px) {
+  [data-workspace="cinematography"] .control-view {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  [data-workspace="cinematography"] #quadrantGrid {
+    display: grid;
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  [data-workspace="cinematography"] #quadrantGrid .quad-video,
+  [data-workspace="cinematography"] #cinematographyPanel {
+    min-height: 0;
+    height: auto;
+  }
+  [data-workspace="cinematography"] #cinematographyPanel { overflow-y: auto; }
+}
+
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 1000px) {
+  [data-workspace="cinematography"] .app-header {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    height: 52px;
+    min-height: 52px;
+  }
+  [data-workspace="cinematography"] .brand { display: none; }
+  [data-workspace="cinematography"] .nav-tabs {
+    display: flex;
+    order: 1;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  [data-workspace="cinematography"] .status-bar { order: 2; flex: 0 0 auto; }
+  [data-workspace="cinematography"] .header-actions { order: 3; flex: 0 0 auto; }
+  [data-workspace="cinematography"] .control-toolbar { min-height: 44px; padding-block: 3px; }
+  [data-workspace="cinematography"] .cinema-plot { height: 165px; }
+  [data-workspace="cinematography"] .cinema-heading { padding-block: 8px; }
+  [data-workspace="cinematography"] .cinema-heading p,
+  [data-workspace="cinematography"] .cinema-scene .cinema-section-heading p { display: none; }
+  [data-workspace="cinematography"] .cinema-scene { padding-top: 8px; }
+  [data-workspace="cinematography"] .cinema-section-heading { margin-bottom: 7px; }
+}
+
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 700px) {
+  [data-workspace="cinematography"] .cinema-plot { height: 153px; }
 }

@@ -142,6 +142,7 @@
         this.experimentReadOnly = options.readOnly === true;
         this.connected = true;
         this.emit("hardwareStatus", { boardOnline: true, pixhawkOnline: true, imuOnline: true, motorsOnline: true, gimbalOnline: true, gimbalOutputAvailable: true });
+        this.emit("gimbalState", { connected: true, portOpen: true, linkStatus: "feedback", trackingActive: false, trackMode: "face", capabilities: { osd: true, trackModes: { face: true, swimmer: true, swim_cap: true, vessel: true, beacon: true } }, trackStatus: { locked: false, status: "idle", message: "idle" } });
         this.startedAt = Date.now();
         this.log("INFO", "LINK", "BLE 控制链路已建立", "hardware", "BLE control link established");
         this.log("INFO", "WIFI", "5 GHz 影像链路已建立，互联网保持在线", "hardware", "5 GHz video link established; internet remains online");
@@ -249,12 +250,13 @@
             this.emit("recordingState", recording);
             return Promise.resolve({ success: true, state: recording });
         }
-        var labels = { home: "云台回中", stop: "停止云台", recordStart: "开始录像", recordStop: "停止录像", click: "点击居中", face: "人脸跟踪", swimmer: "泳者跟踪", beacon: "UWB 信标" };
-        var labelsEn = { home: "Center gimbal", stop: "Stop gimbal", recordStart: "Start recording", recordStop: "Stop recording", click: "Click to center", face: "Face tracking", swimmer: "Swimmer tracking", beacon: "UWB Beacon" };
+        var labels = { home: "云台回中", stop: "停止云台", recordStart: "开始录像", recordStop: "停止录像", click: "点击居中", face: "人脸跟踪", swimmer: "泳者跟踪", swim_cap: "泳帽跟踪", vessel: "船体跟踪", beacon: "UWB 信标" };
+        var labelsEn = { home: "Center gimbal", stop: "Stop gimbal", recordStart: "Start recording", recordStop: "Stop recording", click: "Click to center", face: "Face tracking", swimmer: "Swimmer tracking", swim_cap: "Swim cap tracking", vessel: "Vessel tracking", beacon: "UWB Beacon" };
         this.log("COMMAND", "GIMBAL", labels[action] || action, "command", labelsEn[action] || action);
-        var state = Object.assign({ connected: true, action: action, ok: true, trackingActive: action === "face" || action === "swimmer" || action === "beacon", trackMode: action === "beacon" ? "beacon" : action === "swimmer" ? "swimmer" : "face" }, payload || {});
+        var trackingModes = ["face", "swimmer", "swim_cap", "vessel", "beacon"];
+        var state = Object.assign({ connected: true, action: action, ok: true, trackingActive: trackingModes.includes(action), trackMode: trackingModes.includes(action) ? action : "face" }, payload || {});
         if (state.trackingActive) {
-            state.trackStatus = { locked: true, status: "locked", frame_w: 1920, frame_h: 1080, x: 720, y: 220, w: 330, h: 520 };
+            state.trackStatus = { locked: true, status: "locked", mode: state.trackMode, message: labelsEn[action].toUpperCase() + " LOCKED", frame_w: 1920, frame_h: 1080, x: 720, y: 220, w: 330, h: 520 };
             state.lastTarget = state.trackStatus;
         }
         this.emit("gimbalState", state);
@@ -608,7 +610,8 @@
     LiveTransport.prototype.applyGimbalTrackingState = function (state) {
         state = state || {};
         this.gimbalTrackingActive = Boolean(state.trackingActive);
-        if (state.trackMode === "face" || state.trackMode === "swimmer" || state.trackMode === "beacon") this.gimbalTrackMode = state.trackMode;
+        if (state.capabilities?.trackModes) this.gimbalTrackModes = state.capabilities.trackModes;
+        if (["face", "swimmer", "swim_cap", "vessel", "beacon"].includes(state.trackMode)) this.gimbalTrackMode = state.trackMode;
         if (!this.gimbalTrackingActive) this.gimbalTrackMode = null;
     };
 
@@ -840,6 +843,9 @@
     };
 
     LiveTransport.prototype.gimbal = function (action, payload) {
+        if ((action === "swim_cap" || action === "vessel") && this.gimbalTrackModes?.[action] !== true) {
+            return Promise.reject(new Error(action === "swim_cap" ? "泳帽跟踪模型待接入" : "船体跟踪模型待接入"));
+        }
         if (action === "stop") {
             var stopEpoch = ++this.gimbalControlEpoch;
             var sendStop = function () {
@@ -861,7 +867,7 @@
             }.bind(this));
             return this.gimbalModePromise;
         }
-        if (action === "face" || action === "swimmer" || action === "beacon" || action === "click") {
+        if (action === "face" || action === "swimmer" || action === "swim_cap" || action === "vessel" || action === "beacon" || action === "click") {
             var requestedMode = action;
             var epoch = this.gimbalControlEpoch;
             this.gimbalModePending += 1;

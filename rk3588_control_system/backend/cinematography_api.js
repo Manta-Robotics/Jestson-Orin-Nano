@@ -1,5 +1,7 @@
 // A board-specific cinematography provider can be supplied at server assembly.
 // Reading capabilities never starts a tracker, claims control or moves hardware.
+import { unavailableCinemaScene } from './cinematography_scene.js';
+
 const unavailable = Object.freeze({
   schema_version: 1,
   available: false,
@@ -7,6 +9,9 @@ const unavailable = Object.freeze({
   mode: null,
   reason: '尚未接入自主运镜策略',
   modes: [],
+  vision_target: null,
+  vision_targets: {},
+  scene: unavailableCinemaScene('cinematography_unavailable'),
   can_start: false,
   can_stop: false
 });
@@ -39,7 +44,10 @@ export function installCinematographyApi(app, provider = null) {
           if (typeof req.body?.p_enabled !== 'boolean')
             return fail(res, 400, 'INVALID_ARGUMENT', 'p_enabled 必须为布尔值');
           if (!before.can_set_p) return fail(res, 409, 'CINEMATOGRAPHY_STATE', '请等待运镜切换完成');
-          await provider.setVision(req.body.p_enabled);
+          const target = req.body?.vision_target ?? before.vision_target ?? 'swimmer';
+          if (!['swimmer', 'swim_cap', 'vessel'].includes(target))
+            return fail(res, 400, 'INVALID_ARGUMENT', '未知的视觉目标');
+          await provider.setVision(req.body.p_enabled, target);
           return res.json({ success: true, data: await state() });
         }
         if (!before['can_' + action])

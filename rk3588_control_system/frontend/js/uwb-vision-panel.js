@@ -1,43 +1,45 @@
 import { FUSION_DEFAULTS, evaluateUwbVision, validateFusionConfig } from './uwb-vision-core.js';
+import { stereoTaskStatus } from './perception-task-status.js';
 
 const host = document.getElementById('uwbVisionModule');
 if (host) mountFusionPanel(host);
 
 function mountFusionPanel(host) {
-    const statuses = { disabled: '未启用', waiting: '等待有效测距', uwb_only: '使用 UWB 方位', vision_only: '仅视觉方位 · 等待测距', fused: '融合方位有效', conflict: '方位冲突 · 回退 UWB' };
-    const reasons = { disabled: '船体使用 UWB 距离与方位。选择融合定位后可用泳者视觉修正方位。', tracker_inactive: 'YOLO 泳者追踪未运行，请先启动 YOLO。',
-        vision_unavailable: '未收到可信视觉检测，使用有效 UWB 定位；预测帧不参与融合。', pose_unavailable: '云台角度不可用或已过期，等待有效反馈。',
-        zoom_changed: '检测到相机变焦，请恢复 1× 视角并核对标定。', pose_unsynchronized: '相机检测与云台角度不同步，等待下一帧。',
-        calibration_required: '请核对相机视场角与方向标定，确认后才能融合。', uwb_unavailable: 'UWB 不可用，仅显示视觉方位；暂时无法确定目标距离。',
-        unsynchronized: '两路测量的时间差过大，暂时使用 UWB 定位。', bearing_conflict: '视觉与 UWB 方位差过大，拒绝融合，请核对目标和标定。', tracking: 'UWB 距离 + YOLO 视觉方位，同步追踪同一目标。' };
+    const statuses = { disabled: '未启用', waiting: '等待有效测距', uwb_only: '使用 UWB 位置', fused: '融合位置有效', conflict: '位置冲突 · 回退 UWB' };
+    const reasons = { disabled: '船体使用 UWB 距离与方位。可切换 UWB＋双目融合或独立双目定位。',
+        stereo_unavailable: '双目深度无效或已过期，使用有效 UWB 位置。', low_confidence: '双目目标置信度不足，使用有效 UWB 位置。',
+        uwb_unavailable: '融合所需 UWB 不可用，停止船体输出；双目数据仅供查看。',
+        unsynchronized: 'UWB 与双目测量时间差过大，暂时使用 UWB 位置。',
+        bearing_conflict: 'UWB 与双目方位不一致，暂时使用 UWB；请核对是否同一目标。',
+        distance_conflict: 'UWB 与双目距离差过大，暂时使用 UWB；请核对目标与双目深度。',
+        tracking: 'UWB 与双目相对位置共同参与船体定位；云台保持独立。' };
     host.innerHTML = `<div class="uv-controls">
       <label for="followPositionSource">跟随定位</label>
-      <select id="followPositionSource" disabled><option value="uwb">仅 UWB</option><option value="fusion">UWB＋视觉融合</option></select>
-      <button class="uv-btn" type="button" data-action="yolo" hidden>启动泳者跟踪</button>
+      <select id="followPositionSource" disabled><option value="uwb">仅 UWB</option><option value="fusion">UWB＋双目融合</option><option value="stereo">双目视觉</option></select>
+      <label class="uv-target-control" for="followVisionTarget" hidden>识别目标 <select id="followVisionTarget"><option value="swimmer">泳者</option><option value="swim_cap">泳帽</option><option value="vessel">船体</option></select></label>
       <span class="uv-pill" data-uv="status" role="status">等待设备</span></div>
+    <p class="uv-route" data-uv="route">船体定位：UWB</p>
+    <p class="uv-task" data-uv="task" role="status" hidden></p>
     <p class="uv-guidance" data-uv="guidance" hidden></p>
     <p class="uv-message" data-uv="message" role="status"></p>
-    <details id="followFusionOptions"><summary>融合详情与标定</summary>
+    <details id="followFusionOptions"><summary>定位详情与融合配置</summary>
     <div class="uv-content">
       <p class="uv-state-note" data-uv="reason"></p>
       <span class="uv-note" data-uv="mode"></span>
-      <div class="uv-metrics"><div><small>目标距离</small><strong data-uv="distance">-- m</strong></div><div><small>融合方位</small><strong data-uv="bearing">--°</strong></div><div><small>前向 X</small><strong data-uv="x">-- m</strong></div><div><small>左向 Y</small><strong data-uv="y">-- m</strong></div></div>
-      <div class="uv-sources"><article class="uv-source"><header>UWB <span data-uv="uwb-health">等待</span></header><p>距离 <b data-uv="uwb-distance">--</b> · 方位 <b data-uv="uwb-bearing">--</b><br>测量年龄 <b data-uv="uwb-age">--</b></p></article><article class="uv-source"><header>YOLO <span data-uv="vision-health">等待</span></header><p>置信度 <b data-uv="confidence">--</b> · ID <b data-uv="track-id">--</b><br>测量年龄 <b data-uv="vision-age">--</b></p></article></div>
+      <div class="uv-metrics"><div><small>目标距离</small><strong data-uv="distance">-- m</strong></div><div><small>目标方位</small><strong data-uv="bearing">--°</strong></div><div><small>前向 X</small><strong data-uv="x">-- m</strong></div><div><small>左向 Y</small><strong data-uv="y">-- m</strong></div></div>
+      <div class="uv-sources"><article class="uv-source" data-uv="uwb-diagnostics"><header>UWB <span data-uv="uwb-health">等待</span></header><p>距离 <b data-uv="uwb-distance">--</b> · 方位 <b data-uv="uwb-bearing">--</b><br>测量年龄 <b data-uv="uwb-age">--</b></p></article><article class="uv-source"><header><span data-uv="vision-name">双目视觉</span> <span data-uv="vision-health">等待</span></header><p>距离 <b data-uv="vision-distance">--</b> · 置信度 <b data-uv="confidence">--</b><br>ID <b data-uv="track-id">--</b> · 测量年龄 <b data-uv="vision-age">--</b></p></article></div>
 
-      <p class="uv-note">视觉丢失时使用仍有效的 UWB；UWB 丢失时仅显示视觉方位。两个传感器需指向同一名佩戴信标的泳者。</p>
-      <section class="uv-radar-panel"><div class="uv-section-head"><strong>相对目标位置</strong><span data-uv="radar-range">量程 10 m</span></div><canvas class="uv-radar" data-uv="radar" aria-label="UWB、视觉方位与融合目标雷达图" role="img"></canvas><div class="uv-legend"><span>● UWB</span><span>┄ 视觉方位</span><span>● 融合位置</span></div></section>
-      <div class="uv-section-head"><span>测量时间差 <b data-uv="skew">--</b></span><span>视觉贡献 <b data-uv="weight">--</b></span></div>
-      <details class="uv-config"><summary>融合配置与相机标定</summary><form class="uv-form">
+      <p class="uv-note" data-uv="source-note">UWB 信标与双目必须对应同一目标。</p>
+      <section class="uv-radar-panel"><div class="uv-section-head"><strong>相对目标位置</strong><span data-uv="radar-range">量程 10 m</span></div><canvas class="uv-radar" data-uv="radar" aria-label="目标相对船体位置雷达图" role="img"></canvas><div class="uv-legend"><span data-uv="uwb-legend">● UWB</span><span data-uv="vision-legend">┄ 双目位置</span><span data-uv="result-legend">● 融合位置</span></div></section>
+      <div class="uv-section-head" data-uv="fusion-diagnostics"><span>时间差 <b data-uv="skew">--</b></span><span>距离差 <b data-uv="distance-difference">--</b></span><span>双目贡献 <b data-uv="weight">--</b></span></div>
+      <details class="uv-config"><summary>融合有效性与权重</summary><form class="uv-form">
         <div class="uv-fields">
-          <label>水平视场角 / °<input name="horizontalFovDeg" type="number" min="5" max="160" step="0.1" required></label>
-          <label>云台零点偏移 / °<input name="yawOffsetDeg" type="number" min="-180" max="180" step="0.1" required></label>
-          <label>云台角度正方向<select name="yawSign"><option value="1">左转为正 (+1)</option><option value="-1">右转为正 (−1)</option></select></label>
-          <label>原始检测画面方向<select name="imageSign"><option value="-1">画面右侧 = 船体右侧</option><option value="1">画面已水平镜像</option></select></label>
-          <label>最低视觉置信度<input name="minConfidence" type="number" min="0.05" max="1" step="0.05" required></label>
-          <label>视觉融合权重<input name="visionWeight" type="number" min="0" max="1" step="0.05" required></label>
+          <label>最低双目置信度<input name="minConfidence" type="number" min="0.05" max="1" step="0.05" required></label>
+          <label>双目融合权重<input name="visionWeight" type="number" min="0" max="1" step="0.05" required></label>
           <label>最大方位差 / °<input name="maxBearingDifferenceDeg" type="number" min="1" max="90" step="1" required></label>
+          <label>最大距离差 / m<input name="maxDistanceDifferenceM" type="number" min="0.1" max="20" step="0.1" required></label>
           <label>最大时间差 / ms<input name="maxSkewMs" type="number" min="20" max="1000" step="10" required></label>
-        </div><label class="uv-check"><input name="calibrated" type="checkbox"><span>已用同一目标核对 1× 视场角、云台方向和零点。设备默认值仅为起始参数。</span></label>
+        </div><p class="uv-note">双目模块提供校准后的船体坐标；此处仅设置两路位置的接纳条件。</p>
         <button class="uv-btn" type="submit">保存融合配置</button>
       </form></details>
       <div data-uv="demo-controls" hidden><label class="uv-check">演示场景<select data-uv="scenario" class="uv-btn"><option value="normal">两路正常</option><option value="vision-lost">视觉丢失</option><option value="uwb-lost">UWB 丢失</option><option value="conflict">目标方位冲突</option><option value="stale">两路过期</option></select></label></div>
@@ -45,16 +47,16 @@ function mountFusionPanel(host) {
     const details = host.querySelector('#followFusionOptions');
     const source = host.querySelector('#followPositionSource');
     const form = host.querySelector('form');
-    const yolo = host.querySelector('[data-action="yolo"]');
+    const visionTarget = host.querySelector('#followVisionTarget');
     const find = key => host.querySelector(`[data-uv="${key}"]`);
     const text = (key, value) => { find(key).textContent = value; };
     const format = (value, suffix = '', digits = 1) => Number.isFinite(value) ? value.toFixed(digits) + suffix : '--' + suffix;
     let readError = '';
     let payload, busy = false, dirty = false, timer, disposed = false, pollGeneration = 0;
-    let mode, hasConfig = false, selected = false, enabling = false, available = false;
-    let demoOwnsTracker = false, pendingAction;
+    let mode, hasConfig = false, selected = false, selectedSource = 'uwb', enabling = null, available = false;
+    let pendingAction, receivedAt = 0;
     let lastConnection = false, pendingOpen = new URLSearchParams(location.search).get('module') === 'uwb-vision';
-    let demoConfig = { ...FUSION_DEFAULTS, calibrated: true }, demoEnabled = false;
+    let demoConfig = { ...FUSION_DEFAULTS }, demoSource = 'uwb', demoTarget = 'swimmer';
     function bridge() { return window.MantaPreview; }
     function transport() { return bridge()?.getTransport?.(); }
     function isDemo() { return bridge()?.state.transportMode === 'mock'; }
@@ -62,51 +64,44 @@ function mountFusionPanel(host) {
         const current = transport();
         return current?.connected && (isDemo() ? !current.experimentReadOnly : current.canControl);
     }
-    function usesGimbal() { return selected || enabling; }
-    function applyCameraMode() {
-        const occupied = usesGimbal();
-        const screen = document.getElementById('controlScreen');
-        const previous = screen.classList.contains('fusion-camera-active');
-        screen.classList.toggle('fusion-camera-active', occupied);
-        screen.querySelector('.fusion-camera-label').hidden = !occupied;
-        if (previous !== occupied) window.dispatchEvent(new Event('manta-follow-fusion-change'));
-    }
+    function usesGimbal() { return false; }
+    function requiresRelease() { return selectedSource !== 'uwb' || Boolean(enabling); }
     function open() {
         if (!bridge()?.state.connected) { pendingOpen = true; return; }
         bridge().showFollowView();
         details.open = true;
         details.querySelector('summary').focus();
     }
-    async function setSource(enable) {
-        enabling = enable; applyCameraMode();
+    async function setSource(nextSource, target = payload?.visionTarget || 'swimmer') {
+        enabling = nextSource;
         try {
             if (isDemo()) {
-                const camera = bridge().state;
-                if ((enable && camera.trackingActive && camera.runningTrackMode !== 'swimmer')
-                    || (!enable && demoOwnsTracker && camera.runningTrackMode === 'swimmer')) {
-                    await transport().gimbal('stop');
-                }
-                if (!enable) demoOwnsTracker = false;
-                demoEnabled = enable;
+                demoSource = nextSource; demoTarget = target;
                 payload = demo();
             } else {
-                payload = await request('/api/uwb-vision/follow-source', { source: enable ? 'uwb+vision' : 'uwb' });
+                payload = await request('/api/uwb-vision/follow-source', { source: nextSource, vision_target: target });
             }
-            selected = payload.followSource === 'uwb+vision';
-            if (!payload.config.calibrated && selected) details.open = true;
-        } finally { enabling = false; applyCameraMode(); }
+            selectedSource = payload.followSource || 'uwb'; selected = selectedSource !== 'uwb';
+            receivedAt = Date.now();
+        } finally { enabling = null; }
     }
     async function release() {
         await pendingAction;
-        if (!usesGimbal()) return;
+        if (!requiresRelease()) return;
         if (!canControl()) throw new Error('切回手动前请先获取控制权');
         clearTimeout(timer); pollGeneration++;
         if (busy) throw new Error('定位源正在切换，请稍后重试');
         busy = true; render();
-        try { await setSource(false); }
+        try { await setSource('uwb'); }
         finally { busy = false; render(); clearTimeout(timer); poll(); }
     }
-    window.MantaFollowFusion = { open, usesGimbal, release };
+    function position() {
+        const result = payload?.state?.result;
+        return { source: selectedSource, result: available && Date.now() - receivedAt <= 1500 && result?.valid !== false
+            && [result?.xM, result?.yM, result?.distanceM, result?.bearingDeg].every(Number.isFinite) ? result : null };
+    }
+    const startBlocked = () => selected && payload?.can_start === false ? payload.start_blocker || '等待感知任务就绪' : null;
+    window.MantaFollowFusion = { open, usesGimbal, requiresRelease, release, position, startBlocked };
     function message(value) { text('message', value); }
     async function request(url, body) {
         const fetcher = window.MantaAppTransport?.request || window.fetch.bind(window);
@@ -121,15 +116,40 @@ function mountFusionPanel(host) {
         const distanceM = 5.8 + Math.sin(phase / 2) * 0.5;
         const scene = find('scenario').value;
         const angle = bearing + (scene === 'conflict' ? 55 : Math.sin(phase * 2) * 2);
-        const target = { mode: 'swimmer', id: 7, status: 'track', locked: true, conf: 0.91, coasting: false,
-            frame_w: 1920, frame_h: 1080, x: 960, y: 540, w: 250, h: 180, timestamp: now - 50 };
-        if (scene === 'vision-lost') target.locked = false;
-        if (scene === 'stale') target.timestamp = now - 5000;
-        const uwb = { online: scene !== 'uwb-lost', fresh: true, measurementStatus: 'trusted',
-            measurementUpdatedAt: scene === 'stale' ? now - 5000 : now - 70, azimuthDeg: bearing, distanceM };
-        return { success: true, followSource: demoEnabled ? 'uwb+vision' : 'uwb', model: 'YOLO / 演示模型（无真实推理）', config: demoConfig, state: evaluateUwbVision({ now,
-            enabled: demoEnabled, config: demoConfig, uwb, target, trackerActive: bridge()?.state.trackingActive && bridge()?.state.runningTrackMode === 'swimmer',
-            pose: { yawDeg: angle, updatedAt: now - 40, checksumValid: true, digitalZoom: 1 } }) };
+        const uValid = !['uwb-lost', 'stale'].includes(scene), vValid = demoTarget !== 'vessel' && !['vision-lost', 'stale'].includes(scene);
+        const state = { ...evaluateUwbVision({ now }), enabled: demoSource !== 'uwb',
+            uwb: { valid: uValid, ageMs: uValid ? 70 : null, distanceM: uValid ? distanceM : null, bearingDeg: uValid ? bearing : null },
+            vision: { valid: vValid, confidence: vValid ? .91 : null, ageMs: vValid ? 50 : null,
+                distanceM: vValid ? distanceM + .2 : null, bearingDeg: vValid ? angle : null, trackId: vValid ? 7 : null } };
+        const at = (a, d) => ({ xM: d * Math.cos(a * Math.PI / 180), yM: d * Math.sin(a * Math.PI / 180) });
+        if (demoSource === 'uwb+vision') {
+            state.status = uValid ? 'uwb_only' : 'waiting';
+            state.reason = !uValid ? 'uwb_unavailable' : 'stereo_unavailable';
+            if (uValid) state.result = { valid: true, source: 'uwb', distanceM, bearingDeg: bearing, ...at(bearing, distanceM) };
+            if (uValid && vValid) {
+                state.skewMs = 20; state.distanceDifferenceM = .2;
+                if (.91 < demoConfig.minConfidence) state.reason = 'low_confidence';
+                else if (Math.abs(angle - bearing) > demoConfig.maxBearingDifferenceDeg) { state.status = 'conflict'; state.reason = 'bearing_conflict'; }
+                else if (.2 > demoConfig.maxDistanceDifferenceM) { state.status = 'conflict'; state.reason = 'distance_conflict'; }
+                else {
+                    const w = demoConfig.visionWeight * .91, u = at(bearing, distanceM), v = at(angle, distanceM + .2);
+                    const xM = u.xM * (1 - w) + v.xM * w, yM = u.yM * (1 - w) + v.yM * w;
+                    state.status = 'fused'; state.reason = 'tracking'; state.visionContribution = w;
+                    state.result = { valid: true, source: 'uwb+vision', xM, yM, distanceM: Math.hypot(xM, yM), bearingDeg: Math.atan2(yM, xM) * 180 / Math.PI };
+                }
+            }
+        }
+        if (demoSource === 'stereo') {
+            const valid = vValid;
+            state.status = valid ? 'stereo' : 'unavailable'; state.reason = valid ? 'stereo_ready' : 'stereo_unavailable';
+            state.result = valid ? { valid: true, source: 'stereo', distanceM, bearingDeg: bearing, xM: distanceM * Math.cos(bearing * Math.PI / 180), yM: distanceM * Math.sin(bearing * Math.PI / 180) } : null;
+            state.uwb = { valid: false };
+            state.vision = { valid, confidence: valid ? .91 : null, ageMs: valid ? 50 : null, trackId: valid ? 7 : null, distanceM: valid ? distanceM : null };
+        }
+        return { success: true, followSource: demoSource, visionTarget: demoTarget, model: '演示模型（无真实推理）', config: demoConfig, state,
+            can_start: demoTarget !== 'vessel' || demoSource === 'uwb', start_blocker: '船体模型待配置，等待双目',
+            perception_task: demoSource === 'uwb' ? null : { target_type: demoTarget, state: vValid ? 'ready' : 'requested', ready: vValid, position_ready: vValid,
+                loaded: demoTarget === 'vessel' ? null : { target_type: demoTarget, state: 'ready', model_id: 'interface_demo' } } };
     }
     function fillConfig(config) {
         for (const node of form.elements) {
@@ -141,39 +161,53 @@ function mountFusionPanel(host) {
         const state = payload?.state, config = payload?.config;
         if (!state) return;
         const demoMode = isDemo();
-        text('status', !available ? '状态未知' : !selected ? 'UWB 定位' : statuses[state.status] || '等待数据');
+        const stereo = selectedSource === 'stereo';
+        const task = stereoTaskStatus(payload.perception_task, payload.visionTarget);
+        find('task').hidden = !selected;
+        text('task', task.text);
+        find('task').dataset.phase = task.phase;
+        const result = state.result?.valid === false ? null : state.result;
+        text('vision-name', '双目视觉');
+        for (const key of ['uwb-diagnostics', 'uwb-legend', 'vision-legend', 'fusion-diagnostics']) find(key).hidden = stereo;
+        text('result-legend', stereo ? '● 双目位置' : '● 融合位置');
+        text('status', !available ? '状态未知' : !selected ? 'UWB 定位' : state.status === 'stereo' ? '双目相对位置有效' : statuses[state.status] || '等待数据');
         find('status').dataset.status = available ? state.status : 'unknown';
         const follow = bridge()?.state.uwbFollow;
-        const guidance = { 'uwb+vision': '采用融合方位', uwb: '采用 UWB 方位', unavailable: '等待有效测距' };
+        const guidance = { 'uwb+vision': '采用 UWB＋双目融合位置', stereo: '采用双目相对位置', uwb: '采用 UWB 位置', unavailable: '等待有效测距' };
         const actual = !demoMode && selected && available && bridge().followRequested()
-            && follow?.followSource === 'uwb+vision' && guidance[follow.guidanceSource];
+            && follow?.followSource === selectedSource && guidance[follow.guidanceSource];
         find('guidance').hidden = !actual;
         text('guidance', actual ? '当前船控 · ' + actual : '');
         text('mode', demoMode ? '演示数据 · 不连接硬件' : '设备实时数据');
-        text('distance', format(state.result?.distanceM, ' m', 2)); text('bearing', format(state.result?.bearingDeg, '°'));
-        text('x', format(state.result?.xM, ' m', 2)); text('y', format(state.result?.yM, ' m', 2));
-        text('confidence', state.vision.confidence === null ? '--' : Math.round(state.vision.confidence * 100) + '%');
+        text('distance', format(result?.distanceM, ' m', 2)); text('bearing', format(result?.bearingDeg, '°'));
+        text('x', format(result?.xM, ' m', 2)); text('y', format(result?.yM, ' m', 2));
+        text('confidence', Number.isFinite(state.vision.confidence) ? Math.round(state.vision.confidence * 100) + '%' : '--');
+        text('vision-distance', format(state.vision.distanceM, ' m', 2));
         text('uwb-distance', format(state.uwb.distanceM, ' m', 2)); text('uwb-bearing', format(state.uwb.bearingDeg, '°'));
         text('uwb-age', format(state.uwb.ageMs, ' ms', 0)); text('vision-age', format(state.vision.ageMs, ' ms', 0));
         text('uwb-health', state.uwb.valid ? '● 有效' : '○ 不可用'); text('vision-health', state.vision.valid ? '● 有效' : '○ 不可用');
         text('track-id', state.vision.trackId ?? '--'); text('skew', format(state.skewMs, ' ms', 0));
+        text('distance-difference', format(state.distanceDifferenceM, ' m', 2));
         text('weight', state.status === 'fused' ? Math.round(state.visionContribution * 100) + '%' : '--');
-        text('reason', reasons[state.reason] || '等待有效数据');
+        text('reason', stereo ? (state.result?.valid ? '双目提供米制相对位置，船体控制不依赖 UWB。' : '等待双目有效深度与相对位置；不会自动切换 UWB。') : reasons[state.reason] || '等待有效数据');
         find('reason').dataset.error = String(state.status === 'conflict');
-        text('model', '模型：' + payload.model);
-        text('clock', new Date(state.evaluatedAt).toLocaleTimeString('zh-CN') + (demoMode ? ' · 模拟' : ' · 设备更新'));
-        source.value = usesGimbal() ? 'fusion' : 'uwb';
+        text('model', '模型：' + (payload.model || '等待接入'));
+        text('clock', Number.isFinite(state.evaluatedAt) ? new Date(state.evaluatedAt).toLocaleTimeString('zh-CN') + (demoMode ? ' · 模拟' : ' · 设备更新') : '等待设备采样');
+        text('route', stereo ? '船体定位：双目视觉 → 相对位置 → 跟随控制' : selectedSource === 'uwb+vision' ? '船体定位：UWB＋双目相对位置融合 · 云台独立控制' : '船体定位：UWB 距离与方位');
+        text('source-note', stereo ? '双目深度无效或过期时停止船体输出；二维框不会转换成距离。' : 'UWB 信标与双目必须对应同一目标。双目失效时使用有效 UWB；UWB 失效则停止船体输出。');
+        source.value = selectedSource === 'uwb+vision' ? 'fusion' : selectedSource;
         source.disabled = busy || !available || !canControl() || bridge().followRequested();
         source.title = bridge().followRequested() ? '停止船体跟随后可切换定位' : '';
-        const swimmerActive = bridge()?.state.trackingActive && bridge()?.state.runningTrackMode === 'swimmer';
-        yolo.hidden = !usesGimbal();
-        yolo.textContent = swimmerActive ? '泳者跟踪运行中' : '启动泳者跟踪';
-        yolo.disabled = busy || !available || !canControl() || swimmerActive || !selected;
-        for (const field of form.elements) field.disabled = busy || !available || !canControl();
+        if (source.title) text('route', find('route').textContent + ' · 停止跟随后可切换');
+        visionTarget.closest('label').hidden = !selected;
+        visionTarget.value = ['swimmer', 'swim_cap', 'vessel'].includes(payload.visionTarget) ? payload.visionTarget : 'swimmer';
+        visionTarget.disabled = source.disabled;
+        host.querySelector('.uv-config').hidden = stereo;
+        for (const field of form.elements) field.disabled = busy || !available || !canControl() || bridge().followRequested();
         find('demo-controls').hidden = !demoMode;
         if (!dirty && !hasConfig && available) { fillConfig(config); hasConfig = true; }
-        applyCameraMode();
         if (details.open && !host.hidden && host.offsetWidth) drawRadar(state);
+        window.dispatchEvent(new Event('manta-follow-position-change'));
     }
     function canvasContext(canvas) {
         const rect = canvas.getBoundingClientRect(), ratio = Math.min(devicePixelRatio || 1, 2);
@@ -185,7 +219,7 @@ function mountFusionPanel(host) {
     function drawRadar(state) {
         const { ctx, width, height } = canvasContext(find('radar'));
         const cx = width / 2, cy = height / 2, radius = Math.max(1, Math.min(width / 2 - 38, height / 2 - 22));
-        const range = Math.max(10, Math.ceil((state.uwb.distanceM || 0) / 5) * 5);
+        const range = Math.max(10, Math.ceil(Math.max(state.uwb.distanceM || 0, state.result?.distanceM || 0) / 5) * 5);
         text('radar-range', '量程 ' + range + ' m');
         ctx.strokeStyle = '#29434d'; ctx.lineWidth = 1; ctx.fillStyle = '#738e9e'; ctx.font = '9px monospace';
         for (let ring = 1; ring <= 3; ring++) { ctx.beginPath(); ctx.arc(cx, cy, radius * ring / 3, 0, Math.PI * 2); ctx.stroke(); }
@@ -197,9 +231,9 @@ function mountFusionPanel(host) {
             ctx.strokeStyle = color; ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke();
             ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
         }
-        if (state.vision.valid) { ctx.setLineDash([3, 5]); point(state.vision.bearingDeg, range, '#c9b6ff88'); ctx.setLineDash([]); }
+        if (state.vision.valid && Number.isFinite(state.vision.bearingDeg) && Number.isFinite(state.vision.distanceM)) { ctx.setLineDash([3, 5]); point(state.vision.bearingDeg, state.vision.distanceM, '#c9b6ff88'); ctx.setLineDash([]); }
         if (state.uwb.valid) point(state.uwb.bearingDeg, state.uwb.distanceM, '#7dbce9');
-        if (state.result?.source === 'uwb+vision') point(state.result.bearingDeg, state.result.distanceM, '#77e3ba');
+        if (['uwb+vision', 'stereo'].includes(state.result?.source) && state.result?.valid !== false) point(state.result.bearingDeg, state.result.distanceM, '#77e3ba');
         ctx.fillStyle = '#d5ede5'; ctx.beginPath(); ctx.moveTo(cx, cy - 6); ctx.lineTo(cx + 4, cy + 5); ctx.lineTo(cx - 4, cy + 5); ctx.closePath(); ctx.fill();
     }
     async function poll() {
@@ -209,7 +243,7 @@ function mountFusionPanel(host) {
         const nextMode = isDemo() ? 'demo' : 'live';
         if (nextMode !== mode || connected !== lastConnection) {
             mode = nextMode; lastConnection = connected; dirty = false; hasConfig = false;
-            if (!connected) { demoOwnsTracker = false; demoEnabled = false; selected = false; details.open = false; }
+            if (!connected) { demoSource = 'uwb'; selectedSource = 'uwb'; selected = false; details.open = false; }
             message('');
         }
         try {
@@ -219,16 +253,16 @@ function mountFusionPanel(host) {
             if (readError && find('message').textContent === readError) message('');
             readError = '';
             available = connected;
-            const entering = !selected && next.followSource === 'uwb+vision';
-            selected = connected && next.followSource === 'uwb+vision';
+            selectedSource = connected && ['uwb+vision', 'stereo'].includes(next.followSource) ? next.followSource : 'uwb';
+            selected = selectedSource !== 'uwb';
             payload = next;
-            if (entering && bridge()?.state.connected && bridge().state.driveMode !== 'auto') bridge().showFollowView();
+            receivedAt = Date.now();
             if (pendingOpen && connected && bridge()?.state.connected) { pendingOpen = false; open(); }
             render();
         } catch (error) {
             if (generation !== pollGeneration) return;
             available = false;
-            payload = { model: '设备暂不可用', config: payload?.config || FUSION_DEFAULTS, state: evaluateUwbVision() };
+            payload = { ...payload, model: '设备暂不可用', config: payload?.config || FUSION_DEFAULTS, state: evaluateUwbVision() };
             readError = '设备数据读取失败：' + error.message;
             render(); message(readError);
         } finally {
@@ -244,15 +278,15 @@ function mountFusionPanel(host) {
     }
     details.addEventListener('toggle', () => { if (!busy) { clearTimeout(timer); poll(); } });
     source.addEventListener('change', () => {
-        const enable = source.value === 'fusion';
+        const nextSource = source.value === 'fusion' ? 'uwb+vision' : source.value;
         if (!canControl() || !available || busy || bridge().followRequested()) { render(); return; }
-        action(() => setSource(enable));
+        action(() => setSource(nextSource));
     });
-    yolo.addEventListener('click', () => action(async () => {
-        if (!canControl() || !selected) throw new Error('请先获取控制权并选择融合定位');
-        await transport().gimbal('swimmer', { followFusion: true });
-        if (isDemo()) demoOwnsTracker = true;
-    }));
+    visionTarget.addEventListener('change', () => {
+        const nextTarget = visionTarget.value;
+        if (!canControl() || !available || busy || bridge().followRequested()) { render(); return; }
+        action(() => setSource(selectedSource, nextTarget));
+    });
     form.addEventListener('input', () => { dirty = true; });
     form.addEventListener('submit', event => { event.preventDefault(); action(async () => {
         if (!available || !canControl()) throw new Error('请先在主控制网页配对并获取控制权');

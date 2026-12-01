@@ -20,9 +20,10 @@ test('future strategy enables only the advertised action for the live owner', ()
   assert.deepEqual(state.modes, ['follow', 'orbit']);
   assert.equal(canRequestCinematography(state, control, 'start'), true);
   assert.equal(canRequestCinematography(state, control, 'stop'), false);
-  for (const viewer of [{ ...control, canControl: false }, { ...control, mode: 'mock' }, { ...control, connected: false }]) {
+  for (const viewer of [{ ...control, canControl: false }, { ...control, connected: false }]) {
     assert.equal(canRequestCinematography(state, viewer, 'start'), false);
   }
+  assert.equal(canRequestCinematography(state, { mode: 'mock', connected: true }, 'start'), true);
 });
 
 test('vision switch follows the reported setting and the current live owner', () => {
@@ -34,9 +35,10 @@ test('vision switch follows the reported setting and the current live owner', ()
     assert.equal(state.intent_mode, 'WORLD_HOLD');
     assert.equal(state.uwb_distance_m, 4.7);
     assert.equal(canRequestCinematography(state, control, 'vision'), true);
-    for (const viewer of [{ ...control, canControl: false }, { ...control, connected: false }, { ...control, mode: 'mock' }]) {
+    for (const viewer of [{ ...control, canControl: false }, { ...control, connected: false }]) {
       assert.equal(canRequestCinematography(state, viewer, 'vision'), false);
     }
+    assert.equal(canRequestCinematography(state, { mode: 'mock', connected: true }, 'vision'), true);
   }
   const state = normalizeCinematography({ ...input, p_enabled: 'yes', uwb_distance_m: -4, target_state: 'unrecognized' });
   assert.equal(state.uwb_distance_m, null);
