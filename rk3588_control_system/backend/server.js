@@ -1048,7 +1048,9 @@ installPerceptionApi(app, perceptionService, { taskService: perceptionTasks });
 installPerceptionTaskApi(app, perceptionTasks);
 controlAccess.installRoutes(app);
 app.use('/api', controlAccess.middleware);
-const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig);
+const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig, {
+  ...manualPropulsionConfig, maximum_dt_s: 2 / UWB_FOLLOW_RATE_HZ
+});
 const cinema = new CinematographySession({
   blocker: cinemaBlocker,
   leaseMs: ROVER_COMMAND_TIMEOUT_MS,
@@ -1092,8 +1094,7 @@ const cinema = new CinematographySession({
         leftPwm: applied.leftPwm, rightPwm: applied.rightPwm, reverseBlocked: applied.reverseBlocked === true });
       if (applied.reverseBlocked) {
         Object.assign(result, { reason: 'reverse_blocked', executedMode: 'stop', forwardSpeedMps: 0, yawRateDegS: 0 });
-        cinemaExecutor.throttle = 0;
-        cinemaExecutor.steering = 0;
+        cinemaExecutor.trackApplied(applied, now);
       }
       lastRoverCommandAt = now;
     }
