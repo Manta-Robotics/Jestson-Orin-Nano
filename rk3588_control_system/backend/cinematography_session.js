@@ -69,9 +69,12 @@ export class CinematographySession {
       scene:this.sceneState(), can_set_p:this.phase !== 'starting',
       target_state:this.targetState, intent_mode:this.decision?.mode.toUpperCase() ?? null,
       executed_mode:this.execution?.executedMode?.toUpperCase() ?? null,
+      drive_gate:this.execution?.reverseBlocked ? 'reverse_blocked' : this.execution?.drive?.gate ?? null,
+      arc_active:!this.execution?.reverseBlocked && this.execution?.drive?.arcActive === true,
       target_distance_m:this.execution?.distanceM ?? null,
       uwb_distance_m:this.visual ? null : this.execution?.distanceM ?? null, gimbal_source:this.active ? this.gimbalSource : null,
       policy_version:this.version || null, reason: this.lastReason || blocker ||
+        (this.execution?.reason === 'holding_distance' ? 'holding_distance' : null) ||
         (this.execution?.reverseBlocked ? '倒退请求已拦截，推进器保持静止' : null),
       can_start:!this.active && !blocker, can_stop:this.active};
   }
@@ -243,13 +246,18 @@ export class CinematographySession {
             north_m: scene.swimmer.north_m, east_m: scene.swimmer.east_m });
           if (this.sceneTrail.length > 60) this.sceneTrail.shift();
         }
-        if (this.lastExecution?.frame !== this.decisionFrameId || this.lastExecution?.reason !== this.execution.reason) {
-          this.lastExecution = {frame:this.decisionFrameId,reason:this.execution.reason};
+        if (this.lastExecution?.frame !== this.decisionFrameId || this.lastExecution?.reason !== this.execution.reason
+          || this.lastExecution?.gate !== this.execution.drive?.gate || this.lastExecution?.arc !== this.execution.drive?.arcActive) {
+          this.lastExecution = {frame:this.decisionFrameId,reason:this.execution.reason,
+            gate:this.execution.drive?.gate,arc:this.execution.drive?.arcActive};
           this.board.event('execution', {frame_id:this.decisionFrameId, intent_id:this.decision.intentId,
             requested_mode:this.decision.mode, executed_mode:this.execution.executedMode,
             reason:this.execution.reason, position_source:this.visual ? 'stereo' : 'uwb',
             target_distance_m:this.execution.distanceM, uwb_distance_m:this.visual ? null : this.execution.distanceM,
             reference_offset_ne:this.execution.referenceOffsetNE, actual_offset_ne:this.execution.actualOffsetNE,
+            reference_velocity_ne_mps:this.execution.referenceVelocityNE, measured_velocity_ne_mps:this.execution.measuredVelocityNE,
+            heading_error_deg:this.execution.headingErrorDeg, drive:this.execution.drive,
+            left_pwm:this.execution.leftPwm, right_pwm:this.execution.rightPwm, reverse_blocked:this.execution.reverseBlocked,
             throttle_percent:this.execution.throttlePercent, steering_deg:this.execution.steeringDegrees});
         }
       }
