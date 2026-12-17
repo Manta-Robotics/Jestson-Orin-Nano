@@ -153,7 +153,7 @@ test('production stopped-follow branch never dispatches propulsion or begins a f
   const source = fs.readFileSync(new URL('../backend/server.js', import.meta.url), 'utf8');
   const loop = source.slice(source.indexOf('function updateUwbFollow('), source.indexOf('function updateTelemetry('));
   const c = new UwbFollowController(config);
-  const sandbox = { Date: { now: () => 1000 }, uwbFollowState: { active: false },
+  const sandbox = { Date: { now: () => 1000 }, uwbFollowState: { active: false }, currentFollowBearing: () => ({}),
     uwbFollowTransitionBusy: false, uwbAutoResume: { pending: false },
     requireUwbFollowStartClearance: () => c.preflight({ now: 1000, telemetry: packet(1000), connected: true }),
     publishUwbFollowState: (r, active) => { assert.equal(active, false); },

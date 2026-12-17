@@ -92,6 +92,7 @@
                 next.gps.updatedAt = mergeNullableNumber(incoming.gps, "updatedAt", next.gps.updatedAt);
             }
             if (incoming.imuCalibration && typeof incoming.imuCalibration === "object") {
+                next.imuCalibration.sessionId = incoming.imuCalibration.sessionId || "";
                 if (typeof incoming.imuCalibration.active === "boolean") {
                     next.imuCalibration.active = incoming.imuCalibration.active;
                 }
@@ -429,8 +430,18 @@
         pushLog("ERROR", "Connection failed: " + error.message);
     });
 
+    var lastArmRequest;
+    socket.on("arm_result", function (result) {
+        if (result.action !== "arm" || result.requestId !== lastArmRequest ||
+                result.result === 0 || result.result === 5) return;
+        var reason = result.reason || result.resultName || "未收到具体原因";
+        if (reason === "Accels calibrated requires reboot") reason = "加速度计已校准，请重启 Pixhawk 飞控";
+        pushLog("ERROR", "解锁失败。" + reason);
+    });
+
     function arm() {
-        socket.emit("arm");
+        lastArmRequest = "overview-" + Date.now();
+        socket.emit("arm", { requestId: lastArmRequest });
     }
 
     function disarm() {
@@ -541,7 +552,7 @@
     }
 
     function confirmImuCalibration(positionCode) {
-        var payload = {};
+        var payload = { sessionId: state.telemetry.imuCalibration.sessionId };
         if (typeof positionCode !== "undefined" && positionCode !== null) {
             payload.positionCode = asNumber(positionCode, 0);
         }

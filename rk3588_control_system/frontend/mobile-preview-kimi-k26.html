@@ -37,7 +37,7 @@ body[data-theme="light"] .attitude-orb{background:#071019;border-color:rgba(55,1
 body[data-theme="light"] .map-canvas{filter:brightness(1.34) saturate(.78)}
 body[data-theme="light"] select{color-scheme:light}
 .orientation-gate{position:fixed;inset:0;z-index:99999;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px}
-@media screen and (orientation:portrait){.orientation-gate{display:flex}#appShell{display:none!important}}
+@media screen and (orientation:portrait) and (any-pointer:coarse) and (any-hover:none){.orientation-gate{display:flex}#appShell{display:none!important}}
 .orientation-gate svg{width:64px;height:64px;color:var(--ice);opacity:.6}
 .orientation-gate strong{font-size:20px;font-weight:600}
 .orientation-gate p{font-size:14px;color:var(--t2)}
@@ -156,7 +156,7 @@ body[data-theme="light"] select{color-scheme:light}
 .drive-follow-switch.active{border-color:rgba(45,212,191,.72);color:#76f7df;background:radial-gradient(circle,rgba(45,212,191,.2),rgba(45,212,191,.05) 68%);box-shadow:0 0 24px rgba(45,212,191,.14)}
 .drive-follow-switch:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 .relative-position-panel{width:196px;height:196px;flex:0 0 196px;display:flex;flex-direction:column;padding:8px 9px 7px;border:1px solid var(--border);border-radius:12px;background:linear-gradient(145deg,rgba(126,200,227,.055),rgba(255,255,255,.018));overflow:hidden}
-.relative-position-panel[data-state="offline"]{opacity:1}.relative-position-panel[data-state="raw-only"]{border-color:rgba(255,169,76,.45)}.relative-position-panel[data-state="online"]{border-color:rgba(45,212,191,.32);box-shadow:inset 0 0 18px rgba(45,212,191,.035)}
+.relative-position-panel[data-state="offline"]{opacity:1}.relative-position-panel[data-state="raw-only"]{border-color:rgba(255,169,76,.45)}.relative-position-panel[data-state="online"],.relative-position-panel[data-state="held"][data-stereo-history="true"]{border-color:rgba(45,212,191,.32);box-shadow:inset 0 0 18px rgba(45,212,191,.035)}
 .relative-position-head,.relative-position-foot{display:flex;align-items:center;justify-content:space-between;gap:7px;white-space:nowrap}
 .relative-position-head span{font-size:9px;font-weight:650;color:var(--t2);letter-spacing:.35px}.relative-position-head b{max-width:105px;overflow:hidden;text-overflow:ellipsis;font:600 7px/1 var(--fm);color:var(--t4);letter-spacing:.35px}
 .relative-range-select{max-width:62px;min-width:45px;padding:1px 2px;border:1px solid var(--border);border-radius:4px;background:var(--bg);color:var(--t2);font:600 8px/1.2 var(--fm)}
@@ -166,6 +166,10 @@ body[data-theme="light"] select{color-scheme:light}
 .relative-boat{fill:rgba(126,200,227,.2);stroke:var(--ice);stroke-width:1}.relative-position-foot strong{font:600 8px/1 var(--fm);color:var(--t2)}.relative-position-foot span{font:600 8px/1 var(--fm);color:var(--ice)}
 .drive-side{display:flex;flex-direction:column;gap:9px;min-width:210px}
 .tracking-method-control{display:flex;flex-direction:column;gap:6px}.tracking-method-control[hidden]{display:none!important}
+.side-follow-hint{font-size:9px;line-height:1.4;color:var(--t3)}
+.follow-bearing-feedback{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px;border:1px solid var(--border);border-radius:7px}
+.follow-bearing-feedback span{display:grid;gap:3px;font-size:8px;color:var(--t3)}.follow-bearing-feedback strong{font:600 11px var(--fm);color:var(--t2)}
+.side-angle-status{font-size:9px;color:var(--t3)}.side-angle-status[data-state="within"]{color:var(--green)}.side-angle-status[data-state="correcting"]{color:var(--orange)}
 .tracking-method-head{display:flex;align-items:center;justify-content:space-between;padding:0 2px;font-size:9px;color:var(--t3);letter-spacing:.35px}
 .tracking-method-head b{font:600 8px/1 var(--fm);color:var(--t4);letter-spacing:.55px}
 .tracking-method-switch{display:grid;grid-template-columns:1fr 1fr;gap:6px}
@@ -174,6 +178,9 @@ body[data-theme="light"] select{color-scheme:light}
 .tracking-method-btn:hover:not(:disabled){border-color:rgba(126,200,227,.45);background:rgba(126,200,227,.07)}
 .tracking-method-btn.active{border-color:rgba(126,200,227,.68);background:linear-gradient(135deg,rgba(126,200,227,.18),rgba(126,200,227,.06));box-shadow:inset 0 0 13px rgba(126,200,227,.07),0 0 10px rgba(126,200,227,.07)}
 .tracking-method-btn.active strong{color:var(--ice)}.tracking-method-btn:disabled{opacity:.42;cursor:not-allowed}
+.tracking-method-btn.active:disabled{opacity:1}
+#sideFollowOptions .side-follow-hint{font-size:11px;color:var(--t2)}
+#sideFollowReference{font-size:10px;color:var(--t2)}
 .drive-speed-readout{display:flex;align-items:flex-end;justify-content:space-between;padding:0 2px 7px;border-bottom:1px solid var(--border)}
 .drive-speed-readout span{font-size:9px;color:var(--t3);letter-spacing:.4px}.drive-speed-readout strong{font:650 22px/1 var(--fm);color:var(--t1)}
 .drive-speed-readout strong small{font-size:9px;color:var(--t3);font-weight:500;margin-left:3px}
@@ -302,25 +309,35 @@ body[data-theme="light"] select{color-scheme:light}
 .gps-status-card small{display:block;font-size:10px;color:var(--t3);line-height:1.5}
 .map-scale{z-index:5;position:absolute;top:16px;right:16px;font-size:10px;color:var(--t4);background:rgba(0,0,0,.3);padding:3px 8px;border-radius:8px}
 .media-view{padding:12px 16px 16px;gap:12px}
-.media-toolbar{display:flex;align-items:center;justify-content:space-between}
+.media-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.media-toolbar-actions{display:flex;align-items:center;gap:12px;margin-inline-start:auto}
+#refreshRecordings{border:1px solid var(--border);background:var(--bg2);color:var(--t2);min-height:32px}
+#refreshRecordings:disabled{opacity:.55;cursor:wait}
 .media-segments{display:flex;gap:2px;background:var(--bg2);border-radius:var(--r);padding:3px;border:1px solid var(--border)}
 .media-segment{font-size:12px;font-weight:500;color:var(--t3);background:none;border:none;border-radius:8px;padding:5px 14px;cursor:pointer;transition:all var(--fast)}
 .media-segment:hover{color:var(--t2)}.media-segment.active{background:rgba(255,255,255,.07);color:var(--t1)}
 .media-count{font-size:12px;color:var(--t3)}
-.media-grid{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));align-content:start;gap:12px;overflow-y:auto;padding-right:4px}
+.media-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:max-content;align-content:start;gap:12px;overflow-y:auto;padding-right:4px}
+@media(max-width:959px){.media-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:639px){.media-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}}
 .media-grid::-webkit-scrollbar{width:4px}.media-grid::-webkit-scrollbar-track{background:transparent}
 .media-grid::-webkit-scrollbar-thumb{background:var(--border2);border-radius:2px}
-.media-card{background:var(--bg3);border:1px solid var(--border);border-radius:var(--rx);overflow:hidden;display:flex;min-width:0;flex-direction:column;align-self:stretch;transition:transform var(--fast),box-shadow var(--fast),border-color var(--fast)}
+.media-card{background:var(--bg3);border:1px solid var(--border);border-radius:var(--rx);overflow:hidden;display:block;min-width:0;align-self:start;transition:transform var(--fast),box-shadow var(--fast),border-color var(--fast)}
 .media-card:hover{transform:translateY(-2px);box-shadow:0 4px 16px rgba(0,0,0,.4)}.media-card.featured{grid-column:auto;border-color:rgba(126,217,255,.52);box-shadow:0 0 0 1px rgba(126,217,255,.12),0 8px 24px rgba(0,0,0,.3)}
-.media-thumb{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,#0d1a28,#050a10);overflow:hidden}
+.media-thumb{position:relative;background:linear-gradient(135deg,#0d1a28,#050a10);overflow:hidden}
+.media-thumb::before{content:"";display:block;padding-top:56.25%}
+.media-card[data-live-recording] .media-thumb video{object-fit:contain;background:#000}
 .media-thumb video,.media-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.media-thumb .media-thumbnail{object-fit:contain;background:#000}
+.media-thumb[data-thumbnail-error]::after{content:attr(data-thumbnail-error);position:absolute;left:0;right:0;bottom:8px;text-align:center;color:var(--t3);font-size:11px;pointer-events:none}
+.media-card.featured .media-thumbnail{visibility:hidden}
 .media-duration{position:absolute;bottom:10px;left:10px;font-size:11px;font-weight:500;color:#fff;background:rgba(0,0,0,.5);padding:2px 6px;border-radius:8px;font-family:var(--fm)}
 .media-quality{position:absolute;top:10px;right:10px;font-size:10px;font-weight:600;color:var(--t1);background:rgba(0,0,0,.5);padding:2px 6px;border-radius:8px}
 .media-play-btn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:48px;height:48px;background:rgba(255,255,255,.15);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.2);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;cursor:pointer;transition:all var(--fast)}
 .media-duration,.media-quality,.media-play-btn,.media-player-bar{z-index:2}
 .media-play-btn:hover{background:rgba(255,255,255,.25);transform:translate(-50%,-50%) scale(1.1)}
 .media-play-btn svg{width:20px;height:20px;fill:currentColor;margin-left:2px}
-.media-player-bar{position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.7);backdrop-filter:blur(8px);padding:8px 12px;display:flex;align-items:center;gap:10px;opacity:0;transition:opacity var(--fast)}
+.media-player-bar{position:absolute;bottom:0;left:0;right:0;background:rgba(0,0,0,.7);backdrop-filter:blur(8px);padding:3px 6px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:0 4px;opacity:0;transition:opacity var(--fast)}
 .media-card:hover .media-player-bar,.media-card.featured .media-player-bar{opacity:1}
 .media-player-bar button{width:28px;height:28px;display:flex;align-items:center;justify-content:center;background:none;border:none;color:#fff;cursor:pointer}
 .media-player-bar button svg{width:16px;height:16px;fill:currentColor}
@@ -328,7 +345,7 @@ body[data-theme="light"] select{color-scheme:light}
 .media-player-bar .media-icon-play{fill:currentColor!important;stroke:none!important}
 .media-player-bar .media-icon-pause{fill:none!important;stroke:currentColor!important;stroke-width:2.4;stroke-linecap:round}
 .media-player-bar time{font-size:11px;color:var(--t2);font-family:var(--fm);min-width:36px}
-.media-scrubber{flex:1;height:20px;min-width:60px;cursor:pointer;accent-color:#f4f8fb;touch-action:pan-y}
+.media-scrubber{grid-row:1;grid-column:1/-1;width:100%;min-width:0;height:18px;cursor:pointer;accent-color:#f4f8fb;touch-action:pan-y}
 .media-scrubber::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:rgba(255,255,255,.24)}
 .media-scrubber::-webkit-slider-thumb{margin-top:-5px;width:14px;height:14px;cursor:grab}
 .media-scrubber:active::-webkit-slider-thumb{cursor:grabbing}
@@ -336,12 +353,13 @@ body[data-theme="light"] select{color-scheme:light}
 .media-rate-select option{color:#f6fbff;background:#17232d}
 body[data-theme="light"] .media-rate-select{color:#173040;background:#f8fbfd;border-color:rgba(18,48,64,.22);color-scheme:light}
 body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8fbfd}
-.media-info{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px}
-.media-info-left{min-width:0}.media-info-left span,.media-info-left strong,.media-info-left small{display:block}.media-info-left strong{font-size:13px;font-weight:600;line-height:1.35}
-.media-info-left small{font-size:11px;color:var(--t3);margin-top:3px;white-space:nowrap}
+.media-info{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:62px;padding:10px 12px}
+.media-info-left{min-width:0}.media-info-left span,.media-info-left strong,.media-info-left small{display:block}.media-info-left strong{font-size:13px;font-weight:600;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.media-info-left small{font-size:11px;color:var(--t3);margin-top:3px}
+.media-info-left .media-size{display:inline;white-space:nowrap}
 .media-info-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .media-info-right b{font-size:12px;color:var(--t2);font-family:var(--fm)}
-.media-download-btn{font-size:11px;font-weight:500;color:var(--ice);background:var(--ice-dim);border:none;border-radius:8px;padding:5px 12px;cursor:pointer;transition:all var(--fast)}
+.media-download-btn{display:inline-flex;align-items:center;min-height:38px;font-size:12px;font-weight:500;color:var(--ice);background:var(--ice-dim);border:none;border-radius:8px;padding:6px 12px;text-decoration:none;white-space:nowrap;cursor:pointer;transition:all var(--fast)}
 .media-download-btn:hover{background:var(--ice-glow)}.media-download-btn.downloaded{color:var(--green);background:var(--green-dim)}
 .media-empty{grid-column:1/-1;min-height:180px;border:1px dashed var(--border2);border-radius:var(--rx);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--t3);font-size:13px}
 .media-empty button{min-height:44px;padding:0 18px;border:1px solid var(--border2);border-radius:8px;background:var(--bg2);color:var(--t1);font:500 13px var(--ff);cursor:pointer}
@@ -411,6 +429,8 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 .report-summary span strong{display:block;font-size:13px;color:var(--red)}.report-summary span small{font-size:11px;color:var(--t2)}
 .diagnostic-dl{display:grid;gap:10px;margin-bottom:16px}.diagnostic-dl>div{display:flex;justify-content:space-between;align-items:flex-start}
 .diagnostic-dl dt{font-size:11px;color:var(--t4)}.diagnostic-dl dd{font-size:12px;color:var(--t2);text-align:right;max-width:60%}
+#armControlHint[data-issue="true"]{display:block;color:var(--danger,#ec7664);white-space:normal;overflow-wrap:anywhere;height:auto;line-height:1.5}
+#toast.visible{max-width:min(92vw,560px);white-space:normal;overflow-wrap:anywhere;line-height:1.5}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--glass);backdrop-filter:blur(16px);border:1px solid var(--border2);border-radius:var(--r);padding:10px 20px;font-size:13px;font-weight:500;color:var(--t1);z-index:300;opacity:0;pointer-events:none;transition:all var(--base);white-space:nowrap}
 #toast.visible{opacity:1;transform:translateX(-50%) translateY(0)}
 @media(max-width:1024px){.landing-view{padding:10px;gap:10px}.landing-panel{max-width:360px;justify-content:center}.device-card{padding:14px;gap:10px}.device-meta{padding:8px 0;gap:6px}.connect-btn{padding:11px 14px}.hero-tagline h1{font-size:24px}.quadrant-grid{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:8px}.quadrant-grid .quad{min-height:0}.quadrant-grid.swapped .quad-video{grid-column:1;grid-row:1}.quadrant-grid.swapped .quad-imu{grid-column:2;grid-row:1}.quadrant-grid.swapped .quad-logs{grid-column:1;grid-row:2}.quadrant-grid.swapped .quad-drive{grid-column:2;grid-row:2}.control-view{padding:8px;gap:8px}.media-card.featured{grid-column:span 1}}
@@ -418,29 +438,9 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 @media(max-height:600px) and (orientation:landscape){.app-header{height:44px;min-height:44px}.landing-view{padding:7px;gap:7px}.landing-panel{max-width:330px}.landing-hero,.device-card{border-radius:12px}.device-card{padding:10px;gap:6px}.device-desc{display:none}.device-meta{padding:6px 0}.device-meta-item span,.device-meta-item small{font-size:8px}.connect-btn{padding:9px 12px;font-size:13px}.pairing-hint{font-size:9px}.control-toolbar{padding:4px 8px}.control-mode{display:none}.quad-header{min-height:30px;padding:5px 9px}.quad-header-left b{font-size:11px}.quad-header-left small,.quad-header-right{font-size:8px}.attitude-orb{width:min(30vh,118px)}.imu-body{grid-template-columns:minmax(112px,1.35fr) minmax(78px,.65fr);gap:6px;padding:3px 7px}.imu-readouts{gap:3px}.imu-readout strong{font-size:11px}.drive-body{padding:3px 7px;gap:8px}.joystick-wrap{width:86px;height:86px}.joystick-stick{width:34px;height:34px}.drive-side{gap:4px;min-width:155px}.drive-speed-readout{padding-bottom:3px}.drive-speed-readout strong{font-size:14px}.motor-status-row{gap:3px}.motor-status-card{padding:4px}.motor-status-card header{font-size:7px}.motor-status-card strong{margin-top:3px;font-size:9px}.motor-status-card small{margin-top:2px;font-size:6px}.arm-control{margin-top:0;gap:3px}.arm-slider,.disarm-button{width:100%;height:27px;min-height:27px}.arm-slider-thumb{width:19px;height:19px}.arm-slider-label{font-size:8px;inset:0 3px 0 26px}.log-body{padding:5px 8px;font-size:8px}.log-entry{grid-template-columns:42px 48px 1fr;gap:5px}.video-overlay{padding:7px}.gimbal-mode-btn{padding:3px 6px}.gimbal-action-btn{width:26px;height:26px}.modal{max-height:calc(100vh - 12px);overflow:auto;padding:14px;max-width:460px}.modal-close{top:7px;right:7px}.modal-kicker{margin-bottom:4px}.modal h2{font-size:18px;margin-bottom:3px}.modal>p{font-size:11px;line-height:1.3;margin-bottom:8px}.cal-progress{margin-bottom:6px}.cal-progress-bar{margin-bottom:8px}.cal-pose-stage{width:78px;height:72px;margin-bottom:4px}.cal-pose-device{width:64px;height:38px}.cal-pose-title{font-size:13px;margin-bottom:3px}.cal-pose-instruction{font-size:10px;line-height:1.3;margin-bottom:8px}.cal-actions button{padding:7px}.pin-input{height:44px}.pin-inputs{margin-bottom:8px}}
 @media(max-height:600px) and (orientation:landscape){.control-mode{display:flex;padding:2px}.control-mode button{font-size:8px;padding:3px 6px}.drive-follow-control{width:86px;height:86px}.drive-follow-switch{width:76px;height:76px;gap:3px}.drive-follow-switch strong{font-size:11px}.drive-follow-switch small{max-width:66px;font-size:6px}}
 @media(max-width:768px){.app-header{padding:0 10px}.brand span{display:none}.nav-tab{padding:5px 10px;font-size:12px}.nav-tab svg{display:none}.status-bar{gap:10px}.status-item span{display:none}.drawer{width:100%;border-left:none;border-top:1px solid var(--border)}}
-/* Fit all three controls inside their quadrant; short panels scroll from the top. */
 .quadrant-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-.quad{min-width:0}
-.drive-body{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.05fr) minmax(0,1.15fr);gap:clamp(5px,1vw,14px);align-items:center;justify-content:normal;overflow:auto;align-content:safe center}
-.drive-body>#joystick,.drive-body>#driveFollowControl{grid-column:1;grid-row:1;justify-self:center;width:min(100%,160px);height:auto;aspect-ratio:1}
-.drive-body>.relative-position-panel{grid-column:2;grid-row:1;width:100%;min-width:0;height:196px;padding:7px 5px}
-.drive-body>.drive-side{grid-column:3;grid-row:1;min-width:0;width:100%}
-.drive-follow-switch{width:85%;height:auto;aspect-ratio:1}
-.relative-position-head{gap:3px;flex-wrap:wrap;white-space:normal}
-.relative-sample-row{font-size:7px;flex-wrap:wrap;gap:0 3px}
-.motor-status-row{min-width:0}.motor-status-card{min-width:0}.motor-status-card header{overflow-wrap:anywhere}
-.tracking-method-head{flex-wrap:wrap;gap:2px}.tracking-method-switch{gap:3px}.tracking-method-btn{padding:5px 3px}
-@media(max-height:600px) and (orientation:landscape){
- .drive-body{align-items:start;align-content:start;padding:5px;gap:5px}
- .drive-body>#joystick,.drive-body>#driveFollowControl{width:min(100%,86px);align-self:start;margin-top:4px}
- .drive-body>.relative-position-panel{height:clamp(95px,calc(50dvh - 100px),150px);padding:5px 3px}
- .drive-side{gap:4px}.drive-follow-switch{width:90%}
- .relative-position-head span{font-size:8px}.relative-sample-row{font-size:6px}
- .relative-position-foot strong{font-size:7px}.relative-decision{font-size:6px}
-}
-@media(max-height:450px) and (orientation:landscape){.drive-side .drive-speed-readout{display:none}.drive-side{gap:3px}}
+.quad{min-width:0;min-height:0}
 /* Joystick motion belongs to control input, never page panning. */
-.drive-body{overflow-x:hidden;overflow-y:auto;overscroll-behavior-x:none}
 .joystick-wrap{touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:contain}
 .joystick-wrap *{pointer-events:none;-webkit-user-drag:none}
 .joystick-wrap .joystick-stick{transition:box-shadow var(--fast)}
@@ -501,36 +501,124 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 #relativeRadarDialog .uwb-path-metrics strong{display:block;color:var(--t1);font:600 12px/20px var(--fm)}
 #relativeRadarDialog .uwb-path-legend{display:flex;gap:15px;color:var(--t3);font-size:9px;margin-top:3px}
 .uwb-path-legend .smooth-key{color:var(--green)}.uwb-path-legend .route-key{color:#b293ff}
-@media(max-height:450px) and (orientation:landscape){
- .drive-body>.relative-position-panel{height:112px;min-height:112px;grid-template-rows:26px minmax(28px,1fr) 18px 12px 14px;row-gap:1px;padding:3px}
- .drive-body .uwb-quality-row,.drive-body .relative-decision{display:none}
- .drive-body .uwb-path-card{padding-top:0;border:0}
- .drive-body .uwb-path-card small{display:none}
-}
-
-/* Keep the radar a readable plot; diagnostic rows must not squeeze it to a thumbnail. */
-.drive-body>.relative-position-panel{height:auto;min-height:278px;padding:9px;align-self:start;grid-template-rows:28px auto 22px 15px 15px 28px auto;row-gap:3px}
-.drive-body .relative-position-plot{width:100%;height:auto;min-height:128px;aspect-ratio:12/11;margin:0}
-.drive-body .relative-position-plot svg{display:block;width:100%;height:100%}
-.drive-body .relative-position-head{grid-template-rows:13px 13px}
-.drive-body .relative-position-head>span{font-size:10px;line-height:13px}
-.drive-body .relative-sample-row[data-kind="trusted"]{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:8px;line-height:22px}
-.drive-body .relative-position-foot strong{font-size:8px;line-height:15px}
-.drive-body .uwb-quality-row{font-size:7px;line-height:15px}
-.drive-body .relative-decision{font-size:7px;line-height:11px;max-height:22px;white-space:normal;overflow:hidden}
-.drive-body .relative-grid text{font-size:10px}.drive-body .relative-axis-label{font-size:10px}.drive-body .relative-point-label{font-size:11px}
-@media(max-height:600px) and (orientation:landscape){
- .drive-body>.relative-position-panel{height:auto;min-height:244px;padding:6px;grid-template-rows:28px auto 18px 14px 14px 24px auto;row-gap:2px}
- .drive-body .relative-position-plot{min-height:112px}
- .drive-body .uwb-quality-row,.drive-body .relative-decision{display:flex}
-}
-#relativeRadarDialog .relative-position-plot{aspect-ratio:auto;height:100%;min-height:160px}
-
+.stereo-depth-readout{border-top:1px solid var(--border);padding-top:6px;color:var(--t2);font-size:10px}
+.stereo-depth-heading,.stereo-depth-values{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.stereo-depth-heading b,.stereo-depth-values strong{color:var(--t1)}
+.stereo-depth-values strong{font-family:var(--fm);font-variant-numeric:tabular-nums;white-space:nowrap}
+.stereo-depth-values>span,.stereo-depth-heading b,.stereo-depth-heading [data-depth-reference]{white-space:nowrap}
+.stereo-depth-heading [data-depth-reference]{color:var(--t1)}
+.stereo-depth-heading [data-depth-status]{min-width:0;overflow-wrap:anywhere}
+.stereo-depth-readout .stereo-depth-values{row-gap:3px}
+.stereo-depth-readout[data-stereo-depth="console"]{font-size:clamp(11px,1.1vw,13px);line-height:1.4}
+.stereo-depth-readout[data-stereo-depth="console"] [data-depth-status]{color:var(--t2)}
+.stereo-depth-values{margin-top:3px}
 </style>
 <link rel="stylesheet" href="css/experiment-console.css?v=6">
-<link rel="stylesheet" href="css/uwb-vision.css?v=20261201-vessel">
+<link rel="stylesheet" href="css/uwb-vision.css?v=20261217-search">
 <link rel="stylesheet" href="css/responsive-k26.css?v=20261201-follow">
 <link rel="stylesheet" href="css/console-refinements.css?v=20261130">
+<link rel="stylesheet" href="css/stereo-console.css?v=tracking-1215b">
+<link rel="stylesheet" href="css/tablet-console.css?v=20261209-ipad">
+<style>@media screen and (orientation:portrait) and (any-pointer:fine){.app-header,.control-toolbar{height:auto;flex-wrap:wrap;gap:6px}.landing-view{display:grid;grid-template-rows:minmax(150px,260px) auto;align-content:start;overflow-y:auto}.landing-panel{width:100%;max-width:none}.control-view{overflow-y:auto}#quadrantGrid{display:flex;flex:0 0 auto;flex-direction:column}}</style>
+<style>
+.control-toolbar{gap:8px;justify-content:flex-start;flex-wrap:wrap}
+.control-identity,.control-toolbar .control-mode{margin-right:auto}
+.control-toolbar .control-mode button{font:600 12px var(--ff);min-height:34px;padding:5px 14px;white-space:nowrap}
+@media(pointer:coarse){
+ .control-toolbar .control-mode button{min-height:44px}
+}
+@media(max-width:1000px){
+ .control-toolbar .control-mode button{padding-inline:9px}
+ .control-toolbar{gap:6px}
+ .control-toolbar .control-identity{flex:0 1 auto}
+ .control-identity small{display:none}
+ .control-toolbar .control-mode{flex:0 1 auto;min-width:0}
+}
+@media(max-width:640px){
+ .control-toolbar .control-mode{flex:1 1 auto}
+}
+@media(max-width:540px){
+ .control-toolbar .control-identity{flex:1 1 100px}
+ .control-toolbar .control-mode{order:1;flex:1 1 175px}
+}
+#stereoPoints{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(225px,1fr);gap:clamp(12px,2vw,28px);min-width:0;min-height:0;width:100%;max-width:1070px;margin-inline:auto;align-items:stretch}
+#stereoPoints [hidden]{display:none!important}
+.point-toggle{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 5px;border:0;background:transparent;color:var(--t2);font:500 12px var(--ff);cursor:pointer;white-space:nowrap}
+.point-toggle::before{content:"";display:block;width:30px;height:17px;border-radius:12px;background:radial-gradient(circle at 8.5px center,#fff 5.5px,transparent 6px),#506071}
+.point-toggle[aria-checked="true"]{color:var(--green,#45e1ad)}
+.point-toggle[aria-checked="true"]::before{background:radial-gradient(circle at 21.5px center,#081922 5.5px,transparent 6px),var(--green,#45e1ad)}
+.point-toggle:disabled{opacity:.65;cursor:default}
+.point-toggle:focus-visible{outline:2px solid var(--ice);outline-offset:1px;border-radius:6px}
+.quad-stereo .quad-header{padding-block:5px}
+@media(max-height:680px){.point-toggle{min-height:22px;padding-block:1px}}
+@container(max-width:320px){.quad-stereo .quad-header{padding-inline:6px}.quad-stereo .quad-header-left{gap:2px}.point-toggle{padding-inline:1px;font-size:11px}}
+#stereoPoints [data-slot="0"]{--point:#51c6fc}
+#stereoPoints [data-slot="1"]{--point:#45e1ad}
+#stereoPoints [data-slot="2"]{--point:#ffc372}
+.point-map{position:relative;min-width:0;min-height:154px;overflow:hidden;border:1px solid var(--border);border-radius:10px;color:#88b4cd;background-color:#09151f;background-image:radial-gradient(ellipse at center,#102938,transparent 77%)}
+.point-map svg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.point-map text{fill:currentColor;font:500 23px var(--ff)}
+.point-map .point-symbol{color:var(--point);fill:currentColor}
+.point-map .point-symbol text{stroke:#09151f;stroke-width:5;paint-order:stroke;fill:currentColor;font-weight:700}
+.point-map .point-symbol circle+circle{stroke:#fff;stroke-width:2}
+.point-map path[fill="var(--t1)"]{fill:#f3fafc;stroke:#09212d}
+.plot-scale{position:absolute;left:8px;bottom:6px;color:#87a7b7;font:10px var(--ff)}
+.point-data{min-width:0;align-self:center;color:var(--t1);font-size:12px}
+.point-cap,.point-link{display:flex;align-items:center;gap:6px}
+.point-cap{justify-content:space-between;margin-bottom:8px;font-size:14px}
+.point-link{font-size:11px;color:var(--t2)}
+.point-link:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.point-link[data-state="online"]{color:var(--green,#45e1ad)}
+.point-link[data-state="offline"]{color:var(--orange,#eabd74)}
+.point-data table{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+.point-data th,.point-data td{padding:clamp(6px,1vh,11px) 3px;white-space:nowrap;border-bottom:1px solid var(--border);text-align:right}
+.point-data th:first-child{text-align:left}
+.point-data thead th{font-size:11px;font-weight:500;color:var(--t2)}
+.point-data tbody th{font-weight:500}
+.point-data tbody i{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--point)}
+.point-data td{font:600 clamp(14px,1.25vw,19px) var(--fm,monospace);color:var(--t3)}
+.point-data [data-valid="yes"] td{color:var(--t1)}
+.point-guide{font-size:11px;line-height:1.55;margin-top:10px;color:var(--t2)}
+@container (max-width:710px){
+ #stereoPoints{grid-template-columns:minmax(0,1fr) minmax(195px,1.4fr);gap:10px}
+ .point-data{font-size:11px}.point-data thead th{font-size:10px}.point-cap{font-size:12px;margin:0}
+ .point-data th,.point-data td{padding:6px 1px}.point-guide{font-size:10px;margin-top:6px}
+ .point-map text{font-size:28px}
+}
+@container (max-width:430px){
+ #stereoPoints{display:flex;flex-direction:column;min-width:0;align-self:flex-start;gap:10px}
+ .point-data{width:100%}.point-map{height:clamp(180px,30vh,280px)}
+ .point-data th,.point-data td{padding:7px 3px}
+}
+@media(orientation:landscape) and (min-width:900px) and (min-height:580px){
+ .quad-stereo{container-type:size}
+}
+@container (min-width:431px) and (max-height:256px){
+ .stereo-console{grid-template-columns:minmax(0,1fr) minmax(136px,25%);padding:5px 8px;gap:8px}
+ #stereoPoints{grid-template-columns:minmax(0,1fr) minmax(192px,1.3fr);gap:8px}
+ .point-map{min-height:100px}
+ .point-cap{font-size:12px;margin:0}
+ .point-data{font-size:11px}
+ .point-data th,.point-data td{padding:3px 1px}
+ .point-data td{font-size:14px}
+ .point-guide{font-size:10px;line-height:1.25;margin-top:4px}
+ .quad-stereo .stereo-attitude{min-height:0;padding-left:6px;gap:3px}
+ .quad-stereo .stereo-attitude .attitude-orb{width:clamp(22px,100cqh - 190px,52px)}
+ .quad-stereo .stereo-attitude .imu-readouts{row-gap:3px}
+ .quad-stereo .stereo-attitude .imu-readout{line-height:1.15}
+ .quad-stereo .stereo-attitude .uwb-values{grid-template-columns:1fr;gap:0;line-height:1.1}
+ .quad-stereo .stereo-attitude .uwb-values strong{font-size:10px}
+ .quad-stereo .stereo-attitude .uwb-dial{flex-basis:31px}
+}
+@container (min-width:431px) and (max-height:205px){
+ .point-data th,.point-data td{padding:2px 1px}
+ .quad-stereo>.quad-header{min-height:30px;padding:4px 9px}
+ .point-guide{margin-top:2px;font-size:9px;line-height:1.2}
+ .quad-stereo .stereo-attitude .attitude-orb{display:none}
+ .quad-stereo .stereo-attitude .imu-readout strong{font-size:12px}
+ .quad-stereo .stereo-attitude .uwb-panel{padding-top:2px}
+}
+</style>
 </head>
 <body data-theme="dark" data-language="zh">
 <div class="orientation-gate">
@@ -591,6 +679,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
           </button>
           <button class="experiment-secondary" type="button" id="connectExperiments">仅查看日志</button>
           <div class="pairing-hint">选择设备后，首次连接需输入六位配对码</div>
+          
         </div>
       </div>
     </div>
@@ -607,12 +696,55 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
         <button class="disconnect-btn" id="disconnectButton" type="button">断开</button>
       </div>
       <div class="quadrant-grid" id="quadrantGrid">
-        <div class="quad quad-imu" data-area="imu">
+        <div class="quad quad-imu quad-stereo" data-area="imu">
           <div class="quad-header">
-            <div class="quad-header-left"><b>飞控姿态</b><small>PIXHAWK IMU</small></div>
+            <div class="quad-header-left"><b>双目定位</b>
+              <button id="manualStereoPoints" class="point-toggle" type="button" role="switch" aria-checked="false" aria-controls="stereoPoints" aria-label="临时查看船体坐标" disabled><span>临时查看</span></button>
+            </div>
             <button class="imu-calibrate-btn" id="imuCalibrate" type="button">IMU 校准</button>
           </div>
-          <div class="imu-body">
+          <div class="stereo-console">
+            <section id="stereoPoints" aria-label="船头坐标系中的双目目标点">
+              <div class="point-map">
+                <svg viewBox="-282 -289 564 570" role="img" aria-label="目标位置图，每格一米，上方为船头，右方为右舷">
+                  <defs>
+                    <pattern id="pointGrid" width="48" height="48" patternUnits="userSpaceOnUse">
+                      <path d="M48 0H0V48" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="1.5"/>
+                    </pattern>
+                  </defs>
+                  <rect x="-264" y="-264" width="528" height="528" fill="url(#pointGrid)"/>
+                  <g fill="none" stroke="currentColor">
+                    <circle r="240" opacity=".25"/><circle r="144" opacity=".22" stroke-dasharray="5 6"/>
+                    <path d="M-264 0H264M0 264V-264M-5 -257L0 -264L5 -257M257 -5L264 0L257 5" opacity=".7" stroke-width="2"/>
+                  </g>
+                  <g class="plot-label"><text x="12" y="-253">Y</text><text x="251" y="-11">X</text>
+                    <text x="-254" y="24">−5</text><text x="232" y="24">5</text>
+                    <text x="-24" y="-230">5</text><text x="-36" y="246">−5</text>
+                  </g>
+                  <path d="M0 -14 10 11 0 7 -10 11Z" fill="var(--t1)" stroke="var(--bg2)" stroke-width="2"/>
+                  <g class="point-symbol" data-slot="0" visibility="hidden"><circle r="21" opacity=".18"/><circle r="9"/><text x="-15" y="-14" text-anchor="end">01</text></g>
+                  <g class="point-symbol" data-slot="1" visibility="hidden"><circle r="21" opacity=".18"/><circle r="9"/><text x="0" y="36" text-anchor="middle">02</text></g>
+                  <g class="point-symbol" data-slot="2" visibility="hidden"><circle r="21" opacity=".18"/><circle r="9"/><text x="15" y="-14">03</text></g>
+                </svg>
+                <span class="plot-scale">1 格 = 1 m</span>
+              </div>
+              <div class="point-data">
+                <div class="point-cap"><b>目标坐标</b><span class="point-link" data-state="offline">等待连接</span></div>
+                <table aria-label="各路船体目标的横向与前向坐标，单位米">
+                  <thead><tr><th>双目</th><th>X 右向 (m)</th><th>Y 前向 (m)</th></tr></thead>
+                  <tbody>
+                    <tr data-slot="0"><th scope="row"><i></i>01 左侧</th><td>—</td><td>—</td></tr>
+                    <tr data-slot="1"><th scope="row"><i></i>02 主双目</th><td>—</td><td>—</td></tr>
+                    <tr data-slot="2"><th scope="row"><i></i>03 右侧</th><td>—</td><td>—</td></tr>
+                  </tbody>
+                </table>
+                <div class="point-guide">原点为主双目前端中心，上方为船头。<br>侧向安装角由照片估算，03 借用左侧标定。</div>
+              </div>
+              <div data-stereo-depth="console" hidden></div>
+            </section>
+
+            <section class="imu-body stereo-attitude" aria-label="飞控姿态">
+            <div class="stereo-attitude-title"><b>飞控姿态</b><small>PIXHAWK</small></div>
             <div class="attitude-orb" id="attitudeOrb">
               <div class="attitude-sky"></div><div class="attitude-water"></div>
               <i class="horizon-line"></i><i class="pitch-line pitch-up"></i><i class="pitch-line pitch-down"></i>
@@ -622,13 +754,14 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
               <div class="imu-readout"><span>横滚 ROLL</span><strong id="rollValue">+1.2°</strong></div>
               <div class="imu-readout"><span>俯仰 PITCH</span><strong id="pitchValue">−0.6°</strong></div>
               <div class="imu-readout"><span>航向 YAW</span><strong id="yawValue">184°</strong></div>
-              <div class="imu-readout success"><span>校准状态</span><strong id="imuState">良好</strong></div>
+              <div class="imu-readout success"><span>校准状态</span><strong id="imuState">未连接</strong></div>
               <div class="uwb-panel" id="uwbPanel" data-state="offline">
                 <div class="uwb-dial" aria-label="UWB 信标相对方位"><b>UWB</b><i class="uwb-dot" id="uwbDot"></i></div>
                 <div class="uwb-values"><span id="uwbDistanceLabel">距离</span><strong id="uwbDistance">-- m</strong><span>方位 / 俯仰</span><strong id="uwbAngles">--° / --°</strong></div>
               </div>
             </div>
             <div class="module-offline" id="imuOffline" hidden><strong>IMU 未连接</strong><span>等待 Pixhawk 遥测</span></div>
+            </section>
           </div>
         </div>
         <div class="quad quad-video" data-area="video">
@@ -640,7 +773,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
             <div class="video-overlay">
               <div class="video-topline">
                 <span class="live-badge is-offline" id="videoLinkState" aria-live="polite"><i></i><b id="videoTransportBadge">未连接</b></span>
-                <span class="video-specs">1080P · 30FPS</span>
+                <span class="video-specs" id="liveVideoSpecs"></span>
                 <span id="recordTimer" class="record-timer" hidden><i></i>REC 00:00</span>
               </div>
               <div class="tracking-reticle" id="trackingReticle" hidden><span id="trackingLabel" data-i18n-dynamic>SWIMMER</span></div>
@@ -655,25 +788,25 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
               <span id="gimbalFaultMessage">检测到云台电机异常，所有云台功能已停止</span>
               <div class="fault-actions"><button type="button" id="repairGimbal" class="repair-btn">云台修复</button><button type="button" id="openReport">查看诊断报告</button></div>
             </div>
-            <div class="video-toolbar">
-              <span class="fusion-camera-label" hidden>自主跟随 · 泳者视觉</span>
-              <span class="cinema-camera-mode" id="cinemaCameraMode">视觉关闭 · UWB 指向</span>
-              <div class="gimbal-modes" role="group" aria-label="云台跟踪模式">
-                <button class="gimbal-mode-btn active" type="button" data-gimbal-mode="click">点击居中</button>
-                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="face">人脸跟踪</button>
-                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swimmer">泳者跟踪</button>
-                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swim_cap"><span>泳帽跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
-                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="vessel"><span>船体跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
-                <button class="gimbal-mode-btn" type="button" data-gimbal-mode="beacon">UWB 信标</button>
-              </div>
-              <div class="gimbal-actions">
-                <button class="gimbal-action-btn" type="button" data-gimbal-action="home" title="云台回中"><svg viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9h-6v-6h-4v6H4z"/></svg></button>
-                <button class="gimbal-action-btn" type="button" data-gimbal-action="stop" title="停止云台"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
-                <button class="gimbal-action-btn record-btn" id="recordButton" type="button" data-gimbal-action="record" title="录像"><i></i><span class="cinema-record-label" aria-hidden="true">录像</span></button>
-                <button class="gimbal-action-btn osd-btn active" id="gimbalOsd" type="button" aria-pressed="true" title="OSD">OSD</button>
-                <button class="gimbal-action-btn refresh-stream-btn" type="button" id="refreshGimbalVideo" title="只刷新云台画面" aria-label="只刷新云台画面"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M4 18v-5h5"/><path d="M18.5 9a7 7 0 0 0-11.8-2.4L4 9"/><path d="M5.5 15a7 7 0 0 0 11.8 2.4L20 15"/></svg><span>刷新</span></button>
-                <button class="gimbal-action-btn beacon-calibration-btn" type="button" id="gimbalBeaconCalibration" title="UWB与云台多点校准" hidden>多点校准</button>
-              </div>
+          </div>
+          <div class="video-toolbar">
+            <span class="fusion-camera-label" hidden>自主跟随 · 泳者视觉</span>
+            <span class="cinema-camera-mode" id="cinemaCameraMode">视觉关闭 · UWB 指向</span>
+            <div class="gimbal-modes" role="group" aria-label="云台跟踪模式">
+              <button class="gimbal-mode-btn active" type="button" data-gimbal-mode="click">点击居中</button>
+              <button class="gimbal-mode-btn" type="button" data-gimbal-mode="face">人脸跟踪</button>
+              <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swimmer">泳者跟踪</button>
+              <button class="gimbal-mode-btn" type="button" data-gimbal-mode="swim_cap"><span>泳帽跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
+              <button class="gimbal-mode-btn" type="button" data-gimbal-mode="vessel"><span>船体跟踪</span><small class="model-pending-label" hidden>模型待接入</small></button>
+              <button class="gimbal-mode-btn" type="button" data-gimbal-mode="beacon">UWB 信标</button>
+            </div>
+            <div class="gimbal-actions">
+              <button class="gimbal-action-btn" type="button" data-gimbal-action="home" title="云台回中"><svg viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9h-6v-6h-4v6H4z"/></svg></button>
+              <button class="gimbal-action-btn" type="button" data-gimbal-action="stop" title="停止云台"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+              <button class="gimbal-action-btn record-btn" id="recordButton" type="button" data-gimbal-action="record" title="录像"><i></i><span class="cinema-record-label" aria-hidden="true">录像</span></button>
+              <button class="gimbal-action-btn osd-btn active" id="gimbalOsd" type="button" aria-pressed="true" title="OSD">OSD</button>
+              <button class="gimbal-action-btn refresh-stream-btn" type="button" id="refreshGimbalVideo" title="只刷新云台画面" aria-label="只刷新云台画面"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5"/><path d="M4 18v-5h5"/><path d="M18.5 9a7 7 0 0 0-11.8-2.4L4 9"/><path d="M5.5 15a7 7 0 0 0 11.8 2.4L20 15"/></svg><span>刷新</span></button>
+              <button class="gimbal-action-btn beacon-calibration-btn" type="button" id="gimbalBeaconCalibration" title="UWB与云台多点校准" hidden>多点校准</button>
             </div>
           </div>
         </div>
@@ -734,17 +867,21 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
             </div>
             <div class="drive-side">
               <div class="tracking-method-control" id="trackingMethodControl" hidden>
-                <div class="tracking-method-head"><span>跟随位置</span><b>相对目标前进方向</b></div>
-                <div class="tracking-method-switch" style="grid-template-columns:repeat(3,minmax(0,1fr))" role="radiogroup" aria-label="跟随位置">
-                  <button class="tracking-method-btn active" type="button" data-follow-mode="rear" role="radio" aria-checked="true"><strong>后方</strong></button>
-                  <button class="tracking-method-btn" type="button" data-follow-mode="left" role="radio" aria-checked="false"><strong>左侧</strong></button>
-                  <button class="tracking-method-btn" type="button" data-follow-mode="right" role="radio" aria-checked="false"><strong>右侧</strong></button>
+                <div class="tracking-method-head"><span>跟随模式</span></div>
+                <div class="tracking-method-switch" role="radiogroup" aria-label="跟随模式">
+                  <button class="tracking-method-btn active" type="button" data-follow-profile="rear" role="radio" aria-checked="true"><strong>后向跟随</strong><small>REAR FOLLOW</small></button>
+                  <button class="tracking-method-btn" type="button" data-follow-profile="side" role="radio" aria-checked="false"><strong>侧向跟随</strong><small>AUTO SIDE</small></button>
                 </div>
-                <label class="tracking-method-head" for="sideFollowDistance"><span>侧向间距 / 米</span><input id="sideFollowDistance" type="number" min="0.5" max="20" step="0.1" value="2" style="width:64px;padding:4px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--t2)"></label>
-                <div class="tracking-method-head"><span>跟踪控制方法</span><b id="trackingMethodState">TRADITIONAL</b></div>
-                <div class="tracking-method-switch" role="radiogroup" aria-label="跟踪控制方法">
-                  <button class="tracking-method-btn active" type="button" data-tracking-method="traditional" role="radio" aria-checked="true"><strong>传统控制</strong><small>TRADITIONAL</small></button>
-                  <button class="tracking-method-btn" type="button" data-tracking-method="neural" role="radio" aria-checked="false"><strong>神经网络</strong><small>SMARTUSV PPO</small></button>
+                <div id="sideFollowOptions" class="tracking-method-control" hidden>
+                  <div class="tracking-method-head"><span>自动选侧</span><b id="sideFollowReference"></b></div>
+                  <div class="side-follow-hint" id="sideFollowHint" aria-live="polite">启动后自动选择左右侧</div>
+                <div class="follow-bearing-feedback" aria-label="目标方位角反馈" aria-live="off">
+                  <span>期望角<strong id="followBearingReference">0°</strong></span>
+                  <span>当前角<strong id="followBearingCurrent">--</strong></span>
+                  <span>角度偏差<strong id="followBearingError">--</strong></span>
+                </div>
+                <div class="side-angle-status" id="consumedStereoFrame" hidden></div>
+                <div class="side-angle-status" id="sideFollowAngleStatus">等待有效角度</div>
                 </div>
               </div>
               <div class="arm-control">
@@ -815,16 +952,19 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
         <button class="media-segment" type="button" data-media-filter="today">今天</button>
         <button class="media-segment" type="button" data-media-filter="downloaded">已下载</button>
       </div>
-      <span class="media-count">3 个项目</span>
+      <div class="media-toolbar-actions">
+        <span class="media-count" aria-live="polite">3 个项目</span>
+        <button class="media-segment" id="refreshRecordings" type="button" hidden>刷新</button>
+      </div>
     </div>
     <section id="experimentPlayback" class="experiment-playback" aria-label="录像与实验对时" hidden></section>
     <div class="media-grid">
       <article class="media-card featured" data-recording="20260709_161929_h264.mp4" data-recorded-at="2026-07-09T16:19:00" data-media-url="assets/manta-app/gimbal-demo.mp4" data-today="false" data-downloaded="false">
         <div class="media-thumb">
-          <video src="assets/manta-app/gimbal-demo.mp4" muted playsinline preload="metadata"></video>
+          <video id="recordingsVideo" muted playsinline preload="none" hidden></video>
           <span class="media-duration">02:47</span><span class="media-quality">1080P</span>
           <button class="media-play-btn" type="button" aria-label="播放录像"><svg viewBox="0 0 24 24"><path d="m9 7 8 5-8 5z"/></svg></button>
-          <div class="media-player-bar">
+          <div class="media-player-bar" id="recordingsControls" hidden>
             <button type="button" id="mediaPlayPause" aria-label="播放录像" data-state="paused">
               <svg viewBox="0 0 24 24" class="media-icon-play"><path d="m9 7 8 5-8 5z"/></svg>
               <svg viewBox="0 0 24 24" class="media-icon-pause" hidden><path d="M8 6v12M16 6v12"/></svg>
@@ -860,7 +1000,22 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
           <div class="media-info-right"><b>76 MB</b><button class="media-download-btn" type="button">下载</button></div>
         </div>
       </article>
+      <p class="media-empty" id="mediaEmptyState" role="status" hidden></p>
     </div>
+    <div id="mediaPlayerParking" hidden></div>
+    <template id="liveRecordingCard">
+      <article class="media-card" data-live-recording data-i18n-dynamic>
+        <div class="media-thumb">
+          <img class="media-thumbnail" alt="" decoding="async" loading="lazy" hidden>
+          <span class="media-duration" hidden></span>
+          <button class="media-play-btn" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 7 8 5-8 5z"/></svg></button>
+        </div>
+        <div class="media-info">
+          <div class="media-info-left"><strong></strong><small><time></time> · <span class="media-size"></span></small></div>
+          <a class="media-download-btn" download></a>
+        </div>
+      </article>
+    </template>
   </section>
 </main>
 <!-- Tool Drawer -->
@@ -1023,11 +1178,13 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 </div>
 <!-- Toast -->
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="/socket.io/socket.io.js"></script>
+<script id="mantaConnectionSocket" src="/socket.io/socket.io.js"></script>
 <script src="js/mediamtx-webrtc-reader.js?v=1.19.2"></script>
+<script src="js/gimbal-mjpeg-preview.js?v=1"></script>
 <script src="js/offline-satellite-map.js?v=20260825v3"></script>
-<script src="js/experiment-api.js?v=1"></script>
-<script src="js/manta-app-transport.js?v=20261118-experiments"></script>
+<script src="js/experiment-api.js?v=20261216-side"></script>
+<script src="js/imu-calibration.js?v=20261216-imu-arm1"></script>
+<script id="mantaConnectionTransport" src="js/manta-app-transport.js?v=20261216-imu-arm1"></script>
 <script src="js/uwb-display-smoother.js?v=20261031radar2"></script>
 <script src="js/uwb-raw-display.js?v=20261029coherent1"></script>
 <script src="js/uwb-radar-geometry.js?v=20261031distance1"></script>
@@ -1042,10 +1199,12 @@ var isLocalPreview=location.protocol==="file:"||/^(4173|4175)$/.test(location.po
 var autoConnectMockPreview=isLocalPreview&&new URLSearchParams(location.search).get("demo")==="1";
 var state={view:"device",connected:false,boardOnline:false,pixhawkOnline:false,imuOnline:false,motorsOnline:false,motorLinks:{left:{online:false,outputOnline:false,status:"offline"},right:{online:false,outputOnline:false,status:"offline"}},gimbalOnline:false,gimbalOutputAvailable:false,gimbalLinkStatus:"offline",controlLink:false,connection:"idle",transportMode:isLocalPreview?"mock":"live",layout:"standard",language:"zh",theme:"dark",driveMode:"manual",armed:false,flightMode:"MANUAL",latency:18,speed:0,temperature:46,attitude:{roll:1.2,pitch:-0.6,yaw:184},uwb:{online:false,fresh:false,distanceM:null,azimuthDeg:null,elevationDeg:null},ekf:{healthy:false,updatedAt:null},uwbFollow:{active:false,status:"idle",reason:"not_started",trackingMethod:"traditional",desiredSpeedMps:0},vector:{x:0,y:0},recording:false,recordingSince:0,videoLost:false,gimbalFault:false,emergency:false,downloading:false,logFilter:"all",osdEnabled:true,gimbalMode:"click",trackingActive:false,trackMode:"face",runningTrackMode:"face",trackStatus:{locked:false,status:"idle",message:"idle"},trackTarget:null,clickMarker:null,gps:{satellites:0,hdop:null,fixType:0,estimated:true},discoveredDevices:[],selectedDevice:null,calibrating:false,calibrationStarted:false,calibrationStepCode:null,calibrationStatus:"intro",calibrationConfirmed:0,calibrationProgress:0,calibrationResult:null,calibrationResultMessage:""};
 var logEntries=[];
+var followPositionBusy=false;
 var seenAlertLogKeys={};
 var recordingBusy=false,recordingRevision=-1,recordingInstance=null,boardShutdownBusy=false;
 var toastTimer,recordTimerHandle,downloadTimer,telemetryTimer,mediaSeeking=false,mediaFilter="all";
-var transport=null,liveRecordings=[],gimbalModeBusy=false,gimbalTrackModes=null,beaconCalibration=null,beaconCalibrationBusy=false,gimbalWebrtcReader=null,gimbalWebrtcFallbackTimer=null,gimbalMjpegRetryTimer=null,gimbalWebrtcFallbackLogged=false,gimbalStreamGeneration=0,gimbalVideoStatus="offline",gimbalVideoTransport="";
+var liveRecordingsRequest=null,liveRecordingsError=false;
+var transport=null,gimbalModeBusy=false,gimbalTrackModes=null,beaconCalibration=null,beaconCalibrationBusy=false,gimbalMjpegPreview=null,gimbalWebrtcReader=null,gimbalWebrtcFallbackTimer=null,gimbalMjpegRetryTimer=null,gimbalWebrtcFallbackLogged=false,gimbalStreamGeneration=0,gimbalPreviewPath=null,gimbalFrameCallback=null,gimbalLastFrameCount=0,gimbalMjpegWatchdog=null,gimbalVideoStatus="offline",gimbalVideoTransport="";
 var offlineMap=null,mapInitStarted=false,mapProvider="offline-satellite",mapSourceLabel="板载深圳离线卫星图 · GPS：Pixhawk",mapSourceLabelEn="Offline Shenzhen satellite · GPS: Pixhawk",lastGpsSourceTimestamp=0,lastGpsReceivedAt=0;
 
 // Telemetry may arrive at 100 Hz; paint the latest state at most 20 Hz.
@@ -1067,6 +1226,38 @@ function scheduleTelemetryPaint(hardware,follow){
 
 function pageCanControl(){return state.transportMode!=="live"||Boolean(transport&&transport.canControl);}
 
+var connectionScriptLoads={};
+function recoverConnectionScript(id,ready){
+  if(ready())return Promise.resolve();
+  if(connectionScriptLoads[id])return connectionScriptLoads[id];
+  var original=document.getElementById(id);
+  var error=function(){return new Error(localize("通信脚本加载失败，请检查连接后重试","Communication script failed to load. Check the connection and retry."));};
+  if(!original)return Promise.reject(error());
+  connectionScriptLoads[id]=new Promise(function(resolve,reject){
+    var script=document.createElement("script"),url=new URL(original.src);
+    url.searchParams.set("_mantaRetry",Date.now());
+    script.src=url.href;
+    function finish(){
+      clearTimeout(timeout);
+      script.onload=script.onerror=null;
+      script.remove();
+      if(ready())resolve();
+      else reject(error());
+    }
+    var timeout=setTimeout(finish,6000);
+    script.onload=script.onerror=finish;
+    document.head.appendChild(script);
+  }).finally(function(){delete connectionScriptLoads[id];});
+  return connectionScriptLoads[id];
+}
+function connectionTransport(realtime){
+  return recoverConnectionScript("mantaConnectionTransport",function(){return typeof window.MantaAppTransport?.create==="function";})
+    .then(function(){
+      if(realtime&&state.transportMode==="live")return recoverConnectionScript("mantaConnectionSocket",function(){return typeof window.io==="function";});
+    })
+    .then(ensureTransport);
+}
+
 function ensureTransport(){
   if(transport&&transport.mode===state.transportMode)return transport;
   if(transport)transport.disconnect().catch(function(){});
@@ -1076,8 +1267,10 @@ function ensureTransport(){
   window.MantaExperimentPanel?.bind(transport);
   transport.on("telemetry",function(payload){
     payload=payload||{};
+    if(payload.imuCalibration)imuWizard.receive(payload.imuCalibration);
+    if(payload.armed)state.armFailure="";
     if(Number.isFinite(Number(payload.latency)))state.latency=Number(payload.latency);
-    if(Number.isFinite(Number(payload.speed)))state.speed=Number(payload.speed);
+    if(Object.prototype.hasOwnProperty.call(payload,"speed"))state.speed=typeof payload.speed==="number"&&Number.isFinite(payload.speed)?payload.speed:null;
     if(Number.isFinite(Number(payload.temperature)))state.temperature=Number(payload.temperature);
     if(payload.attitude)state.attitude=payload.attitude;
     if(payload.gps)state.gps=payload.gps;
@@ -1089,17 +1282,17 @@ function ensureTransport(){
     scheduleTelemetryPaint(false,false);
   });
   transport.on("connection",function(payload){
-    if(payload&&payload.degraded){state.boardOnline=false;state.connection="degraded";state.controlLink=false;state.speed=0;if(window.resetMantaJoystick)window.resetMantaJoystick();}
+    if(payload&&payload.degraded){state.boardOnline=false;state.connection="degraded";state.controlLink=false;state.speed=state.transportMode==="live"?null:0;if(window.resetMantaJoystick)window.resetMantaJoystick();}
     else if(payload&&payload.connected){state.boardOnline=true;state.connection=state.pixhawkOnline?"connected":"offline";state.controlLink=state.pixhawkOnline&&pageCanControl();}
     renderConnection();renderTelemetry();renderHardwareStatus();
   });
   transport.on("log",function(entry){addLog(entry||{})});
   transport.on("authenticationRequired",handleAuthenticationRequired);
   transport.on("emergency",function(payload){
-    if(!payload||payload.active!==false){state.emergency=true;state.connection="emergency";state.speed=0;if(window.resetMantaJoystick)window.resetMantaJoystick();renderConnection();renderTelemetry();}
+    if(!payload||payload.active!==false){state.emergency=true;state.connection="emergency";state.speed=state.transportMode==="live"?null:0;if(window.resetMantaJoystick)window.resetMantaJoystick();renderConnection();renderTelemetry();}
   });
   transport.on("armed",function(payload){
-    state.armed=Boolean(payload&&payload.armed);if(!state.armed){state.speed=0;if(window.resetMantaJoystick)window.resetMantaJoystick();}renderConnection();renderTelemetry();
+    state.armed=Boolean(payload&&payload.armed);if(!state.armed){state.speed=state.transportMode==="live"?null:0;if(window.resetMantaJoystick)window.resetMantaJoystick();}renderConnection();renderTelemetry();
   });
   transport.on("hardwareStatus",function(payload){
     payload=payload||{};["boardOnline","pixhawkOnline","imuOnline","motorsOnline","gimbalOnline","gimbalOutputAvailable"].forEach(function(key){if(Object.prototype.hasOwnProperty.call(payload,key))state[key]=Boolean(payload[key])});
@@ -1121,7 +1314,7 @@ function ensureTransport(){
   });
   transport.on("gimbalTrackStatus",function(payload){
     if(!payload||state.gimbalMode==="click")return;
-    state.trackStatus=payload;if(payload.mode){state.runningTrackMode=payload.mode==="beacon"?"beacon":payload.mode==="swimmer"?"swimmer":"face";if(state.trackingActive){state.trackMode=state.runningTrackMode;state.gimbalMode=state.runningTrackMode}}if(!payload.locked)state.trackTarget=null;renderTrackingMode();
+    state.trackStatus=payload;if(["beacon","swimmer","swim_cap","vessel","face"].includes(payload.mode)){state.runningTrackMode=payload.mode;if(state.trackingActive){state.trackMode=state.runningTrackMode;state.gimbalMode=state.runningTrackMode}}if(!payload.locked)state.trackTarget=null;renderTrackingMode();
   });
   transport.on("uwbPath",function(payload){state.uwbPath=payload;scheduleTelemetryPaint(false,false)});
   transport.on("uwbFollow",function(payload){state.uwbFollow=payload||state.uwbFollow;scheduleTelemetryPaint(false,true)});
@@ -1129,6 +1322,11 @@ function ensureTransport(){
 }
 
 var STATIC_EN={
+"跟随模式":"Follow mode","后向跟随":"Rear follow","侧向跟随":"Side follow","自动选侧":"Auto side",
+"跟随位置":"Follow position","目标相对船头 · 右正左负":"Bearing from bow · right positive",
+"间距 / 米":"Distance / m","目标角 / °":"Target / °","允许 ± / °":"Tolerance ± / °",
+"期望角":"Desired","当前角":"Measured","角度偏差":"Error","左侧":"Left side","右侧":"Right side","后方":"Rear",
+
 "请旋转设备":"Rotate your device","Manta 仅提供横屏控制体验":"Manta is designed for landscape control",
 "连接":"LINK","延迟":"LATENCY","速度":"SPEED","飞控温度":"FCU TEMP","未连接":"Offline",
 "工具":"Tools","演示":"Demo","已开启":"Enabled","第1位":"Digit 1","第2位":"Digit 2","第3位":"Digit 3","第4位":"Digit 4","第5位":"Digit 5","第6位":"Digit 6",
@@ -1439,7 +1637,7 @@ function renderTrackingMode(){
 
 function uwbFollowIsStarting(){
   var status=String(state.uwbFollow&&state.uwbFollow.status||"");
-  return status==="disarming"||status==="switching_mode"||status==="arming"||status==="confirming_signal";
+  return Boolean(state.followStartPending)||status==="disarming"||status==="switching_mode"||status==="arming"||status==="confirming_signal";
 }
 
 function uwbFollowIsRequested(){
@@ -1448,11 +1646,18 @@ function uwbFollowIsRequested(){
 }
 function joystickAvailabilityHint(){
   if(!state.connected)return localize("连接 Manta 后可武装","Connect to Manta to arm propulsion");
+  if(state.transportMode==="live"&&state.pixhawkOnline&&!pageCanControl())return localize("只读 · 获取控制后可驾驶","Read only · Take control to drive");
   if(!state.controlLink)return localize("等待控制链路","Waiting for the control link");
   if(state.calibrating)return localize("校准结束后可武装","Arm after calibration finishes");
   if(state.driveModeSwitching)return localize("正在切换驾驶模式","Switching drive mode");
   if(state.disarmPending||state.emergency)return localize("推进已停止","Propulsion stopped");
   return state.armed?localize("拖动摇杆，松开即停止","Drag to steer; release to stop"):localize("先滑动武装，再拖动摇杆","Slide to arm, then drag the joystick");
+}
+
+function uwbFollowStartAcknowledged(){
+  var follow=state.uwbFollow||{};
+  return Boolean(follow.active||follow.followRequested||follow.autoResumePending)
+    ||["disarming","switching_mode","arming","confirming_signal"].includes(String(follow.status||""));
 }
 
 function renderDriveMode(){
@@ -1514,37 +1719,89 @@ function setDriveMode(mode,viewOnly){
   renderMode();
 }
 
+// Included in the main controller so both layouts share one start/stop handler.
+function followSelectionBlocker(){
+  if(!state.connected)return localize("等待设备连接","Waiting for device");
+  if(!pageCanControl())return localize("只读 · 请先获取控制权","Read only · Take control first");
+  if(!state.controlLink)return localize("等待控制链路","Waiting for control link");
+  if(state.driveModeSwitching)return localize("正在切换驾驶模式","Switching drive mode");
+  if(state.disarmPending||state.emergency)return localize("推进已停止","Propulsion stopped");
+  if(state.calibrating)return localize("正在校准","Calibrating");
+  var fusion=globalThis.MantaFollowFusion;
+  if(!fusion?.selectionBlocker)return localize("等待定位服务","Waiting for positioning");
+  return fusion.selectionBlocker();
+}
+
 function renderUwbFollow(){
   var follow=state.uwbFollow||{},button=$("#driveFollowSwitch"),label=$("#driveFollowSwitchLabel"),status=$("#driveFollowSwitchStatus");
   if(!button||!label||!status)return;
   var busy=uwbFollowIsStarting(),searching=Boolean(follow.autoResumePending)&&!busy,requested=uwbFollowIsRequested();
-  var trackingMethod=String(follow.trackingMethod||"traditional").toLowerCase()==="neural"?"neural":"traditional";
-  var followMode=["left","right"].indexOf(follow.followMode)>=0?follow.followMode:"rear";
-  $$("[data-follow-mode]").forEach(function(modeButton){
-    modeButton.classList.toggle("active",modeButton.dataset.followMode===followMode);
-    modeButton.setAttribute("aria-checked",String(modeButton.dataset.followMode===followMode));
-    modeButton.disabled=requested||!state.connected||!state.controlLink||!pageCanControl();
+  var sample=follow.consumedObservation,frameLine=$("#consumedStereoFrame");
+  frameLine.hidden=!(state.connected&&follow.active&&sample?.source==="stereo");
+  frameLine.textContent=frameLine.hidden?"":localize("控制器输入帧 ","Controller input frame ")+sample.frame_id+" · "+sample.distanceM.toFixed(2)+" m · "+signedAngle(sample.bearingRightDeg,1)+localize("（向右为正）"," (right positive)");
+  var sideSelected=["side","left","right"].includes(follow.followMode);
+  var reportedSide=follow.effectiveSide||follow.sideFormation?.effectiveSide;
+  var sideAngle=Number(follow.sideAngleDeg)||90,tolerance=Number(follow.sideAngleToleranceDeg)||30;
+  var desiredBearing=sideSelected?null:0;
+  if(sideSelected&&state.connected&&state.connection!=="degraded"){
+    if(Number.isFinite(follow.desiredBearingDeg)&&follow.desiredBearingDeg!==0)desiredBearing=follow.desiredBearingDeg;
+    else if(reportedSide==="left"||reportedSide==="right")desiredBearing=reportedSide==="left"?sideAngle:-sideAngle;
+  }
+  var effectiveSide=desiredBearing>0?"left":desiredBearing<0?"right":null;
+  var optionsDisabled=followPositionBusy||requested||Boolean(state.disarmPending)||!state.connected||!state.controlLink||!pageCanControl();
+  $("#sideFollowOptions").hidden=!sideSelected;
+  $$("[data-follow-profile]").forEach(function(modeButton){
+    var selected=modeButton.dataset.followProfile==="side"?sideSelected:!sideSelected&&follow.trackingMethod!=="neural";
+    modeButton.classList.toggle("active",selected);
+    modeButton.setAttribute("aria-checked",String(selected));
+    modeButton.disabled=optionsDisabled;
   });
-  var distanceInput=$("#sideFollowDistance");
-  if(distanceInput){distanceInput.disabled=requested||!state.connected||!state.controlLink||!pageCanControl();if(document.activeElement!==distanceInput)distanceInput.value=Number(follow.sideDistanceM)||2;}
-  $$("[data-tracking-method]").forEach(function(methodButton){
-    var selected=methodButton.dataset.trackingMethod===trackingMethod;
-    methodButton.classList.toggle("active",selected);
-    methodButton.setAttribute("aria-checked",String(selected));
-    methodButton.disabled=requested||!state.connected||!state.controlLink||(followMode!=="rear"&&methodButton.dataset.trackingMethod==="neural");
-  });
-  $("#trackingMethodState").textContent=trackingMethod==="neural"?"SMARTUSV PPO":"TRADITIONAL";
+  var measuredBearing=state.connected&&(!state.uwb||state.uwb.fresh!==false)&&typeof follow.bearingDeg==="number"&&Number.isFinite(follow.bearingDeg)?follow.bearingDeg:null;
+  var angleError=measuredBearing===null||desiredBearing===null?null:((measuredBearing-desiredBearing+180)%360+360)%360-180;
+  function signedAngle(value,digits){return value===null?"--":(value>0?"+":"")+value.toFixed(digits)+"°";}
+  $("#followBearingReference").textContent=signedAngle(desiredBearing,0);
+  $("#followBearingCurrent").textContent=signedAngle(measuredBearing,1);
+  $("#followBearingError").textContent=signedAngle(angleError,1);
+  var within=angleError!==null&&Math.abs(angleError)<=tolerance,angleStatus=$("#sideFollowAngleStatus");
+  var correcting=follow.active&&!follow.pausePropulsion&&follow.status==="tracking";
+  angleStatus.textContent=angleError===null?localize("等待有效角度","Waiting for valid bearing"):!sideSelected?localize("目标保持船头前方","Target ahead of the bow"):within?localize("角度在允许范围内","Bearing within tolerance"):correcting?localize("角度超出范围 · 正在纠偏","Bearing outside tolerance · correcting"):localize("角度超出允许范围","Bearing outside tolerance");
+  angleStatus.setAttribute("data-state",angleError===null?"waiting":within?"within":"correcting");
+  $("#sideFollowReference").textContent=(Number.isFinite(follow.sideDistanceM)?follow.sideDistanceM+" m · ":"")+sideAngle+"° ± "+tolerance+"°";
+  var hint=!state.connected||state.connection==="degraded"?localize("等待连接","Waiting for connection"):
+    effectiveSide==="left"?localize("跟随侧为左侧 · 目标应在右舷","Following on left · target to starboard"):
+    effectiveSide==="right"?localize("跟随侧为右侧 · 目标应在左舷","Following on right · target to port"):
+    requested?localize("确认目标运动后自动选侧","Waiting for target motion to choose a side"):
+    localize("启动后自动选择左右侧","Side selected automatically after start");
+  if($("#sideFollowHint").textContent!==hint)$("#sideFollowHint").textContent=hint;
   button.classList.toggle("active",requested);
   button.classList.toggle("busy",busy);
-  var perceptionBlocker=globalThis.MantaFollowFusion?.startBlocked?.();
-  button.disabled=Boolean(state.disarmPending)||!pageCanControl()||state.driveMode!=="auto"||(!requested&&(!state.connected||!state.controlLink||Boolean(perceptionBlocker)));
-  label.textContent=follow.active?localize("停止跟随","Stop follow"):searching?localize("停止搜索","Stop search"):busy?localize("取消启动","Cancel start"):localize("启动跟随","Start follow");
+  var perception=globalThis.MantaFollowFusion;
+  var stableVessel=Boolean(perception?.stableVesselStart?.());
+  var continuous=perception?.startOptions?.();
+  button.classList.toggle("stereo-follow-stable-start",Boolean(stableVessel||continuous||follow.continuousFollow));
+  var acquiring=follow.continuousFollow&&follow.status==="searching_target";
+  var perceptionBlocker=continuous||stableVessel?null:perception?.startBlocked?.();
+  var selectionBlocker=followSelectionBlocker();
+  var blocked=(!requested&&Boolean(selectionBlocker))||followPositionBusy||Boolean(state.disarmPending)||(state.followStartPending&&!uwbFollowStartAcknowledged())||!pageCanControl()||state.driveMode!=="auto"||(!requested&&(!state.connected||!state.controlLink||Boolean(perceptionBlocker)));
+  if(button.disabled!==blocked)button.disabled=blocked;
+  var labelText=acquiring?localize("停止跟随","Stop follow"):(follow.active||(requested&&!searching&&!busy))?localize("停止跟随","Stop follow"):searching?localize("停止搜索","Stop search"):busy?localize("取消启动","Cancel start"):localize("启动跟随","Start follow");
+  if(label.textContent!==labelText)label.textContent=labelText;
   var labels={awaiting_signal:localize("搜索 UWB","Searching for UWB"),awaiting_trusted_uwb:localize("搜索 UWB","Searching for UWB"),auto_resume_ready:localize("UWB 已找到，准备跟随","UWB acquired; preparing to follow"),confirming_recovered_uwb:localize("确认连续有效 UWB","Confirming valid UWB samples"),auto_resume_recovering:localize("定位恢复中","Recovering target"),acro_velocity_unavailable:localize("等待有效航速数据","Waiting for valid velocity"),acro_parameters_not_ready:localize("等待ACRO控制参数","Waiting for ACRO parameters"),imu_stale:localize("航向数据过期，已退出","Stale heading; stopped"),prediction_clock_reset:localize("时钟变化，已退出","Clock changed; stopped"),predicting:localize("短时预测跟随","Predicted following"),waiting_target:localize("等待目标出水","Waiting for swimmer"),recovering:localize("定位恢复中","Recovering target"),prediction_tracking:localize("短时预测跟随","Predicted following"),prediction_recovering:localize("定位恢复中","Recovering target"),prediction_reacquiring:localize("校验出水测量","Checking new measurements"),prediction_pose_unavailable:localize("运动状态不足，等待出水","Motion estimate unavailable; waiting"),prediction_warming_up:localize("等待连续有效测量","Waiting for valid samples"),prediction_limit:localize("预测到限，等待出水","Prediction limit; waiting"),prediction_clearance:localize("间距不足，等待出水","Insufficient clearance; waiting"),prediction_speed_limit:localize("船速过高，暂停预测推进","Vessel too fast; waiting"),prediction_wait_timeout:localize("目标失联超时，已退出","Target timeout; stopped"),target_identity_changed:localize("目标身份变化，已退出","Target changed; stopped"),tracking:localize("跟随中","Tracking"),holding:localize("间距保护，保持停止","Separation protection; holding"),holding_distance:localize("间距保护，保持停止","Separation protection; holding"),method_selected:localize("等待启动","Ready to start"),disarming:localize("正在解除武装","Disarming"),switching_mode:localize("正在切换控制模式","Switching control mode"),arming:localize("正在自动武装","Auto arming"),gps_fix_invalid:localize("GPS无效","GPS invalid"),ekf_unhealthy:localize("EKF无效","EKF invalid"),imu_invalid:localize("IMU航向无效","IMU yaw invalid"),uwb_stale:localize("UWB失效","UWB stale"),guided_required:localize("需要GUIDED模式","GUIDED required"),manual_required:localize("需要MANUAL模式","MANUAL required"),pilot_steering_not_ready:localize("等待电机控制参数","Waiting for motor control parameters"),manual_mode_timeout:localize("MANUAL切换超时","MANUAL timeout"),acro_required:localize("需要ACRO模式","ACRO required"),guided_mode_timeout:localize("GUIDED切换超时","GUIDED timeout"),acro_mode_timeout:localize("ACRO切换超时","ACRO timeout"),arming_timeout:localize("武装超时","Arming timeout"),manual_stop:localize("已停止","Stopped"),not_started:localize("未启动","Not started")};
   var estimate=follow.targetEstimate||{};
   Object.assign(labels,{
+    stereo_unavailable:localize("等待有效双目定位","Waiting for valid stereo position"),
+    searching_target:follow.followSource==="uwb"?localize("搜索 UWB · 停推","Searching for UWB · stopped"):localize("持续识别 · 停推","Searching · stopped"),
+    confirming_target:localize("确认目标 · 停推","Confirming target · stopped"),
+    position_lost:localize("暂失 · 持续搜索","Signal lost · searching"),
+    follow_target_changed:localize("等原目标 · 停推","Waiting for original target · stopped"),
+    follow_task_changed:localize("定位任务已变化，已停止","Position task changed · stopped"),
+    follow_disarm_failed:localize("未确认解除武装，已退出","Disarm not confirmed · stopped"),
+    stereo_worker_error:localize("双目识别服务异常，已停止","Stereo service error · stopped"),
     mode_selected:localize("位置已选择，等待启动","Position selected; ready to start"),
-    side_tracking:localize(followMode==="left"?"左侧伴随中":"右侧伴随中",followMode==="left"?"Following on the left":"Following on the right"),
-    side_direction_unavailable:localize("等待目标稳定前进，确认左右方向","Waiting for target motion to confirm direction"),
+    side_tracking:effectiveSide==="left"?localize("左侧跟随中","Following on the left"):effectiveSide==="right"?localize("右侧跟随中","Following on the right"):localize("侧向跟随中","Side follow active"),
+    side_velocity_confirming:localize("正在确认相对运动","Confirming relative motion"),
+    side_measurement_replayed:localize("测量时间重复且位置变化 · 推进暂停","Changed position with repeated clock · paused"),
+    side_target_behind_reference:localize("目标落后于侧向参考 · 等待目标前移","Target aft of side reference · waiting for forward motion"),
     disabled:localize("航速反馈未启用","Speed feedback is unavailable"),
     side_gps_confirming:localize("正在确认航速","Confirming ground speed"),
     side_navigation_stale:localize("定位或航速过期，已停止","Navigation or velocity stale; stopped"),
@@ -1556,21 +1813,27 @@ function renderUwbFollow(){
     side_target_outside_coverage:localize("目标超出 UWB 覆盖，推进停止","Target outside UWB coverage; propulsion stopped"),
     side_measurement_untrusted:localize("正在校验 UWB 测量","Checking UWB measurements")
   });
-  status.textContent=searching?localize("搜索 UWB · 等待有效信号","Searching for UWB · waiting for valid signal"):labels[follow.reason]||labels[follow.status]||String(follow.reason||follow.status||localize("未启动","Not started"));
-  if(follow.positionWaiting)status.textContent=localize("定位暂失 · 推进归零等待","Position unavailable · neutral waiting");
-  if(follow.active&&follow.relativeImuControl&&!follow.pausePropulsion)status.textContent=(follow.planner==="nmpc"?(follow.gpsSpeedControlActive?localize("GPS 闭环预测 · ","GPS predictive control · "):localize("UWB 相对预测 · ","UWB relative predictive control · ")):(follow.gpsSpeedControlActive?localize("GPS 速度闭环 · ","GPS speed feedback · "):localize("UWB 角度跟随 · ","UWB bearing follow · ")))+status.textContent;
-  if(follow.active&&follow.planner==="nmpc"&&follow.pausePropulsion)status.textContent=follow.reason==="nmpc_relative_motion_warming_up"?localize("建立相对运动估计","Estimating relative motion"):localize("预测约束未满足，推进暂停","Prediction constraints unmet; propulsion paused");
-  if(searching&&follow.waitingReason&&follow.waitingReason!=="uwb_stale")status.textContent=localize("搜索 UWB · ","Searching for UWB · ")+(labels[follow.waitingReason]||follow.waitingReason);
-  if(follow.active&&["innovation_outlier","occlusion_suspected","distance_out_of_range","azimuth_out_of_range","elevation_out_of_range","non_finite_measurement"].includes(state.uwb&&state.uwb.rejectionReason))status.textContent=localize("拒绝异常值 · ","Outlier rejected · ")+status.textContent;
-  if(follow.lastPointApproach&&follow.lastPointApproach.active)status.textContent=localize("估算接近最后位置","Estimated approach to last position");
-  if(follow.active&&estimate.source==="predicted"&&Number.isFinite(estimate.predictionAgeMs))status.textContent+=" · "+(estimate.predictionAgeMs/1000).toFixed(1)+"s · "+(estimate.modelBased?localize("位移为模型估算","Displacement is model-estimated"):localize("误差界 ","Error bound ")+Number(estimate.uncertaintyM||0).toFixed(2)+"m");
-  if(!requested&&perceptionBlocker)status.textContent=perceptionBlocker;
+  var statusText=searching?localize("搜索 UWB · 等待有效信号","Searching for UWB · waiting for valid signal"):labels[follow.reason]||labels[follow.status]||String(follow.reason||follow.status||localize("未启动","Not started"));
+  if(follow.positionWaiting&&!acquiring)statusText=localize("持续搜索 · 停推","Searching · stopped");
+  if(follow.active&&follow.followSource==="stereo"&&!follow.pausePropulsion)statusText=localize("双目跟随中","Stereo following");
+  else if(follow.active&&follow.relativeImuControl&&!follow.pausePropulsion)statusText=(sideSelected?localize("UWB 距离跟随 + 角度约束 · ","UWB range follow + bearing constraint · "):follow.planner==="nmpc"?(follow.gpsSpeedControlActive?localize("GPS 闭环预测 · ","GPS predictive control · "):localize("UWB 相对预测 · ","UWB relative predictive control · ")):(follow.gpsSpeedControlActive?localize("GPS 速度闭环 · ","GPS speed feedback · "):localize("UWB 角度跟随 · ","UWB bearing follow · ")))+statusText;
+  if(follow.active&&follow.planner==="nmpc"&&follow.pausePropulsion)statusText=follow.reason==="nmpc_relative_motion_warming_up"?localize("建立相对运动估计","Estimating relative motion"):localize("预测约束未满足，推进暂停","Prediction constraints unmet; propulsion paused");
+  if(searching&&follow.waitingReason&&follow.waitingReason!=="uwb_stale")statusText=localize("搜索 UWB · ","Searching for UWB · ")+(labels[follow.waitingReason]||follow.waitingReason);
+  if(follow.active&&["innovation_outlier","occlusion_suspected","distance_out_of_range","azimuth_out_of_range","elevation_out_of_range","non_finite_measurement"].includes(state.uwb&&state.uwb.rejectionReason))statusText=localize("拒绝异常值 · ","Outlier rejected · ")+statusText;
+  if(follow.lastPointApproach&&follow.lastPointApproach.active)statusText=localize("估算接近最后位置","Estimated approach to last position");
+  if(follow.active&&estimate.source==="predicted"&&Number.isFinite(estimate.predictionAgeMs))statusText+=" · "+(estimate.predictionAgeMs/1000).toFixed(1)+"s · "+(estimate.modelBased?localize("位移为模型估算","Displacement is model-estimated"):localize("误差界 ","Error bound ")+Number(estimate.uncertaintyM||0).toFixed(2)+"m");
+  if(!requested&&perceptionBlocker)statusText=perceptionBlocker;
+  if(!requested&&continuous)statusText=labels[state.stereoFollowStartError]||state.stereoFollowStartError||localize("启动后自动跟随","Search after start");
+  else if(!requested&&stableVessel)statusText=labels[state.stereoFollowStartError]||state.stereoFollowStartError||localize("双目船体","Stereo vessel");
+  if(!requested&&selectionBlocker)statusText=selectionBlocker;
+  if(status.textContent!==statusText)status.textContent=statusText;
+  button.title=acquiring?localize("定位确认后将自动武装并跟随，点击停止","Arms and follows after confirmation. Click to stop."):statusText;
   renderRelativePosition();
   if(state.driveMode==="auto"){
     if(follow.active){
       var relative=follow.relativeBodyM||{},forward=Number(relative.x),right=Number(relative.y);
       $("#driveOutput").textContent=Number.isFinite(forward)&&Number.isFinite(right)?localize("前后 ","FWD ")+forward.toFixed(2)+"m · "+localize("左右 ","RIGHT ")+right.toFixed(2)+"m · "+String(follow.requiredFlightMode||"AUTO"):Number(follow.desiredSpeedMps||0).toFixed(2)+" m/s · AUTO";
-    }else $("#driveOutput").textContent=searching?localize("搜索 UWB · 推进停止","SEARCHING UWB · PROPULSION STOPPED"):busy?String(follow.status||"STARTING").toUpperCase():"AUTO READY";
+    }else $("#driveOutput").textContent=acquiring?statusText:searching?localize("搜索 UWB · 停推","SEARCHING UWB · PROPULSION STOPPED"):busy?String(follow.status||"STARTING").toUpperCase():"AUTO READY";
   }
 }
 
@@ -1748,10 +2011,10 @@ function handleGimbalVideoClick(event){
   if(activeTransport&&activeTransport.gimbalClick)activeTransport.gimbalClick(dx,dy).then(function(){showToast("云台正在转向所选目标","Gimbal is moving to the selected target")}).catch(function(error){showToast(error.message||"点击跟随指令失败","Click-to-follow command failed")});
 }
 
-function showToast(msg,msgEn){
+function showToast(msg,msgEn,duration){
   var n=$("#toast");clearTimeout(toastTimer);
   n.textContent=localize(msg,msgEn);n.classList.add("visible");
-  toastTimer=setTimeout(function(){n.classList.remove("visible")},2400);
+  toastTimer=setTimeout(function(){n.classList.remove("visible")},duration||2400);
 }
 
 var modalFocusOrigins=new WeakMap(),drawerFocusOrigins=new WeakMap();
@@ -1818,7 +2081,11 @@ function escapeHtml(v){return String(v).replace(/[&<>'"]/g,function(c){return({"
 function renderConnection(){
   $("#shutdownBoardButton").disabled=boardShutdownBusy||!state.connected||!pageCanControl();
   var controlButton=$("#claimControlButton"),controlLabel=$("#controlSessionLabel");
-  if(controlButton){controlButton.hidden=!state.connected||state.transportMode!=="live"||pageCanControl();controlButton.disabled=Boolean(transport&&transport.controlSession&&transport.controlSession.ownerPresent);}
+  if(controlButton){
+    controlButton.hidden=!state.connected||state.transportMode!=="live"||pageCanControl();
+    controlButton.disabled=Boolean(transport?.controlSession?.ownerPresent);
+    controlButton.textContent=controlButton.disabled?localize("控制权已占用","Control in use"):localize("获取控制","Take control");
+  }
   if(controlLabel)controlLabel.textContent=state.connected&&state.transportMode==="live"?(pageCanControl()?localize("控制中","Controlling"):localize("只读","Read only")):"";
 
   shell.dataset.connection=state.connection;
@@ -1845,7 +2112,7 @@ function renderTelemetry(){
     $("#speedMetric").textContent="--";
     $("#temperatureMetric").textContent="--";
     $("#tempBar b").style.width="0";
-    if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML="0.0<small>m/s</small>";
+    if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML="--<small>m/s</small>";
     return;
   }
   $("#latencyMetric").textContent=Math.round(state.latency)+" ms";
@@ -1854,10 +2121,11 @@ function renderTelemetry(){
     if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML="--<small>m/s</small>";
     $("#rollValue").textContent="--";$("#pitchValue").textContent="--";$("#yawValue").textContent="--";$("#imuState").textContent=localize("未连接","Offline");return;
   }
-  $("#imuState").textContent=localize("良好","Good");
-  $("#speedMetric").textContent=state.speed.toFixed(1)+" m/s";
+  $("#imuState").textContent=imuWizard.statusText();
+  var speedText=state.transportMode==="live"&&!(Number((state.gps||{}).fixType)>=2)?"--":Number.isFinite(state.speed)?state.speed.toFixed(1):"--";
+  $("#speedMetric").textContent=speedText+" m/s";
   $("#temperatureMetric").textContent=Math.round(state.temperature)+" °C";
-  if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML=state.speed.toFixed(1)+"<small>m/s</small>";
+  if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML=speedText+"<small>m/s</small>";
   var pct=Math.max(8,Math.min(100,(state.temperature-20)/75*100));
   $("#tempBar b").style.width=pct+"%";
   $("#tempBar").className="temp-bar"+(state.temperature>75?" danger":state.temperature>60?" warning":"");
@@ -1914,8 +2182,7 @@ function renderRelativePosition(){
   var follow=state.uwbFollow||{},estimate=follow.targetEstimate||{};
   var predicted=Boolean(!perception&&follow.active&&estimate.usable&&estimate.source==="predicted");
   if(predicted){distance=Math.hypot(estimate.relativeBodyM.x,estimate.relativeBodyM.y);azimuth=Math.atan2(-estimate.relativeBodyM.y,estimate.relativeBodyM.x)*180/Math.PI}
-  var valid=Boolean(uwbDisplayConnected(uwb)&&(perception?perceptionResult:predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
-  point.setAttribute("visibility",valid?"visible":"hidden");vector.setAttribute("visibility",valid?"visible":"hidden");
+  var valid=Boolean((selectedPosition?.source==="stereo"||uwbDisplayConnected(uwb))&&(perception?perceptionResult:predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
   rawPoint.setAttribute("visibility",raw.valid?"visible":"hidden");rawVector.setAttribute("visibility",raw.valid?"visible":"hidden");
   point.style.opacity=predicted?"0.55":"1";vector.setAttribute("stroke-dasharray",predicted?"3 2":"none");
   panel.dataset.state=valid?"online":raw.valid?"raw-only":"offline";
@@ -1939,11 +2206,16 @@ function renderRelativePosition(){
   // range with a translated/rotated body point.
   if(valid){distance=Math.hypot(forward,left);azimuth=Math.atan2(left,forward)*180/Math.PI;}
   var retained=relativePositionHold.view({valid:valid&&!predicted&&!perception,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth},!perception&&uwbDisplayConnected(uwb),uwbDisplayIdentity(uwb));
-  if(perception)retained={valid:valid,stale:false,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth};
+  var stereoRadar=perception&&selectedPosition.source==="stereo";
+  var stereoLast=stereoRadar&&!valid?selectedPosition.last:null;
+  if(perception)retained=stereoLast
+    ?{valid:true,stale:true,forward:stereoLast.xM,left:stereoLast.yM,distanceM:stereoLast.distanceM,azimuthDeg:stereoLast.bearingDeg}
+    :{valid:valid,stale:false,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth};
   if(predicted)retained={valid:true,stale:false,forward:forward,left:left,distanceM:distance,azimuthDeg:azimuth};
   if(retained.stale){forward=retained.forward;left=retained.left;distance=retained.distanceM;azimuth=retained.azimuthDeg;}
-  point.classList.toggle("is-last-position",Boolean(retained.stale));
+  point.classList.toggle("is-last-position",Boolean(retained.stale&&!stereoLast));
   panel.dataset.stale=String(Boolean(retained.stale));
+  panel.dataset.stereoHistory=String(Boolean(stereoLast));
   point.setAttribute("visibility",retained.valid?"visible":"hidden");
   vector.setAttribute("visibility",retained.valid?"visible":"hidden");
   var magnitude=retained.valid?Math.hypot(forward,left):raw.valid?Math.hypot(raw.forward,raw.left):NaN,scale=relativePlotScale.view(magnitude,now);
@@ -1959,8 +2231,8 @@ function renderRelativePosition(){
     var at=radar.labelPosition(p,isRaw);label.setAttribute("x",at.x.toFixed(2));label.setAttribute("y",at.y.toFixed(2));label.setAttribute("text-anchor",at.anchor);label.setAttribute("visibility","visible");
     label.textContent=(p.outside?localize("超量程 ","OFF SCALE "):prefix)+p.distanceM.toFixed(2)+" m";
   }
-  var targetArrow=$("#relativeTargetOffscale");targetArrow.classList.toggle("is-last-position",Boolean(retained.stale));
-  plot(point,vector,targetArrow,$("#relativeTargetDistanceLabel"),forward,left,retained.valid,perception?localize("目标 ","TARGET "):retained.stale?localize("上次 ","LAST "):predicted?localize("预测 ","PRED "):localize("平滑 ","SMOOTH "),false);
+  var targetArrow=$("#relativeTargetOffscale");targetArrow.classList.toggle("is-last-position",Boolean(retained.stale&&!stereoLast));
+  plot(point,vector,targetArrow,$("#relativeTargetDistanceLabel"),forward,left,retained.valid,stereoRadar?localize(stereoLast?"上次 ":"实测 ",stereoLast?"LAST ":"FIX "):retained.stale?localize("上次实测 ","LAST FIX "):perception?localize("目标 ","TARGET "):predicted?localize("预测 ","PRED "):localize("平滑 ","SMOOTH "),false);
   plot(rawPoint,rawVector,$("#relativeRawOffscale"),$("#relativeRawDistanceLabel"),raw.forward,raw.left,raw.valid&&showRaw,localize("原始 ","RAW "),true);
   var rawOutside=raw.valid&&Math.hypot(raw.forward,raw.left)>scale;
   var judgedOutside=retained.valid&&Math.hypot(forward,left)>scale;
@@ -1999,18 +2271,31 @@ function renderRelativePosition(){
     $("#relativeDecision").textContent=localize("上次有效位置，不代表当前定位","Last valid position; not a current measurement")+(reason==="no_radio_position"?localize("；USB 在线，仅收到心跳","; USB online, heartbeat only"):"");
     $("#relativeDecision").title=$("#relativeDecision").textContent;
   }
-  if(perception){
-    var stereo=selectedPosition.source==="stereo",sourceLabel=stereo?localize("双目视觉","STEREO"):localize("UWB＋双目","UWB + STEREO");
+  if(stereoRadar&&retained.valid){
+    var lateral=left.toFixed(2)==="0.00"||left.toFixed(2)==="-0.00"?localize("横向 0.00","LATERAL 0.00"):
+      (left<0?localize("右 ","RIGHT "):localize("左 ","LEFT "))+Math.abs(left).toFixed(2);
+    var sideAngle=Math.abs(azimuth).toFixed(1)==="0.0"?"0.0°":
+      (azimuth<0?localize("右 ","RIGHT "):localize("左 ","LEFT "))+Math.abs(azimuth).toFixed(1)+"°";
+    $("#relativePositionValue").textContent=localize("前 ","FWD ")+forward.toFixed(2)+" · "+lateral;
+    $("#relativeRangeValue").textContent=distance.toFixed(2)+" m / "+sideAngle;
+    $("#relativeFusionMode").textContent=stereoLast?localize("双目 · 上次实测","STEREO · LAST FIX"):localize("双目视觉","STEREO");
+    $("#relativeJudgedLabel").textContent=stereoLast?localize("上次实测","LAST FIX"):localize("双目实测","STEREO FIX");
+    vector.setAttribute("stroke-dasharray","none");
+    $("#relativeDecision").textContent=stereoLast?localize("上次实测 · 补 1 帧","Last fix · one missed frame"):localize("板端当前相对位置","Current board relative position");
+  }else if(perception){
+    var sourceLabel=stereoRadar?localize("双目视觉","STEREO"):localize("UWB＋双目","UWB + STEREO");
+    if(stereoRadar)$("#relativePositionValue").textContent=localize("暂无双目定位数据","No stereo position");
     $("#relativeFusionMode").textContent=valid?sourceLabel:localize("等待 ","WAITING ")+sourceLabel;
     $("#relativeJudgedLabel").textContent=sourceLabel;
     $("#relativeRangeValue").textContent=valid?distance.toFixed(2)+" m / "+azimuth.toFixed(1)+"°":"-- m / --°";
-    $("#relativeDecision").textContent=valid?(perceptionResult.source==="uwb"?localize("视觉暂不可用，使用有效 UWB","Vision unavailable; valid UWB position"):localize("板端当前相对位置","Current board relative position")):localize("等待有效相对位置；旧位置已隐藏","Waiting for valid relative position; old point hidden");
+    $("#relativeDecision").textContent=valid?(perceptionResult.source==="uwb"?localize("视觉暂不可用，使用有效 UWB","Vision unavailable; valid UWB position"):localize("板端当前相对位置","Current board relative position")):selectedPosition.status||localize("等待有效相对位置；旧位置已隐藏","Waiting for valid relative position; old point hidden");
   }
   if(judgedOutside)$("#relativeDecision").textContent=localize("目标超出当前量程，请调大量程；","Target outside radar range; increase range; ")+$("#relativeDecision").textContent;
   $("#relativeDecision").title=$("#relativeDecision").textContent;
   $("#relativePositionValue").title=$("#relativePositionValue").textContent;
 }
 window.addEventListener("manta-follow-position-change",renderUwbFollow);
+window.addEventListener("manta-stereo-position-change",renderRelativePosition);
 
 var relativeRadarHome=null;
 function setRadarExpanded(open){
@@ -2079,6 +2364,7 @@ function showView(view, refreshRecordings=true){
   if(!state.connected&&view!=="device"){showToast("请先连接 Manta","Connect to Manta first");view="device";}
   var cinema=view==="cinematography", wasCinema=state.workspace==="cinematography";
   var nextView=cinema?"device":view;
+  var enteringMedia=view==="media"&&state.view!=="media";
   var keepCamera=state.view==="device"&&nextView==="device"&&wasCinema!==cinema;
   if(cinema&&!wasCinema&&(state.vector.x||state.vector.y))window.resetMantaJoystick?.();
   state.view=nextView;
@@ -2091,8 +2377,12 @@ function showView(view, refreshRecordings=true){
   });
   $$(".nav-tab[data-nav]").forEach(function(n){var active=n.dataset.nav===view;n.classList.toggle("active",active);if(active)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current")});
   toggleDrawer($("#toolDrawer"),false);
-  if(view!=="media")pauseMediaPreview();
-  if(view==="media"&&state.transportMode==="live"&&refreshRecordings)loadLiveRecordings();
+  if(view==="media"){
+    if(enteringMedia){mediaFilter="all";renderMediaFilter()}
+    if(state.transportMode==="live"){
+      if(refreshRecordings)loadLiveRecordings();
+    }
+  }else pauseMediaPreview();
   if(view==="map"){initializeOfflineMap();renderGpsStatus();setTimeout(function(){if(offlineMap)offlineMap.resize()},50);}
   if(!keepCamera)syncVideoSource();
   if(wasCinema!==cinema)document.dispatchEvent(new CustomEvent("manta:cinematography-view",{detail:cinema}));
@@ -2100,7 +2390,7 @@ function showView(view, refreshRecordings=true){
 
 function syncVideoSource(){
   var video=$("#gimbalVideo"),img=$("#liveGimbalFeed"),webrtcVideo=$("#liveGimbalWebrtc");
-  var shouldRun=state.connected&&state.view==="device";
+  var shouldRun=state.connected&&state.view==="device"&&!document.hidden;
   if(!shouldRun){stopLiveGimbalStream();video.pause();return;}
   if(state.transportMode==="live"){video.hidden=true;startLiveGimbalStream();}
   else{stopLiveGimbalStream({keepStatus:true});img.hidden=true;webrtcVideo.hidden=true;video.hidden=false;video.play().catch(function(){});setGimbalVideoState("live","DEMO")}
@@ -2135,41 +2425,91 @@ function setGimbalVideoState(status,transport){
   }
 }
 
+function closeGimbalReader() {
+  clearTimeout(gimbalWebrtcFallbackTimer);
+  gimbalWebrtcFallbackTimer=null;
+  if(gimbalWebrtcReader){gimbalWebrtcReader.close();gimbalWebrtcReader=null;}
+  var video=$("#liveGimbalWebrtc");
+  if(gimbalFrameCallback!==null&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(gimbalFrameCallback);
+  gimbalFrameCallback=null;
+  video.pause();video.srcObject=null;video.hidden=true;
+}
+
+function noteWebrtcFrame(generation){
+  if(generation!==gimbalStreamGeneration||gimbalPreviewPath!=="webrtc")return;
+  if(gimbalVideoStatus!=="live"||gimbalVideoTransport!=="WEBRTC"||state.videoLost)setGimbalVideoState("live","WEBRTC");
+  clearTimeout(gimbalWebrtcFallbackTimer);
+  gimbalWebrtcFallbackTimer=setTimeout(function(){startMjpegFallback("video-frame-timeout")},3200);
+}
+
+function retryGimbalMjpeg(){
+  if(gimbalPreviewPath!=="mjpeg"||!state.connected||state.view!=="device"||state.transportMode!=="live"||document.hidden)return;
+  if(gimbalMjpegRetryTimer!==null)return;
+  clearTimeout(gimbalMjpegWatchdog);gimbalMjpegWatchdog=null;
+  if(gimbalMjpegPreview)gimbalMjpegPreview.stop();
+  $("#liveGimbalFeed").hidden=true;
+  setGimbalVideoState("warning");
+  var generation=gimbalStreamGeneration;
+  gimbalMjpegRetryTimer=setTimeout(function(){
+    gimbalMjpegRetryTimer=null;
+    if(generation!==gimbalStreamGeneration)return;
+    gimbalPreviewPath=null;startLiveGimbalStream();
+  },900);
+}
+
 function startMjpegFallback(reason){
-  if(reason)console.warn("[Manta video] WebRTC fallback:",String(reason));
-  if(!state.connected||state.view!=="device"||state.transportMode!=="live")return;
-  var img=$("#liveGimbalFeed"),webrtcVideo=$("#liveGimbalWebrtc");
-  webrtcVideo.hidden=true;img.hidden=false;
-  transport?.setExperimentPreview?.(true);
-  clearTimeout(gimbalMjpegRetryTimer);gimbalMjpegRetryTimer=null;
-  var currentSource=img.getAttribute("src")||"";
-  if(!/api\/gimbal\/stream/.test(currentSource)){
-    setGimbalVideoState("warning");img.src="/api/gimbal/stream?fallback="+Date.now();
-  }else if(gimbalVideoStatus!=="live"||gimbalVideoTransport!=="MJPEG")setGimbalVideoState("warning");
+  if(!state.connected||state.view!=="device"||state.transportMode!=="live"||document.hidden||gimbalPreviewPath==="mjpeg")return;
+  ++gimbalStreamGeneration;gimbalPreviewPath="mjpeg";
+  closeGimbalReader();
+  var img=$("#liveGimbalFeed");img.hidden=true;
+  if(!gimbalMjpegPreview)gimbalMjpegPreview=createGimbalMjpegPreview(img,retryGimbalMjpeg);
+  setGimbalVideoState("warning");
+  // Allow the board's default 15-second first-frame deadline to elapse.
+  gimbalMjpegWatchdog=setTimeout(retryGimbalMjpeg,18000);
+  gimbalMjpegPreview.start("/api/gimbal/stream?fallback="+Date.now());
   if(reason&&!gimbalWebrtcFallbackLogged){gimbalWebrtcFallbackLogged=true;addLog({level:"WARNING",source:"VIDEO",message:"WebRTC 暂不可用，已切换 MJPEG 备用流",messageEn:"WebRTC unavailable; MJPEG fallback active",category:"hardware"})}
 }
 
 function startLiveGimbalStream(){
-  var img=$("#liveGimbalFeed"),video=$("#liveGimbalWebrtc");
-  if(gimbalWebrtcReader)return;
-  var generation=++gimbalStreamGeneration;
+  if(gimbalPreviewPath||document.hidden||!state.connected||state.view!=="device"||state.transportMode!=="live")return;
+  var img=$("#liveGimbalFeed"),video=$("#liveGimbalWebrtc"),generation=++gimbalStreamGeneration;
+  gimbalPreviewPath="webrtc";
+  gimbalLastFrameCount=0;
   setGimbalVideoState("loading");
-  if(typeof MediaMTXWebRTCReader!=="function"||!location.hostname){startMjpegFallback("reader-unavailable");return;}
-  img.hidden=true;img.removeAttribute("src");video.hidden=false;
   transport?.setExperimentPreview?.(true);
-  gimbalWebrtcFallbackTimer=setTimeout(function(){if(generation===gimbalStreamGeneration&&!video.srcObject)startMjpegFallback("handshake-timeout")},3200);
+  img.hidden=true;img.removeAttribute("src");video.hidden=false;
+  if(typeof MediaMTXWebRTCReader!=="function"||!location.hostname){startMjpegFallback("reader-unavailable");return;}
+  gimbalWebrtcFallbackTimer=setTimeout(function(){if(generation===gimbalStreamGeneration)startMjpegFallback("first-frame-timeout")},3200);
   var readerOptions={
     url:gimbalWebrtcUrl(),user:"",pass:"",token:"",
-    onError:function(error){if(generation===gimbalStreamGeneration&&state.connected&&state.view==="device")startMjpegFallback(String(error||"webrtc-error"))},
+    onError:function(error){if(generation===gimbalStreamGeneration)startMjpegFallback(String(error||"webrtc-error"))},
     onTrack:function(event){
       if(generation!==gimbalStreamGeneration)return;
-      clearTimeout(gimbalWebrtcFallbackTimer);gimbalWebrtcFallbackTimer=null;
       var stream=event&&event.streams&&event.streams[0];if(!stream)return;
-      gimbalWebrtcFallbackLogged=false;video.srcObject=stream;video.hidden=false;img.hidden=true;img.removeAttribute("src");setGimbalVideoState("live","WEBRTC");
-      video.play().catch(function(){});requestAnimationFrame(drawGimbalOverlay);
+      video.srcObject=stream;
+      if(video.requestVideoFrameCallback){
+        if(gimbalFrameCallback!==null)video.cancelVideoFrameCallback(gimbalFrameCallback);
+        function presented(){
+          if(generation!==gimbalStreamGeneration)return;
+          gimbalWebrtcFallbackLogged=false;
+          noteWebrtcFrame(generation);
+          gimbalFrameCallback=video.requestVideoFrameCallback(presented);
+        }
+        gimbalFrameCallback=video.requestVideoFrameCallback(presented);
+      }
+      video.play().catch(function(){});
     }
   };
-  try{gimbalWebrtcReader=new MediaMTXWebRTCReader(readerOptions)}catch(error){gimbalWebrtcReader=null;startMjpegFallback(error.message||"reader-start-failed")}
+  try{
+    var reader=new MediaMTXWebRTCReader(readerOptions);
+    if(generation===gimbalStreamGeneration)gimbalWebrtcReader=reader;else reader.close();
+  }catch(error){if(generation===gimbalStreamGeneration)startMjpegFallback(error.message||"reader-start-failed")}
+}
+
+
+function updateVideoSpecs(media){
+  var height=Number(media.videoHeight||media.naturalHeight)||0;
+  $("#liveVideoSpecs").textContent=height?height+"P":"";
 }
 
 function stopLiveGimbalStream(options){
@@ -2177,9 +2517,10 @@ function stopLiveGimbalStream(options){
   gimbalStreamGeneration+=1;
   clearTimeout(gimbalWebrtcFallbackTimer);gimbalWebrtcFallbackTimer=null;
   clearTimeout(gimbalMjpegRetryTimer);gimbalMjpegRetryTimer=null;
-  if(gimbalWebrtcReader){try{gimbalWebrtcReader.close()}catch(_error){}gimbalWebrtcReader=null}
+  gimbalPreviewPath=null;closeGimbalReader();
+  clearTimeout(gimbalMjpegWatchdog);gimbalMjpegWatchdog=null;
   var img=$("#liveGimbalFeed"),video=$("#liveGimbalWebrtc");
-  gimbalWebrtcFallbackLogged=false;img.hidden=true;img.removeAttribute("src");video.pause();video.srcObject=null;video.hidden=true;
+  gimbalWebrtcFallbackLogged=false;img.hidden=true;if(gimbalMjpegPreview)gimbalMjpegPreview.stop();video.pause();video.srcObject=null;video.hidden=true;
   if(!options||!options.keepStatus)setGimbalVideoState("offline");
 }
 
@@ -2233,11 +2574,11 @@ function selectDiscoveredDevice(index,skipPairingDialog){
 
 function startConnection(){
   if(state.connected)return;
+  cancelPairingAttempt();
+  pairingView="device";
   state.connection="discovering";state.discoveredDevices=[];state.selectedDevice=null;renderConnection();setDiscoveryStatus(localize("正在扫描","Scanning"),false);
   var btn=$("#connectButton");btn.disabled=true;$("span",btn).textContent=localize("正在发现附近设备","Discovering nearby device");
-  var activeTransport=ensureTransport();
-  var discovery=activeTransport?activeTransport.discover():Promise.reject(new Error("通信模块未加载"));
-  discovery.then(function(devices){
+  connectionTransport(false).then(function(activeTransport){return activeTransport.discover();}).then(function(devices){
     devices=Array.isArray(devices)?devices:[];if(!devices.length)throw new Error(localize("附近没有发现 Manta","No nearby Manta found"));
     state.discoveredDevices=devices;state.connection="selecting";renderConnection();renderDevicePicker();
     if(autoConnectMockPreview&&state.transportMode==="mock"){
@@ -2251,7 +2592,16 @@ function startConnection(){
   }).catch(function(error){state.connection="idle";renderConnection();setDiscoveryStatus(localize("未发现设备","No devices found"),false);btn.disabled=false;$("span",btn).textContent=localize("重新扫描","Scan again");showToast(error.message||"附近没有发现 Manta","No Manta found nearby")});
 }
 
+var pairingAttempt=null,pairingView="device";
+function cancelPairingAttempt(){
+  if(!pairingAttempt)return;
+  var attempt=pairingAttempt;
+  pairingAttempt=null;
+  attempt.abort();
+}
+
 function completePairing(){
+  if(pairingAttempt)return;
   if(!state.selectedDevice){
     state.connection=state.discoveredDevices.length?"selecting":"idle";renderConnection();
     setModal("pairingModal",false);
@@ -2259,27 +2609,95 @@ function completePairing(){
     showToast(localize("请先选择一台 Manta","Choose a Manta first"));return;
   }
   var pin=$$("#pinInputs input").map(function(i){return i.value}).join("");
-  var btn=$("#pairButton");btn.disabled=true;btn.textContent=localize("正在验证…","Verifying…");
-  var activeTransport=ensureTransport();
-  var readOnly=$("#experimentPairReadOnly").checked;
-  var pairing=activeTransport?activeTransport.pair(pin).then(function(){state.connection="connecting";renderConnection();return activeTransport.connect({readOnly:readOnly})}):Promise.reject(new Error("通信模块未加载"));
-  pairing.then(function(){
-    state.connected=true;state.boardOnline=true;state.controlLink=state.pixhawkOnline&&pageCanControl();state.connection=state.pixhawkOnline?"connected":"offline";state.emergency=false;
+  if(!/^\d{6}$/.test(pin))return;
+  var btn=$("#pairButton"),attempt=new AbortController();
+  pairingAttempt=attempt;
+  btn.disabled=true;btn.textContent=localize("正在验证…","Verifying…");
+  var activeTransport,readOnly=$("#experimentPairReadOnly").checked,destination=pairingView;
+  connectionTransport(true).then(function(readyTransport){
+    attempt.signal.throwIfAborted();
+    activeTransport=readyTransport;
+    return activeTransport.pair(pin,attempt.signal);
+  }).then(function(){
+    if(pairingAttempt!==attempt)return;
+    state.connection="connecting";renderConnection();
+    btn.textContent=localize("正在建立连接…","Connecting…");
+    return activeTransport.connect({signal:attempt.signal,readOnly:readOnly});
+  }).then(function(){
+    if(pairingAttempt!==attempt)return;
     setModal("pairingModal",false);$$("#pinInputs input").forEach(function(i){i.value=""});
-    renderConnection();showView("device");
-    if(readOnly)window.MantaExperimentPanel?.open();
+    finishConnection(destination);
+    if(readOnly&&destination==="device")window.MantaExperimentPanel?.open();
     showToast(state.pixhawkOnline?localize("Manta 已连接，互联网保持在线","Manta connected. Internet remains online."):localize("已连接 Manta 主机，等待 Pixhawk、IMU 与电机上线","Manta host connected; waiting for Pixhawk, IMU, and motors"));
     addLog(state.pixhawkOnline?{level:"INFO",source:"APP",message:pageCanControl()?"控制权已授予本机":"已连接，当前页面为只读",messageEn:pageCanControl()?"Control granted to this device":"Connected in read-only mode",category:"system"}:{level:"WARNING",source:"APP",message:"已建立板端会话，控制保持锁定直到 Pixhawk 上线",messageEn:"Board session established; control remains locked until Pixhawk is online",category:"hardware"});
-  }).catch(function(error){state.connection="pairing";renderConnection();if(autoConnectMockPreview&&state.transportMode==="mock")setModal("pairingModal",true);showToast(error.message||"配对码不正确","Incorrect pairing code");btn.textContent=localize("验证并连接","Verify and Connect");validatePin()});
+  }).catch(function(error){
+    if(pairingAttempt!==attempt)return;
+    var message=error.message,english=error.messageEn||message;
+    if(error.status===401){message="配对码不正确";english="Incorrect pairing code"}
+    if(error.status===429){message="暂时无法配对，请稍后重试";english="Pairing is temporarily unavailable. Retry later."}
+    if(error.name==="TypeError"){message="连接船端失败，请检查 HM30 链路";english="Could not reach Manta. Check the link."}
+    state.connection="pairing";renderConnection();
+    if(autoConnectMockPreview&&state.transportMode==="mock")setModal("pairingModal",true);
+    showToast(message||"连接失败，请重试",english||"Connection failed. Retry the connection.");
+  }).finally(function(){
+    if(pairingAttempt!==attempt)return;
+    pairingAttempt=null;
+    btn.textContent=localize("验证并连接","Verify and Connect");validatePin();
+  });
+}
+
+function finishConnection(view){
+  state.connected=true;
+  state.boardOnline=true;
+  state.controlLink=state.pixhawkOnline&&pageCanControl();
+  state.connection=state.pixhawkOnline?"connected":"offline";
+  state.emergency=false;
+  renderConnection();
+  showView(view);
+}
+
+async function restoreRecordingSession(){
+  if(state.transportMode!=="live")return;
+  var probe=new AbortController(),authenticated=false;
+  var probeTimeout=setTimeout(function(){probe.abort()},3000);
+  try{
+    var response=await fetch("/api/auth/status",{cache:"no-store",credentials:"same-origin",signal:probe.signal});
+    if(response.ok)authenticated=(await response.json()).controlSession?.authenticated===true;
+  }catch(_){
+    // The ordinary connection entry remains available.
+  }finally{clearTimeout(probeTimeout)}
+  if(!authenticated||state.transportMode!=="live"||state.connection!=="idle"||pairingAttempt)return;
+
+  var attempt=new AbortController();
+  pairingAttempt=attempt;
+  state.connection="connecting";
+  renderConnection();
+  try{
+    var activeTransport=await connectionTransport(true);
+    if(pairingAttempt!==attempt)return;
+    var result=await activeTransport.connect({signal:attempt.signal,readOnly:true});
+    if(pairingAttempt!==attempt)return;
+    state.selectedDevice=result.device;
+    finishConnection("media");
+  }catch(_){
+    if(pairingAttempt!==attempt)return;
+    state.boardOnline=false;
+    state.controlLink=false;
+    state.connection="idle";
+    renderConnection();
+  }finally{
+    if(pairingAttempt===attempt)pairingAttempt=null;
+  }
 }
 
 function disconnect(){
+  cancelPairingAttempt();
   state.disarmPending=false;
   armRequestGeneration++;armRequestPending=false;driveModeGeneration++;state.driveModeSwitching=false;
   var activeTransport=transport;
   if(activeTransport&&uwbFollowIsRequested()&&activeTransport.stopUwbFollow)activeTransport.stopUwbFollow().catch(function(){});
   if(activeTransport)activeTransport.disconnect().catch(function(){});
-  state.connected=false;state.boardOnline=false;state.pixhawkOnline=false;state.imuOnline=false;state.motorsOnline=false;state.gimbalOnline=false;state.gimbalOutputAvailable=false;state.gimbalLinkStatus="offline";state.controlLink=false;state.connection="idle";state.speed=0;
+  state.connected=false;state.boardOnline=false;state.pixhawkOnline=false;state.imuOnline=false;state.motorsOnline=false;state.gimbalOnline=false;state.gimbalOutputAvailable=false;state.gimbalLinkStatus="offline";state.controlLink=false;state.connection="idle";state.speed=state.transportMode==="live"?null:0;
   state.driveMode="manual";if(activeTransport&&activeTransport.setDriveEnabled)activeTransport.setDriveEnabled(true);
   state.videoLost=false;state.gimbalFault=false;state.emergency=false;state.armed=false;state.discoveredDevices=[];state.selectedDevice=null;
   gimbalTrackModes=null;
@@ -2291,21 +2709,26 @@ function disconnect(){
 }
 
 function handleAuthenticationRequired(){
-  var device=state.selectedDevice;
+  var device=state.selectedDevice,returnToRecordings=state.view==="media";
   // This session cannot issue commands. Clear the old follow intent before
   // resetting the UI; reconnecting must never replay start/arm requests.
   state.uwbFollow={active:false,followRequested:false,autoResumePending:false,status:"stopped",reason:"session_expired"};
   disconnect();
   setRadarExpanded(false);
   $$(".modal-backdrop").forEach(function(modal){setModal(modal.id,false)});
-  if(device){state.discoveredDevices=[device];selectDiscoveredDevice(0)}
+  if(device){
+    state.discoveredDevices=[device];
+    pairingView=returnToRecordings?"media":"device";
+    $("#experimentPairReadOnly").checked=returnToRecordings;
+    selectDiscoveredDevice(0);
+  }
   var notice=$("#pairingSessionNotice");if(notice)notice.hidden=false;
   showToast(localize("连接会话已失效，请重新输入配对码","Connection session expired. Enter the pairing code again."));
 }
 
 function validatePin(){
   var valid=$$("#pinInputs input").every(function(i){return/^\d$/.test(i.value)});
-  $("#pairButton").disabled=!valid;
+  $("#pairButton").disabled=Boolean(pairingAttempt)||!valid;
 }
 
 function startMockTelemetry(){
@@ -2430,26 +2853,40 @@ function renderArmControl(){
   slider.setAttribute("aria-disabled",String(!state.connected||!state.controlLink||state.calibrating||state.driveModeSwitching||armRequestPending||state.disarmPending));
   if(!slider.classList.contains("dragging"))setArmSliderProgress(slider,0,true);
   button.hidden=!state.armed;
-  hint.hidden=state.armed||state.driveMode==="auto";
-  hint.textContent=joystickAvailabilityHint();
+
   $("#armStateLabel").textContent=state.disarmPending?localize("正在解除武装","Disarming"):state.armed?localize("已武装","Armed"):localize("已解除武装","Disarmed");
   $("#armSwitchText").textContent=localize("滑动武装","Slide to arm");
+  var issue=state.calibrating?localize("IMU 校准未完成，请打开校准页面继续。","Resume IMU calibration before arming."):state.armFailure;
+  if(state.calibrating&&state.calibrationStepCode){var pose=calibrationPoseByCode(state.calibrationStepCode);if(pose)issue=localize('IMU 校准未完成，飞控正在等待'+pose.zh+'。','Calibration in progress. Waiting for '+pose.en+'.')}
+  if(!issue&&state.imuResult==="success"&&state.transportMode==="live")issue=localize("校准已完成，请重启 Pixhawk 飞控后再解锁。","Reboot the Pixhawk before arming.");
+  hint.hidden=state.armed||state.driveMode==="auto";
+  hint.dataset.issue=String(Boolean(issue)&&!hint.hidden);
+  hint.textContent=issue||joystickAvailabilityHint();
 }
 
 var armRequestGeneration=0,armRequestPending=false;
+function showArmFailure(message){
+  state.armFailure=message||localize("飞控未确认解锁","Arming not confirmed");
+  addLog({level:"WARNING",source:"PIXHAWK",message:state.armFailure,category:"command"});
+  renderArmControl();
+  showToast(state.armFailure,null,8000);
+}
+
 function armPropulsion(){
   if(state.disarmPending)return;
   if(armRequestPending)return;
-  if(!state.connected||!state.controlLink||state.calibrating){showToast("请先连接 Manta","Connect to Manta first");renderArmControl();return;}
+  if(state.calibrating)return showArmFailure("IMU 校准未完成，请打开校准页面继续。");
+  if(!state.connected||!state.controlLink)return showArmFailure("控制链路不可用，请检查飞控连接和控制权。");
+  state.armFailure="";
   var activeTransport=ensureTransport();if(!activeTransport||typeof activeTransport.arm!=="function"){showToast("通信模块不支持武装确认","Transport cannot confirm arming");renderArmControl();return;}
   var request=++armRequestGeneration;armRequestPending=true;renderArmControl();
   activeTransport.drive({x:0,y:0});
   activeTransport.arm().then(function(){
     if(request!==armRequestGeneration||!state.connected||!state.controlLink)return;
-    state.armed=true;state.emergency=false;state.connection="connected";state.speed=0;
+    state.armFailure="";state.armed=true;state.emergency=false;state.connection="connected";state.speed=state.transportMode==="live"?null:0;
     renderConnection();renderTelemetry();showToast("推进已武装","Propulsion armed");
     addLog({level:"INFO",source:"APP",message:"推进已武装",messageEn:"Propulsion armed",category:"command"});
-  }).catch(function(error){if(request!==armRequestGeneration)return;renderArmControl();showToast(error.message||"飞控未确认武装","FCU did not confirm arming")}).finally(function(){if(request===armRequestGeneration){armRequestPending=false;renderArmControl()}});
+  }).catch(function(error){if(request!==armRequestGeneration)return;showArmFailure(error.message)}).finally(function(){if(request===armRequestGeneration){armRequestPending=false;renderArmControl()}});
 }
 
 function installArmControl(){
@@ -2487,7 +2924,7 @@ function setEmergency(active){
   state.emergency=active;
   state.disarmPending=Boolean(active);
   state.connection=active?"emergency":(state.connected?"connected":"idle");
-  state.speed=0;
+  state.speed=state.transportMode==="live"?null:0;
   if(window.resetMantaJoystick)window.resetMantaJoystick();
   renderConnection();renderTelemetry();
   if(active){
@@ -2553,12 +2990,13 @@ function openImuCalibrationWizard(){
     showToast("请先稳定连接 Manta，再开始 IMU 校准","Connect to Manta with a stable control link before IMU calibration.");
     return;
   }
-  resetCalibrationWizard();renderCalibrationWizard();setModal("imuCalibrationModal",true,$("#imuCalibrate"));
+  if(!state.calibrationStarted)resetCalibrationWizard();
+  renderCalibrationWizard();setModal("imuCalibrationModal",true,$("#imuCalibrate"));
 }
 window.openMantaImuCalibration=openImuCalibrationWizard;
 
 function closeImuCalibrationWizard(){
-  if(state.calibrating){showToast("校准已开始，请完成飞控要求的六个姿态","Calibration is active. Complete all six poses requested by the FCU.");return}
+  if(state.calibrating&&state.calibrationStatus!=="timeout"){showToast("校准已开始，请完成飞控要求的六个姿态","Calibration is active. Complete all six poses requested by the FCU.");return}
   setModal("imuCalibrationModal",false);
 }
 
@@ -2573,7 +3011,7 @@ function renderCalibrationWizard(){
   counter.textContent=Math.min(6,state.calibrationConfirmed)+" / 6";
   bar.style.width=Math.max(0,Math.min(100,Number(state.calibrationProgress)||0))+"%";
   cancel.hidden=state.calibrationStarted||Boolean(state.calibrationResult);
-  close.hidden=state.calibrationStarted&&!state.calibrationResult;
+  close.hidden=state.calibrationStarted&&!state.calibrationResult&&state.calibrationStatus!=="timeout";
   emergency.hidden=!state.calibrationStarted||Boolean(state.calibrationResult);
   next.disabled=false;
   if(state.calibrationResult){
@@ -2599,7 +3037,7 @@ function renderCalibrationWizard(){
     stage.dataset.pose="intro";
     progressText.textContent=localize("等待飞控姿态请求","Waiting for FCU pose request");
     poseTitle.textContent=localize("不要自行切换方向","Do not choose a pose manually");
-    instruction.textContent=localize("正在准备第一个模拟姿态。","Preparing the first simulated pose.");
+    instruction.textContent=state.calibrationStatus==="timeout"?localize("飞控尚未确认，请检查连接。校准仍在等待中。","Check the FCU link. Confirmation is still pending."):localize("请保持当前姿态，等待飞控确认后再操作。","Hold this pose until the FCU responds.");
     next.textContent=localize("等待飞控确认","Waiting for FCU");
     next.disabled=true;
     return;
@@ -2612,45 +3050,12 @@ function renderCalibrationWizard(){
   next.disabled=state.calibrationStatus==="confirming";
 }
 
-function beginImuCalibration(){
-  if(state.calibrationStarted)return;
-  state.calibrationStarted=true;state.calibrationStatus="starting";
-  setCalibrationMotionLock(true);renderCalibrationWizard();
-  var activeTransport=ensureTransport();
-  var request=activeTransport?activeTransport.startImuCalibration("ACCEL"):Promise.reject(new Error("通信模块未加载"));
-  request.then(function(){
-    state.calibrationStepCode=1;state.calibrationStatus="awaiting_position";
-    addLog({level:"COMMAND",source:"PIXHAWK",message:"IMU 六面校准已启动，推进控制已锁定",messageEn:"Six-position IMU calibration started; thrust control is locked",category:"command"});
-    renderCalibrationWizard();
-  }).catch(function(error){finishImuCalibration(false,error.message||localize("请检查飞控状态后重试。","Check the FCU status and try again."))});
-}
-
-function confirmCurrentImuPose(){
-  if(state.calibrationResult){closeImuCalibrationWizard();return}
-  if(!state.calibrationStarted){beginImuCalibration();return}
-  var pose=calibrationPoseByCode(state.calibrationStepCode);
-  if(!pose||state.calibrationStatus==="confirming")return;
-  state.calibrationStatus="confirming";renderCalibrationWizard();
-  var activeTransport=ensureTransport();
-  var request=activeTransport?activeTransport.confirmImuCalibration(pose.code):Promise.reject(new Error("通信模块未加载"));
-  request.then(function(){
-    state.calibrationConfirmed=Math.max(state.calibrationConfirmed,CALIBRATION_POSES.indexOf(pose)+1);
-    state.calibrationProgress=state.calibrationConfirmed/6*100;
-    if(pose.code===6){setTimeout(function(){finishImuCalibration(true)},500)}
-    else{state.calibrationStepCode=pose.code+1;state.calibrationStatus="awaiting_position";renderCalibrationWizard()}
-  }).catch(function(error){state.calibrationStatus="awaiting_position";renderCalibrationWizard();showToast(error.message||"飞控未确认当前姿态","FCU did not confirm the current pose")});
-}
-
-function finishImuCalibration(success,message){
-  state.calibrationResult=success?"success":"failed";
-  state.calibrationResultMessage=message||(success?localize("飞控已确认六面校准完成。","The FCU confirmed all six calibration poses."):localize("请检查飞控状态后重试。","Check the FCU status and try again."));
-  state.calibrationStarted=false;state.calibrationStepCode=null;state.calibrationStatus=success?"complete":"failed";
-  if(success)state.calibrationProgress=100;
-  setCalibrationMotionLock(false);
-  $("#imuState").textContent=success?localize("良好","Good"):localize("需校准","Needs calibration");
-  renderCalibrationWizard();
-  showToast(success?"IMU 六面校准完成":"IMU 校准未完成",success?"Six-position IMU calibration complete":"IMU calibration incomplete");
-}
+var imuWizard=window.MantaImuCalibration.create({
+  state:state,transport:ensureTransport,render:function(){renderCalibrationWizard();renderArmControl()},lock:setCalibrationMotionLock,
+  toast:showToast,localize:localize,close:closeImuCalibrationWizard
+});
+function confirmCurrentImuPose(){return imuWizard.next()}
+function finishImuCalibration(success,message){imuWizard.finish(success,message)}
 
 var recordingPastInstances=[],recordingLastError=null;
 function recordingControlAvailable(){
@@ -2761,22 +3166,27 @@ function renderMediaPreviewButton(){
 
 function renderMediaPlayer(){renderMediaPreviewButton();renderMediaControls()}
 
+function clearMediaSelection(){
+  var video=$("#recordingsVideo"),controls=$("#recordingsControls"),current=$(".media-card.featured");
+  video.pause();
+  if(video.hasAttribute("src")){video.removeAttribute("src");video.load()}
+  video.hidden=true;controls.hidden=true;
+  if(current){current.classList.remove("featured");$(".media-play-btn",current).hidden=false}
+  $("#mediaPlayerParking").append(video,controls);
+  mediaSeeking=false;setMediaScrubberValue(0,0);
+}
+
 function selectMediaCard(card,autoplay){
-  if(!card)return;
-  var video=$(".media-grid video"),controls=$(".media-player-bar"),thumb=$(".media-thumb",card),current=$(".media-card.featured");
-  if(!video||!controls||!thumb)return;
-  var changed=current!==card;
-  if(changed){
-    video.pause();
-    $$(".media-play-btn").forEach(function(button){button.hidden=false});
-    $$(".media-card").forEach(function(item){item.classList.toggle("featured",item===card)});
-    thumb.insertBefore(video,thumb.firstChild);
-    thumb.appendChild(controls);
+  if(!card||card.hidden||!card.dataset.mediaUrl)return;
+  var video=$("#recordingsVideo"),controls=$("#recordingsControls"),thumb=$(".media-thumb",card);
+  if(!card.classList.contains("featured")||video.getAttribute("src")!==card.dataset.mediaUrl){
+    clearMediaSelection();
+    card.classList.add("featured");
+    thumb.prepend(video);thumb.appendChild(controls);
+    video.hidden=false;controls.hidden=false;
+    video.src=card.dataset.mediaUrl;
   }
-  var nextUrl=card.dataset.mediaUrl||"assets/manta-app/gimbal-demo.mp4";
-  if(video.getAttribute("src")!==nextUrl){video.src=nextUrl;video.load()}
-  else if(changed){try{video.currentTime=0}catch(_){}}
-  mediaSeeking=false;setMediaScrubberValue(0,Number.isFinite(video.duration)?video.duration:0);renderMediaPlayer();
+  renderMediaPlayer();
   if(autoplay)playMediaPreview();
 }
 
@@ -2867,7 +3277,7 @@ function renderMediaControls(){
   if(!mediaSeeking)setMediaScrubberValue(cur,dur);
   $("#mediaCurrentTime").textContent=mediaTime(cur);
   $("#mediaDuration").textContent=mediaTime(dur);
-  var durationLabel=$(".featured .media-duration");if(durationLabel&&dur>0)durationLabel.textContent=mediaTime(dur);
+  var durationLabel=$(".featured .media-duration");if(durationLabel&&dur>0){durationLabel.textContent=mediaTime(dur);durationLabel.hidden=false}
   $("#mediaPlaybackRate").value=String(video.playbackRate);
 }
 
@@ -2897,9 +3307,10 @@ function pauseMediaPreview(){
 
 function playMediaPreview(){
   var video=$(".featured video");
-  if(!video||!video.paused)return;
-  video.currentTime=Math.max(0,video.currentTime||0);
-  video.play().then(function(){renderMediaPlayer();showToast("正在预览机内录像","Previewing the on-device recording")}).catch(function(e){renderMediaPlayer();showToast("录像无法播放："+e.message,"Unable to play recording: "+e.message)});
+  if(!video||(!video.paused&&!video.ended))return;
+  video.play().catch(function(error){
+    if(error.name!=="AbortError")showToast("录像无法播放，请重试或下载后查看","Unable to play the recording. Retry or download it to view.");
+  });
 }
 
 function toggleMediaPlayback(){
@@ -2913,115 +3324,123 @@ function recordingSize(bytes){
   bytes=Number(bytes)||0;if(bytes>=1073741824)return(bytes/1073741824).toFixed(1)+" GB";if(bytes>=1048576)return(bytes/1048576).toFixed(1)+" MB";return Math.max(1,Math.round(bytes/1024))+" KB";
 }
 
-var downloadedRecordingKeys=new Set();
-var downloadedRecordingStorageKey="manta-downloaded-recordings-v1";
-try{
-  var storedRecordingKeys=JSON.parse(localStorage.getItem(downloadedRecordingStorageKey)||"[]");
-  if(Array.isArray(storedRecordingKeys)){
-    storedRecordingKeys.forEach(function(key){if(typeof key==="string")downloadedRecordingKeys.add(key)});
-  }
-}catch(error){/* Private browsing can disable storage; keep downloads in memory. */}
-
-function isToday(timestamp,now){
-  var date=new Date(timestamp);
-  return Number.isFinite(date.getTime())&&date.getFullYear()===now.getFullYear()&&date.getMonth()===now.getMonth()&&date.getDate()===now.getDate();
+function hasRecordingDownload(card){
+  try{return localStorage.getItem("manta-recording-download:"+card.dataset.recording)==="1"}catch(_){return false}
 }
 
-function renderDownloadedCard(card,mode){
-  var downloaded=downloadedRecordingKeys.has(card.dataset.downloadKey);
-  var button=$(".media-download-btn",card);
-  card.dataset.downloaded=String(downloaded);
-  if(!button)return;
-  button.classList.toggle("downloaded",downloaded);
-  if(!downloaded)button.textContent=localize("下载","Download");
-  else if(mode==="live")button.textContent=localize("再次下载","Download again");
-  else button.textContent=localize("保存到相册","Save to Photos");
-}
-
-function rememberDownloadedCard(card,mode){
-  if(card.dataset.downloadKey){
-    downloadedRecordingKeys.add(card.dataset.downloadKey);
-    try{
-      localStorage.setItem(downloadedRecordingStorageKey,JSON.stringify(Array.from(downloadedRecordingKeys)));
-    }catch(error){/* The in-memory set still preserves this session. */}
-  }
-  renderDownloadedCard(card,mode);
+function rememberRecordingDownload(card){
+  card.dataset.downloaded="true";
+  try{localStorage.setItem("manta-recording-download:"+card.dataset.recording,"1")}catch(_){}
   renderMediaFilter();
+  showToast("已发起下载，可在浏览器的下载列表查看进度","Download requested. Check your browser’s download list for progress.");
 }
 
-function initializeDemoRecordings(){
-  var now=new Date();
-  $$(".media-grid .media-card").forEach(function(card){
-    card.dataset.downloadKey=JSON.stringify(["mock",card.dataset.recording]);
-    card.dataset.today=String(isToday(card.dataset.recordedAt,now));
-    renderDownloadedCard(card,"mock");
+function updateRecordingThumbnail(card,item){
+  var image=$(".media-thumbnail",card),url=item.relativeThumbnailUrl;
+  if(image.dataset.url===url&&image.dataset.state!=="failed")return;
+  image.dataset.url=url||"";
+  image.hidden=true;
+  image.removeAttribute("src");
+  image.parentElement.removeAttribute("data-thumbnail-error");
+  if(!url)return;
+  image.dataset.state="loading";
+  image.onload=function(){
+    image.dataset.state="ready";
+  };
+  image.onerror=function(){
+    image.dataset.state="failed";
+    image.hidden=true;
+    image.parentElement.dataset.thumbnailError=localize("缩略图不可用","Thumbnail unavailable");
+  };
+  image.hidden=false;
+  image.src=url;
+}
+
+function renderRecordingCards(items){
+  var grid=$(".media-grid"),now=new Date(),previous=new Map(),cards=[];
+  $$("[data-live-recording]",grid).forEach(function(card){previous.set(card.dataset.recording,card)});
+  items.forEach(function(item){
+    if(!item||!item.name)return;
+    var card=previous.get(item.name)||$("#liveRecordingCard").content.firstElementChild.cloneNode(true);
+    previous.delete(item.name);
+    var stamp=new Date(item.modifiedAt||item.createdAt||""),hasDate=!Number.isNaN(stamp.getTime());
+    var title=item.title||item.name,time=$(".media-info time",card),download=$(".media-download-btn",card);
+    card.dataset.recording=item.name;
+    card.dataset.mediaUrl=item.relativeUrl||item.url||"";
+    card.dataset.today=String(hasDate&&stamp.toDateString()===now.toDateString());
+    card.dataset.downloaded=String(card.dataset.downloaded==="true"||hasRecordingDownload(card));
+    $(".media-info-left strong",card).textContent=title;
+    $(".media-info-left strong",card).title=title;
+    time.dateTime=hasDate?stamp.toISOString():"";
+    time.textContent=hasDate?stamp.toLocaleString(state.language==="en"?"en-CA":"zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"}):"—";
+    $(".media-size",card).textContent=recordingSize(item.size);
+    $(".media-play-btn",card).disabled=!card.dataset.mediaUrl;
+    updateRecordingThumbnail(card,item);
+    var downloadUrl=item.relativeDownloadUrl||item.downloadUrl;
+    download.hidden=!downloadUrl;
+    if(downloadUrl)download.href=downloadUrl;else download.removeAttribute("href");
+    download.download=item.name;
+    cards.push(card);
   });
+  previous.forEach(function(card){
+    if(card.classList.contains("featured"))clearMediaSelection();
+    card.remove();
+  });
+  var next=$("#mediaEmptyState");
+  for(var index=cards.length-1;index>=0;index--){
+    var card=cards[index];
+    if(card.nextElementSibling!==next)grid.insertBefore(card,next);
+    next=card;
+  }
 }
 
 function loadLiveRecordings(){
-  var activeTransport=ensureTransport();if(!activeTransport||typeof activeTransport.getRecordings!=="function")return;
-  return activeTransport.getRecordings().then(function(items){
-    liveRecordings=Array.isArray(items)?items:[];var grid=$(".media-grid"),cards=$$(".media-grid .media-card"),now=new Date(),selectedCard=$(".media-card.featured"),selectedName=selectedCard?selectedCard.dataset.recording||"":"";
-    while(cards.length<liveRecordings.length){
-      var clone=cards[cards.length-1].cloneNode(true);clone.classList.remove("featured");clone.hidden=false;
-      var cloneVideo=$("video",clone),cloneControls=$(".media-player-bar",clone);if(cloneVideo)cloneVideo.remove();if(cloneControls)cloneControls.remove();
-      grid.insertBefore(clone,$("#mediaEmptyState"));cards.push(clone);
+  if(liveRecordingsRequest)return;
+  var activeTransport=ensureTransport();
+  if(!activeTransport||typeof activeTransport.getRecordings!=="function")return;
+  liveRecordingsError=false;
+  liveRecordingsRequest=activeTransport.getRecordings().then(function(items){
+    if(state.connected&&transport===activeTransport&&state.transportMode==="live"){
+      renderRecordingCards(Array.isArray(items)?items:[]);
     }
-    cards.forEach(function(card,index){
-      var item=liveRecordings[index];card.dataset.available=String(Boolean(item));if(!item){card.hidden=true;return}
-      var timestamp=item.modifiedAt||item.createdAt||"",modified=new Date(timestamp),validDate=Number.isFinite(modified.getTime());
-      card.dataset.recording=item.name||"";card.dataset.mediaUrl=item.relativeUrl||item.url||"";
-      card.dataset.today=String(isToday(timestamp,now));
-      card.dataset.downloadKey=JSON.stringify(["live",item.name||"",timestamp,Number(item.size)||0]);
-      var title=$(".media-info-left strong",card),date=$(".media-info-left small",card),size=$(".media-info-right b",card);
-      if(title)title.textContent=item.title||item.name||localize("未命名录像","Untitled recording");
-      if(date)date.textContent=validDate?modified.toLocaleDateString(state.language==="en"?"en-CA":"zh-CN").replace(/\//g,".")+" · "+modified.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}):localize("时间未知","Date unknown");
-      if(size)size.textContent=recordingSize(item.size);
-      renderDownloadedCard(card,"live");
-    });
-    var selected=cards.find(function(card){return card.dataset.recording===selectedName&&card.dataset.available!=="false"})||cards.find(function(card){return card.dataset.available!=="false"});
-    if(selected)selectMediaCard(selected,false);
-    renderMediaFilter();
-  }).catch(function(error){showToast(error.message||"录像列表加载失败","Unable to load recordings")});
+  }).catch(function(){liveRecordingsError=true}).finally(function(){
+    liveRecordingsRequest=null;renderMediaFilter();
+  });
+  renderMediaFilter();
 }
 
 function renderMediaFilter(){
-  var cards=$$(".media-grid .media-card"),visible=0;
+  var live=state.transportMode==="live",cards=$$(".media-grid .media-card"),visible=0;
   cards.forEach(function(card){
-    var available=card.dataset.available!=="false";
-    var show=available&&(mediaFilter==="all"||(mediaFilter==="today"&&card.dataset.today==="true")||(mediaFilter==="downloaded"&&card.dataset.downloaded==="true"));
+    var actual=card.hasAttribute("data-live-recording"),downloaded=card.dataset.downloaded==="true";
+    var show=actual===live&&(mediaFilter==="all"||(mediaFilter==="today"&&card.dataset.today==="true")||(mediaFilter==="downloaded"&&downloaded));
     card.hidden=!show;if(show)visible++;
+    if(actual){
+      var download=$(".media-download-btn",card);
+      $(".media-play-btn",card).setAttribute("aria-label",localize("播放录像","Play recording"));
+      download.textContent=localize("下载","Download");
+      download.classList.toggle("downloaded",downloaded);
+      download.title=downloaded?localize("曾发起下载，可再次下载","Previously requested. Download again."):"";
+    }
   });
-  var active=$(".media-card.featured");if(active&&active.hidden){var firstVisible=cards.find(function(card){return!card.hidden});if(firstVisible)selectMediaCard(firstVisible,false);else pauseMediaPreview()}
-  $$("[data-media-filter]").forEach(function(button){var active=button.dataset.mediaFilter===mediaFilter;button.classList.toggle("active",active);button.setAttribute("aria-pressed",String(active))});
-  var empty=$("#mediaEmptyState");
-  if(!empty){
-    empty=document.createElement("div");empty.id="mediaEmptyState";empty.className="media-empty";
-    empty.innerHTML="<span></span><button type=\"button\"></button>";
-    $("button",empty).addEventListener("click",function(){mediaFilter="all";renderMediaFilter()});
-    $(".media-grid").appendChild(empty);
-  }
-  var emptyLabel=$("span",empty),viewAll=$("button",empty);
-  if(mediaFilter==="downloaded")emptyLabel.textContent=localize("本浏览器尚未下载录像","No recordings downloaded in this browser yet");
-  else if(mediaFilter==="today")emptyLabel.textContent=localize("今天暂无录像","No recordings dated today");
-  else emptyLabel.textContent=localize("暂无录像","No recordings yet");
-  viewAll.textContent=localize("查看全部","View all");viewAll.hidden=mediaFilter==="all";
-  empty.hidden=visible!==0;
+  var active=$(".media-card.featured");if(active&&active.hidden)clearMediaSelection();
+  var labels={all:localize("全部","All"),today:localize("今天","Today"),downloaded:live?localize("下载记录","Download history"):localize("已下载","Downloaded")};
+  $$("[data-media-filter]").forEach(function(button){
+    var key=button.dataset.mediaFilter,selected=key===mediaFilter;
+    button.textContent=labels[key];button.classList.toggle("active",selected);button.setAttribute("aria-pressed",String(selected));
+  });
+  var refresh=$("#refreshRecordings"),empty=$("#mediaEmptyState");
+  refresh.hidden=!live;refresh.disabled=Boolean(liveRecordingsRequest);refresh.textContent=localize("刷新","Refresh");
+  if(live&&liveRecordingsError)empty.textContent=localize("录像列表加载失败，请点击刷新重试","Could not load the recordings. Select Refresh to retry.");
+  else if(live&&liveRecordingsRequest)empty.textContent=localize("正在加载录像…","Loading recordings…");
+  else if(mediaFilter==="downloaded")empty.textContent=live?localize("这个浏览器还没有发起过录像下载","No recording downloads requested in this browser"):localize("还没有已下载的录像","No downloaded recordings yet");
+  else if(mediaFilter==="today")empty.textContent=localize("今天没有录像","No recordings today");
+  else empty.textContent=localize("没有可播放的录像","No recordings available");
+  empty.hidden=visible!==0&&!(live&&liveRecordingsError);
   $(".media-count").textContent=localize(visible+" 个项目",visible+" item"+(visible===1?"":"s"));
 }
 
 function startDownload(btn){
-  if(!state.connected&&state.transportMode==="live"){showToast("请先连接 Manta");return}
-  if(state.transportMode==="live"){
-    var card=btn.closest(".media-card"),item=liveRecordings.find(function(recording){return recording.name===card.dataset.recording});
-    if(!item){showToast("没有找到对应录像","Recording not found");return}
-    state.downloading=true;setModal("downloadModal",true);$("#downloadBar").style.width="12%";$("#downloadPercent").textContent="12%";$("#downloadTitle").textContent=localize("正在从 Manta 下载","Downloading from Manta");$("#cancelDownload").disabled=true;
-    fetch(item.relativeDownloadUrl||item.downloadUrl).then(function(response){if(!response.ok)throw new Error("HTTP "+response.status);return response.blob()}).then(function(blob){
-      var url=URL.createObjectURL(blob),link=document.createElement("a");link.href=url;link.download=item.name||"manta-recording.mp4";document.body.appendChild(link);link.click();link.remove();setTimeout(function(){URL.revokeObjectURL(url)},30000);
-      state.downloading=false;$("#downloadBar").style.width="100%";$("#downloadPercent").textContent="100%";$("#downloadSize").textContent=recordingSize(blob.size);$("#downloadTitle").textContent=localize("下载完成","Download complete");$("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("完成","Done");rememberDownloadedCard(card,"live");
-    }).catch(function(error){state.downloading=false;$("#downloadTitle").textContent=localize("下载失败","Download failed");$("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("关闭","Close");showToast(error.message||"录像下载失败","Recording download failed")});
-    return;
-  }
   state.downloading=true;setModal("downloadModal",true);
   $("#downloadBar").style.width="0%";$("#downloadPercent").textContent="0%";
   $("#downloadSize").textContent="0 MB / 19.4 MB";
@@ -3038,7 +3457,7 @@ function startDownload(btn){
       clearInterval(downloadTimer);state.downloading=false;
       $("#downloadTitle").textContent=localize("下载完成","Download complete");
       $("#cancelDownload").disabled=false;$("#cancelDownload").textContent=localize("完成","Done");
-      var card=btn.closest(".media-card");if(card)rememberDownloadedCard(card,"mock");
+      var card=btn.closest(".media-card");if(card){card.dataset.downloaded="true";btn.classList.add("downloaded");renderMediaFilter()}
       $("#mediaBadge").hidden=false;
       addLog({level:"INFO",source:"MEDIA",message:"录像已保存到 App 素材库",messageEn:"Recording saved to the app media library",category:"system"});
     }
@@ -3062,7 +3481,7 @@ function applyDemoState(name){
   if(name==="gimbalFault")triggerGimbalFault({code:"GMB-MOTION-STALL",message:"连续三个检测窗口内角度与陀螺仪无响应",messageEn:"No angle or gyroscope response across three consecutive detection windows"},false);
   if(name==="hot"){state.temperature=86;addLog({level:"WARNING",source:"PIXHAWK",message:"飞控温度进入警戒区间",messageEn:"Flight-controller temperature entered the warning range",category:"hardware"})}
   if(name==="emergency")setEmergency(true);
-  if(name==="offline"){state.boardOnline=false;state.pixhawkOnline=false;state.imuOnline=false;state.motorsOnline=false;state.gimbalOnline=false;state.gimbalOutputAvailable=false;state.gimbalLinkStatus="offline";state.controlLink=false;state.connection="offline";state.speed=0;state.videoLost=true;$("#videoAlertTitle").textContent=localize("设备连接已断开","Device connection lost");$("#videoAlertMessage").textContent=localize("控制与遥测已锁定，等待板端看门狗确认停车","Control and telemetry are locked while the board watchdog confirms stop.");$("#videoAlert").hidden=false;if(window.resetMantaJoystick)window.resetMantaJoystick();addLog({level:"ERROR",source:"LINK",message:"控制和遥测链路已断开，本机控制已锁定",messageEn:"Control and telemetry links were lost; local control is locked",category:"hardware"})}
+  if(name==="offline"){state.boardOnline=false;state.pixhawkOnline=false;state.imuOnline=false;state.motorsOnline=false;state.gimbalOnline=false;state.gimbalOutputAvailable=false;state.gimbalLinkStatus="offline";state.controlLink=false;state.connection="offline";state.speed=state.transportMode==="live"?null:0;state.videoLost=true;$("#videoAlertTitle").textContent=localize("设备连接已断开","Device connection lost");$("#videoAlertMessage").textContent=localize("控制与遥测已锁定，等待板端看门狗确认停车","Control and telemetry are locked while the board watchdog confirms stop.");$("#videoAlert").hidden=false;if(window.resetMantaJoystick)window.resetMantaJoystick();addLog({level:"ERROR",source:"LINK",message:"控制和遥测链路已断开，本机控制已锁定",messageEn:"Control and telemetry links were lost; local control is locked",category:"hardware"})}
   renderConnection();renderTelemetry();
   if(state.connected)showView("device");
 }
@@ -3104,7 +3523,7 @@ function installEvents(){
     input.addEventListener("keydown",function(e){if(e.key==="Backspace"&&!input.value&&inputs[index-1])inputs[index-1].focus()});
   });
   $$("[data-close-modal]").forEach(function(b){b.addEventListener("click",function(){
-    if(b.dataset.closeModal==="pairingModal"){$$("#pinInputs input").forEach(function(i){i.value=""});validatePin();state.connection=state.discoveredDevices.length?"selecting":"idle";renderConnection();setModal("devicePickerModal",Boolean(state.discoveredDevices.length))}
+    if(b.dataset.closeModal==="pairingModal"){cancelPairingAttempt();$$("#pinInputs input").forEach(function(i){i.value=""});validatePin();state.connection=state.discoveredDevices.length?"selecting":"idle";renderConnection();setModal("devicePickerModal",Boolean(state.discoveredDevices.length))}
     if(b.dataset.closeModal==="devicePickerModal"){state.connection="idle";renderConnection()}
     setModal(b.dataset.closeModal,false)
   })});
@@ -3158,7 +3577,16 @@ function installEvents(){
 if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal control is currently unavailable");return}
     if(gimbalModeBusy)return;
     if(globalThis.MantaFollowFusion?.usesGimbal())return;
-    if(state.trackingActive&&state.runningTrackMode===requestedMode){state.gimbalMode=requestedMode;state.trackMode=requestedMode;renderTrackingMode();showToast("当前跟踪模式已在运行","This tracking mode is already active");return}
+    if(state.trackingActive&&state.runningTrackMode===requestedMode){
+      var tracker=ensureTransport();if(!tracker)return;
+      gimbalModeBusy=true;
+      tracker.gimbal("stop").then(function(){
+        state.gimbalMode="click";state.trackingActive=false;state.trackTarget=null;
+        showToast(localize("已停止云台跟踪","Gimbal tracking stopped"));
+      }).catch(function(error){showToast(error.message||"停止云台跟踪失败")})
+        .finally(function(){gimbalModeBusy=false;renderTrackingMode()});
+      return;
+    }
     if(requestedMode==="click"&&!state.trackingActive){state.clickMarker=null;state.gimbalMode="click";state.trackTarget=null;renderTrackingMode();showToast("点击居中","Click center");return}
     var previousMode=state.gimbalMode,previousTracking=state.trackingActive,previousTrackMode=state.trackMode,previousTrackStatus=state.trackStatus,previousTarget=state.trackTarget;
     state.clickMarker=null;state.gimbalMode=requestedMode;state.trackTarget=null;if(requestedMode!=="click"){state.trackMode=requestedMode;state.trackStatus={locked:false,status:state.trackingActive?"switching":"starting",mode:requestedMode,message:(state.trackingActive?"Switching to ":"Starting ")+({beacon:"UWB Beacon",swimmer:"Swimmer",swim_cap:"Swim cap",vessel:"Vessel",face:"Face"}[requestedMode]||"target")+"..."}}
@@ -3168,58 +3596,72 @@ if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal contr
     renderTrackingMode();
   })});
   $(".video-feed").addEventListener("click",handleGimbalVideoClick);
-  $("#gimbalVideo").addEventListener("loadedmetadata",function(){drawGimbalOverlay();if(state.connected&&state.transportMode!=="live")setGimbalVideoState("live","DEMO")});
-  $("#liveGimbalWebrtc").addEventListener("loadedmetadata",function(){drawGimbalOverlay();if(state.connected&&state.transportMode==="live")setGimbalVideoState("live","WEBRTC")});
-  $("#liveGimbalWebrtc").addEventListener("timeupdate",function(){var video=$("#liveGimbalWebrtc");if(state.connected&&state.transportMode==="live"&&!video.hidden&&video.readyState>=2&&(state.videoLost||gimbalVideoStatus!=="live"||gimbalVideoTransport!=="WEBRTC"))setGimbalVideoState("live","WEBRTC")});
-  $("#liveGimbalFeed").addEventListener("load",function(){clearTimeout(gimbalMjpegRetryTimer);gimbalMjpegRetryTimer=null;setGimbalVideoState("live","MJPEG");drawGimbalOverlay()});
-  $("#liveGimbalFeed").addEventListener("error",function(){
-    if(!state.connected||state.view!=="device"||state.transportMode!=="live")return;
-    setGimbalVideoState("warning");clearTimeout(gimbalMjpegRetryTimer);
-    gimbalMjpegRetryTimer=setTimeout(function(){var image=$("#liveGimbalFeed");image.removeAttribute("src");startMjpegFallback("mjpeg-error")},900);
+  $("#gimbalVideo").addEventListener("loadedmetadata",function(){updateVideoSpecs(this);drawGimbalOverlay();if(state.connected&&state.transportMode!=="live")setGimbalVideoState("live","DEMO")});
+  $("#liveGimbalWebrtc").addEventListener("loadedmetadata",function(){updateVideoSpecs(this);drawGimbalOverlay()});
+  $("#liveGimbalWebrtc").addEventListener("timeupdate",function(){
+    if(gimbalPreviewPath!=="webrtc"||this.requestVideoFrameCallback||!this.srcObject||this.readyState<2)return;
+    var count=this.getVideoPlaybackQuality?.().totalVideoFrames??this.webkitDecodedFrameCount;
+    if(count>gimbalLastFrameCount){gimbalLastFrameCount=count;noteWebrtcFrame(gimbalStreamGeneration);}
   });
+  $("#liveGimbalFeed").addEventListener("load",function(){if(gimbalPreviewPath!=="mjpeg"||!gimbalMjpegPreview?.isActive()||!this.naturalWidth)return;this.hidden=false;clearTimeout(gimbalMjpegWatchdog);gimbalMjpegWatchdog=setTimeout(retryGimbalMjpeg,3200);updateVideoSpecs(this);clearTimeout(gimbalMjpegRetryTimer);gimbalMjpegRetryTimer=null;setGimbalVideoState("live","MJPEG");drawGimbalOverlay()});
+  $("#liveGimbalFeed").addEventListener("error",function(){if(gimbalMjpegPreview&&gimbalMjpegPreview.isActive())retryGimbalMjpeg()});
+  document.addEventListener("visibilitychange",syncVideoSource);
+  window.addEventListener("pagehide",function(){stopLiveGimbalStream()});
+  window.addEventListener("pageshow",syncVideoSource);
   $("#refreshGimbalVideo").addEventListener("click",refreshGimbalVideoStream);
   $("#videoAlert").addEventListener("click",function(event){if(isGimbalVideoInterrupted()){event.preventDefault();event.stopPropagation();refreshGimbalVideoStream()}});
   $("#videoAlert").addEventListener("keydown",function(event){if((event.key==="Enter"||event.key===" ")&&isGimbalVideoInterrupted()){event.preventDefault();refreshGimbalVideoStream()}});
   $("#gimbalBeaconCalibration").addEventListener("click",openBeaconCalibration);
   $("#driveFollowSwitch").addEventListener("click",function(){
+    if(followPositionBusy||(state.followStartPending&&!uwbFollowStartAcknowledged()))return;
     if(state.driveMode!=="auto")return;
     var activeTransport=ensureTransport();if(!activeTransport)return;
-    var followStatus=String(state.uwbFollow&&state.uwbFollow.status||"");
-    var starting=uwbFollowIsStarting();
     if(uwbFollowIsRequested()){
       activeTransport.stopUwbFollow().catch(function(error){showToast(error.message||"停止自动跟随失败")});return;
     }
     if(!state.connected||!state.controlLink){showToast("Manta控制链路未连接");return}
-    activeTransport.startUwbFollow().then(function(result){if(result&&(result.searching||result.state&&result.state.autoResumePending)){showToast(localize("正在搜索 UWB；信号稳定后自动跟随","Searching for UWB; following resumes after signal confirmation"));return}showToast(localize("UWB 自动跟随已启动","UWB following started"))}).catch(function(error){showToast(error.message||"启动自动跟随失败")});
+    if(followSelectionBlocker())return;
+    var startGeneration=driveModeGeneration;
+    var perception=globalThis.MantaFollowFusion;
+    var stableVessel=perception?.stableVesselStart?.();
+    if(!pageCanControl()||state.disarmPending||state.emergency)return;
+    state.stereoFollowStartError="";
+    var options=perception?.startOptions?.()||(stableVessel?{expected_observation:{source:"stereo",target:"vessel"}}:undefined);
+    if(state.transportMode==="live"&&!options?.continuous){showToast(localize("等待定位设置同步","Waiting for position settings"));return}
+    state.followStartPending=true;renderUwbFollow();
+    activeTransport.startUwbFollow(options).then(function(result){
+      if(startGeneration!==driveModeGeneration||state.driveMode!=="auto")return activeTransport.stopUwbFollow();
+      if(result&&result.state)state.uwbFollow=result.state;
+      if(result?.searching&&result.state?.continuousFollow){
+        showToast(localize("搜索已启动，定位确认后将自动武装并跟随","Searching. Will arm and follow after confirmation."));return
+      }
+      if(result&&(result.searching||result.state&&result.state.autoResumePending)){showToast(localize("正在搜索 UWB；信号稳定后自动跟随","Searching for UWB; following resumes after signal confirmation"));return}
+      showToast(stableVessel?localize("双目跟随已启动","Stereo following started"):localize("UWB 自动跟随已启动","UWB following started"));
+    }).catch(function(error){
+      if((options?.continuous||stableVessel)&&startGeneration===driveModeGeneration)state.stereoFollowStartError=error.message;
+      if(error.payload?.armResult||/^(arming_timeout|imu_calibration_active)$/.test(error.payload?.message))showArmFailure(error.message);
+      else showToast(error.message||"启动自动跟随失败");
+    }).finally(function(){state.followStartPending=false;renderUwbFollow()});
   });
-  $$("[data-tracking-method]").forEach(function(methodButton){methodButton.addEventListener("click",function(){
-    var method=methodButton.dataset.trackingMethod;
-    var follow=state.uwbFollow||{};
-    if(uwbFollowIsRequested()){showToast(localize("请先停止跟随，再切换控制方法","Stop following before switching the controller"));return}
-    var activeTransport=ensureTransport();
-    if(!activeTransport||!activeTransport.setUwbFollowMethod){showToast(localize("当前控制链路不支持方法切换","Controller switching is unavailable"));return}
-    $$("[data-tracking-method]").forEach(function(button){button.disabled=true});
-    activeTransport.setUwbFollowMethod(method).then(function(result){
-      if(result&&result.state)state.uwbFollow=result.state;
-      renderUwbFollow();
-      showToast(method==="neural"?localize("已切换为神经网络跟踪","Neural-network tracking selected"):localize("已切换为传统方法跟踪","Traditional tracking selected"));
-    }).catch(function(error){showToast(error.message||localize("控制方法切换失败","Controller switch failed"));renderUwbFollow()});
-  })});
-  $("#beaconCalibrationNext").addEventListener("click",advanceBeaconCalibration);
   function selectFollowPosition(mode){
+    if(followPositionBusy||state.disarmPending||!pageCanControl())return;
     if(uwbFollowIsRequested()){showToast(localize("请先停止跟随，再切换位置","Stop following before changing position"));return}
-    var activeTransport=ensureTransport(),distance=Number($("#sideFollowDistance").value);
-    if(!Number.isFinite(distance)||distance<0.5||distance>20){showToast(localize("侧向间距应为 0.5–20 米","Side distance must be 0.5–20 m"));return}
+    var activeTransport=ensureTransport();
     if(!activeTransport||!activeTransport.setUwbFollowMode){showToast(localize("当前连接不支持位置切换","Position selection is unavailable"));return}
-    $$("[data-follow-mode]").forEach(function(button){button.disabled=true});
-    activeTransport.setUwbFollowMode(mode,distance).then(function(result){
+    followPositionBusy=true;renderUwbFollow();
+    activeTransport.setUwbFollowMode(mode).then(function(result){
       if(result&&result.state)state.uwbFollow=result.state;
       renderUwbFollow();
-      showToast(localize(mode==="left"?"已选择左侧伴随":mode==="right"?"已选择右侧伴随":"已选择后方跟随",mode==="left"?"Left side selected":mode==="right"?"Right side selected":"Rear following selected"));
-    }).catch(function(){showToast(localize("位置切换失败，请先停止跟随并检查间距","Could not change position; stop following and check the distance"));renderUwbFollow()});
+      showToast(mode==="side"?localize("已选择侧向跟随 · 自动选侧","Automatic side follow selected"):localize("已选择后向跟随","Rear follow selected"));
+    }).catch(function(error){showToast(error.message||localize("切换跟随位置失败","Could not change the following position"));
+    }).finally(function(){followPositionBusy=false;renderUwbFollow()});
   }
-  $$("[data-follow-mode]").forEach(function(button){button.addEventListener("click",function(){selectFollowPosition(button.dataset.followMode)})});
-  $("#sideFollowDistance").addEventListener("change",function(){selectFollowPosition((state.uwbFollow||{}).followMode||"rear")});
+  $$("[data-follow-profile]").forEach(function(button){
+    button.addEventListener("click",function(){
+      selectFollowPosition(button.dataset.followProfile);
+    });
+  });
+  $("#beaconCalibrationNext").addEventListener("click",advanceBeaconCalibration);
   $("#beaconCalibrationProfile").addEventListener("change",renderBeaconCalibration);
   $("#beaconCalibrationYawExtent").addEventListener("change",renderBeaconCalibration);
   $("#beaconCalibrationCancel").addEventListener("click",cancelBeaconCalibration);
@@ -3262,9 +3704,16 @@ else{if(!gimbalControlAvailable()){showToast("云台当前不可控制","Gimbal 
   mediaScrubber.addEventListener("pointerup",function(){mediaSeeking=false;seekMediaFromControl();renderMediaPlayer()});
   mediaScrubber.addEventListener("pointercancel",function(){mediaSeeking=false;renderMediaPlayer()});
   $$("[data-media-filter]").forEach(function(button){button.addEventListener("click",function(){mediaFilter=button.dataset.mediaFilter;renderMediaFilter()})});
+  $("#refreshRecordings").addEventListener("click",loadLiveRecordings);
   $(".media-grid").addEventListener("click",function(event){
     var playButton=event.target.closest(".media-play-btn");if(playButton){selectMediaCard(playButton.closest(".media-card"),true);return}
-    var downloadButton=event.target.closest(".media-download-btn");if(downloadButton){if(state.transportMode==="live"||!downloadButton.classList.contains("downloaded"))startDownload(downloadButton);else showToast("演示素材已保存到 App 素材库","Demo recording is already saved in the app library")}
+    var downloadButton=event.target.closest(".media-download-btn");if(!downloadButton)return;
+    var card=downloadButton.closest(".media-card");
+    if(card.hasAttribute("data-live-recording")){
+      if(state.connected)rememberRecordingDownload(card);
+      else{event.preventDefault();showToast("请先连接 Manta","Connect to Manta first")}
+    }else if(downloadButton.classList.contains("downloaded"))showToast("将由原生 App 请求相册权限后保存","The native app will request Photos access before saving");
+    else startDownload(downloadButton);
   });
 $("#imuCalibrationEmergency").addEventListener("click",function(){
 finishImuCalibration(false,localize("用户在校准期间执行了紧急停止。","Emergency stop was executed during calibration."));
@@ -3274,7 +3723,10 @@ setEmergency(true);setModal("imuCalibrationModal",false);
   $("#cancelDownload").addEventListener("click",function(){ if(!state.downloading){setModal("downloadModal",false);$("#cancelDownload").disabled=true;$("#cancelDownload").textContent=localize("下载期间无法切换页面","Navigation is locked during download")} });
   $("#mediaPlayPause").addEventListener("click",toggleMediaPlayback);
   $("#mediaPlaybackRate").addEventListener("change",function(e){ var video=$(".featured video"); if(video)video.playbackRate=Number(e.target.value)||1; renderMediaPlayer(); showToast("已切换至 "+e.target.value+" 倍播放","Playback speed set to "+e.target.value+"×") });
-  ["loadedmetadata","durationchange","timeupdate","ratechange","play","pause","seeking","seeked","ended"].forEach(function(evt){ var v=$(".media-grid video");if(v)v.addEventListener(evt,renderMediaPlayer) });
+  ["loadedmetadata","durationchange","timeupdate","ratechange","play","pause","seeking","seeked","ended"].forEach(function(evt){ $("#recordingsVideo").addEventListener(evt,renderMediaPlayer) });
+  $("#recordingsVideo").addEventListener("error",function(){
+    if(state.view==="media"&&this.getAttribute("src"))showToast("无法加载这段录像，可下载后查看","Could not load the recording. Try downloading it.");
+  });
   document.addEventListener("keydown",function(e){
     if(e.key==="Tab"){
       var modal=$(".modal-backdrop.visible");
@@ -3290,11 +3742,21 @@ setEmergency(true);setModal("imuCalibrationModal",false);
   });
 }
 function seedLogs(){ [ {source:"APP",message:"Manta App Preview 已启动",messageEn:"Manta App Preview started",category:"system"}, {source:"BLE",message:"近距离发现模块待机",messageEn:"Nearby discovery is standing by",category:"hardware"}, {source:"PIXHAWK",message:"等待设备连接",messageEn:"Waiting for device connection",category:"hardware"}, {source:"GIMBAL",message:"测试视频已载入",messageEn:"Test video loaded",category:"hardware"} ].forEach(addLog) }
-installEvents();installJoystick();installArmControl();seedLogs();initializeDemoRecordings();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};if(autoConnectMockPreview&&state.transportMode==="mock")startConnection();
+installEvents();installJoystick();installArmControl();seedLogs();renderTransportMode();renderConnection();renderTelemetry();renderGpsStatus();renderGimbalOsd();renderCalibrationWizard();renderMediaPlayer();renderMediaFilter();showView("device");window.MantaPreview={state:state,getTransport:function(){return transport},showView:showView,showFollowView:function(){showView("device");setDriveMode("auto",true)},followRequested:uwbFollowIsRequested,applyDemoState:applyDemoState,applyLanguage:applyLanguage,openImuCalibrationWizard:openImuCalibrationWizard,selectedExperimentMedia:selectedExperimentMedia,openExperimentRecording:openExperimentRecording,recordingFilename:recordingFilename};if(autoConnectMockPreview&&state.transportMode==="mock")startConnection();
+else if(state.transportMode==="live")restoreRecordingSession();
 })()
 </script>
-<script type="module" src="js/uwb-vision-panel.js?v=20261201-vessel"></script>
-<script type="module" src="js/experiment-panel.js?v=2"></script>
-<script type="module" src="js/cinematography-panel.js?v=5"></script>
+<script type="module" src="js/uwb-vision-panel.js?v=continuous-20261217"></script>
+<template id="stereoDepthTemplate">
+  <div class="stereo-depth-heading" role="status" aria-atomic="true"><b>双目测距</b><span data-depth-reference>等待定位来源</span><span data-depth-status>等待双目数据</span></div>
+  <div class="stereo-depth-values">
+    <span>距离 <strong data-depth-distance>— m</strong></span>
+    <span>方位 <strong data-depth-bearing>—°</strong></span>
+    <span data-depth-rate-label hidden>方位角速度 <strong data-depth-rate>— °/s</strong></span>
+  </div>
+</template>
+<script type="module" src="js/stereo-depth-readout.js?v=20261217-demand-1"></script>
+<script type="module" src="js/experiment-panel.js?v=20261216-side"></script>
+<script type="module" src="js/cinematography-panel.js?v=9"></script>
 </body>
 </html>

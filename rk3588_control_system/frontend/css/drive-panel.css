@@ -1,0 +1,286 @@
+/* Size the drive controls against their quadrant, not the viewport. */
+.quadrant-grid {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.quad-drive > .quad-header {
+  flex: none;
+}
+
+.quad-drive > .drive-body {
+  flex: 1 1 0;
+  container: drive-content / size;
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.05fr) minmax(0, 1.2fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(4px, 1vw, 14px);
+  padding: clamp(4px, 1.2vh, 12px);
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+}
+
+.drive-body > #joystick,
+.drive-body > #driveFollowControl {
+  grid-area: 1 / 1;
+  justify-self: center;
+  width: min(100%, 160px, 100cqh);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.drive-body .joystick-stick {
+  width: 32%;
+  height: 32%;
+  max-width: 48px;
+  max-height: 48px;
+}
+
+.drive-body .drive-follow-switch {
+  width: 85%;
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.drive-body > .relative-position-panel {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1px, 1cqh, 4px);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(3px, 2cqh, 9px);
+}
+
+.drive-body .relative-position-head {
+  flex: none;
+}
+
+.drive-body .relative-position-plot {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+}
+
+.drive-body .relative-position-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.drive-body .relative-sample-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drive-body .relative-grid text,
+.drive-body .relative-axis-label {
+  font-size: 10px;
+}
+
+.drive-body .relative-point-label {
+  font-size: 11px;
+}
+
+.drive-body .uwb-quality-row {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.drive-body > .drive-side {
+  grid-area: 1 / 3;
+  width: 100%;
+  min-width: 0;
+  gap: clamp(3px, 3cqh, 9px);
+}
+
+.drive-body .motor-status-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.drive-body .motor-status-card header span,
+.drive-body .tracking-method-head b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-body .arm-slider,
+.drive-body .disarm-button {
+  width: 100%;
+}
+
+#sideFollowDistance {
+  width: 64px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--t2);
+}
+
+/* Side and spacing share a line so selecting a side does not push the arm controls down. */
+.drive-body #sideFollowOptions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.drive-body #sideFollowOptions > .tracking-method-head:first-child {
+  grid-column: 1 / -1;
+}
+
+.drive-body #sideFollowOptions label {
+  white-space: nowrap;
+}
+
+@container drive-content (min-width: 730px) {
+  .drive-body .relative-position-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 16px;
+  }
+  .drive-body .relative-head-controls { order: 1; flex: 1; }
+  .drive-body .relative-radar-expand { order: 2; flex: none; }
+}
+
+@container drive-content (max-height: 242px) {
+  .drive-body .relative-decision,
+  .drive-body .uwb-path-card { display: none; }
+  .drive-body .tracking-method-control { gap: 4px; }
+  .drive-body .tracking-method-btn { padding: 5px 4px; }
+  .drive-body .motor-status-card { padding: 5px; }
+  .drive-body .motor-status-card strong { margin-top: 3px; }
+  .drive-body .motor-status-card small { margin-top: 2px; }
+  .drive-body .arm-control { margin-top: 0; }
+}
+
+@container drive-content (max-height: 215px) {
+  .drive-body .tracking-method-control > .tracking-method-head:first-child,
+  .drive-body .tracking-method-btn small { display: none; }
+  .drive-body #sideFollowOptions .tracking-method-head { padding: 0; }
+  .drive-body #sideFollowDistance { width: 44px; padding: 3px; }
+  .drive-body .tracking-method-switch { gap: 4px; }
+  .drive-body .drive-speed-readout { padding-bottom: 2px; }
+  .drive-body .drive-speed-readout strong { font-size: 15px; }
+}
+
+@container drive-content (max-height: 150px) {
+  .drive-body .drive-speed-readout,
+  .drive-body .uwb-quality-row,
+  .drive-body .motor-status-card small { display: none; }
+
+  .drive-body > .drive-side,
+  .drive-body .tracking-method-control { gap: 3px; }
+
+  .drive-body .tracking-method-btn {
+    min-height: 22px;
+    padding: 2px 3px;
+    line-height: 1.1;
+  }
+
+  .drive-body #sideFollowDistance { padding-block: 2px; }
+  .drive-body .motor-status-card { padding: 3px; }
+  .drive-body .motor-status-card header { font-size: 8px; gap: 3px; line-height: 10px; }
+  .drive-body .motor-status-card strong { font-size: 10px; line-height: 10px; }
+  .drive-body .arm-control { gap: 2px; }
+  .drive-body .arm-control-head span,
+  .drive-body .arm-control-head strong { font-size: 8px; line-height: 10px; }
+  .drive-body .arm-slider,
+  .drive-body .disarm-button { height: 27px; min-height: 27px; }
+  .drive-body .arm-slider-thumb { width: 19px; height: 19px; }
+  .drive-body .arm-slider-label { inset: 0 3px 0 26px; font-size: 8px; }
+  .drive-body .drive-follow-switch { gap: 3px; }
+  .drive-body .drive-follow-switch strong { font-size: 11px; }
+  .drive-body .drive-follow-switch small { font-size: 7px; }
+}
+
+@container drive-content (max-height: 112px) {
+  .drive-body .relative-position-foot,
+  .drive-body .motor-status-card header span { display: none; }
+  .drive-body .motor-status-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 2px 3px;
+  }
+  .drive-body .motor-status-card strong { margin: 0; font-size: 8px; }
+}
+
+@container drive-content (max-height: 94px) {
+  .drive-body .relative-sample-row[data-kind="trusted"],
+  .drive-body .arm-control-head,
+  .drive-body .drive-side:has(#sideFollowOptions:not([hidden])) .motor-status-row { display: none; }
+  .drive-body .tracking-method-btn { min-height: 20px; }
+}
+
+@container drive-content (max-width: 390px) {
+  .drive-body .tracking-method-btn strong { font-size: 9px; }
+  .drive-body .tracking-method-head { font-size: 8px; }
+  .drive-body #sideFollowDistance { width: 37px; padding-inline: 2px; }
+}
+
+
+@container drive-content (max-width: 250px) and (max-height: 112px) {
+  .drive-body .motor-status-card { gap: 1px; padding-inline: 2px; }
+  .drive-body .motor-link-dot { width: 4px; height: 4px; }
+  .drive-body .motor-status-card strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .quadrant-grid { grid-template-rows: minmax(0, .8fr) minmax(0, 1.2fr); }
+}
+
+@media (max-height: 400px) and (orientation: landscape) {
+  .quadrant-grid { grid-template-rows: minmax(0, .56fr) minmax(0, 1.44fr); }
+  .quad-drive > .drive-body { gap: 4px; padding: 4px; }
+  #uwbVisionModule .uv-mini,
+  #uwbVisionModule .uv-card > .uv-mode { display: none; }
+  #uwbVisionModule .uv-card > .uv-btn { margin-inline-start: auto; }
+}
+
+@media (max-height: 350px) and (orientation: landscape) {
+  .quadrant-grid { grid-template-rows: minmax(0, .42fr) minmax(0, 1.58fr); }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  #relativeRadarDialog > .relative-position-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    grid-template-rows: auto repeat(4, auto) minmax(0, 1fr) auto;
+    gap: 3px 10px;
+    padding: 8px;
+  }
+
+  #relativeRadarDialog .relative-position-head { grid-area: 1 / 1 / 2 / -1; }
+  #relativeRadarDialog .relative-position-plot {
+    grid-area: 2 / 1 / 8 / 2;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+  #relativeRadarDialog .relative-sample-row[data-kind="raw"] { grid-area: 2 / 2; }
+  #relativeRadarDialog .relative-sample-row[data-kind="trusted"] { grid-area: 3 / 2; }
+  #relativeRadarDialog .relative-position-foot { grid-area: 4 / 2; }
+  #relativeRadarDialog .uwb-quality-row { grid-area: 5 / 2; }
+  #relativeRadarDialog .uwb-path-card { grid-area: 6 / 2; min-height: 0; padding-top: 4px; }
+  #relativeRadarDialog .relative-decision { grid-area: 7 / 2; }
+  #relativeRadarDialog .uwb-path-metrics { gap: 3px; }
+  #relativeRadarDialog .uwb-path-legend { display: none; }
+}

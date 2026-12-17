@@ -545,8 +545,8 @@ export class ExperimentLive {
           ? '已收到 IMU 数据，安装轴向待确认'
           : id === 'mode' &&
               this.mode.follow_active === false &&
-              ['left', 'right'].includes(this.mode.follow_side)
-            ? (this.mode.follow_side === 'left' ? '左侧' : '右侧') + '已选 · 跟随待机'
+              ['side', 'left', 'right'].includes(this.mode.follow_side)
+            ? ({ side: '侧向自动选侧', left: '左侧', right: '右侧' })[this.mode.follow_side] + '已选 · 跟随待机'
             : {
                 ok: '数据正常',
                 waiting: '等待首个有效样本',

@@ -7,14 +7,17 @@ const bearing = p => -Math.atan2(p.right_m, p.forward_m) / RAD; // UI uses left-
 const range = p => Math.hypot(p.forward_m, p.right_m);
 const age = (o, now) => Number.isFinite(o?.captured_at_ms) ? now - o.captured_at_ms : null;
 
-// L2 fusion requires a live UWB anchor. A rejected stereo sample falls back to
-// that anchor explicitly; loss of UWB is never silently changed to stereo mode.
-export function evaluateUwbStereo({ uwb, stereo, now = Date.now(), enabled = false, config = {} } = {}) {
+// Select the live observation on every tick. The requested mode remains fusion
+// through either outage, so a recovered sensor can contribute immediately.
+export function evaluateUwbStereo({ uwb, stereo, now = Date.now(), enabled = false, config = {},
+    target = uwb?.target_type ?? stereo?.target_type, maxAgeMs = Infinity } = {}) {
   const c = { ...FUSION_DEFAULTS, maxDistanceDifferenceM: 2, ...config };
-  const uv = validRelativeObservation(uwb, now, c.uwbTimeoutMs);
-  const sv = stereo?.target_type === uwb?.target_type && validRelativeObservation(stereo, now, Math.min(500, c.visionTimeoutMs));
+  const uv = validRelativeObservation(uwb, now, Math.min(maxAgeMs, c.uwbTimeoutMs));
+  const sv = stereo?.source === 'stereo' && stereo.target_type === target
+    && stereo.selection_reason !== 'ambiguous'
+    && validRelativeObservation(stereo, now, Math.min(maxAgeMs, 500, c.visionTimeoutMs));
   const conf = stereo?.model_confidence;
-  const confident = sv && Number.isFinite(conf) && conf >= c.minConfidence;
+  const confident = sv && Number.isFinite(conf) && conf >= c.minConfidence && conf <= 1;
   const box = stereo?.image?.bbox_xyxy_px;
   const state = { enabled, evaluatedAt: now, status: 'disabled', reason: 'disabled',
     uwb: { valid: uv, ageMs: age(uwb, now), distanceM: uv ? range(uwb.position) : null,
@@ -26,10 +29,13 @@ export function evaluateUwbStereo({ uwb, stereo, now = Date.now(), enabled = fal
     skewMs: null, bearingDifferenceDeg: null, distanceDifferenceM: null, visionContribution: 0,
     result: null, observation: null };
   if (!enabled) return state;
-  if (!uv) return { ...state, status: 'waiting', reason: 'uwb_unavailable' };
+  if (!uv && !confident) return { ...state, status: 'waiting', reason: 'position_unavailable' };
   let observation = uwb;
   state.status = 'uwb_only'; state.reason = sv ? 'low_confidence' : 'stereo_unavailable';
-  if (confident) {
+  if (!uv) {
+    observation = stereo;
+    state.status = 'stereo_only'; state.reason = 'uwb_unavailable'; state.visionContribution = 1;
+  } else if (confident) {
     state.skewMs = Math.abs(uwb.captured_at_ms - stereo.captured_at_ms);
     state.bearingDifferenceDeg = wrap(bearing(stereo.position) - bearing(uwb.position));
     state.distanceDifferenceM = Math.abs(range(stereo.position) - range(uwb.position));

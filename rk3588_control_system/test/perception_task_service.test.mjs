@@ -19,10 +19,10 @@ function fixture() {
   return { tasks, perception, ack, packet, now: () => now, advance: amount => { now += amount; } };
 }
 
-test('selection, acknowledged model and fresh observation are separate readiness stages for all three targets', () => {
-  for (const target of ['swimmer', 'swim_cap', 'vessel']) {
+test('selection, acknowledged model and fresh observation are separate readiness stages for all stereo targets', () => {
+  for (const target of ['swimmer', 'swim_cap', 'vessel', 'face']) {
     const f = fixture();
-    f.tasks.setDemand('cinema', target);
+    f.tasks.setDemand('follow', target);
     assert.equal(f.tasks.state().state, 'requested');
     assert.equal(f.tasks.state().loaded_target, null);
     assert.equal(f.ack('ready').code, 'PERCEPTION_TASK_LOADING_REQUIRED');
@@ -102,7 +102,8 @@ test('follow UI separates a selected vessel task from actual model readiness and
   const f = fixture(), routes = new Map();
   const app = { get: (p, fn) => routes.set('GET ' + p, fn), post: (p, fn) => routes.set('POST ' + p, fn) };
   const service = installUwbVisionApi(app, { filename: new URL('./absent-stereo-task-config.json', import.meta.url),
-    getInputs: () => ({}), getTaskState: () => f.tasks.state(),
+    getInputs: () => ({}), clock: f.now, getStereo: (target, now) => f.perception.latest('stereo', target, now),
+    getTaskState: () => f.tasks.state(),
     getTargetCapabilities: () => ({ vessel: { available: true, configured: null } }),
     onFollowSourceChange: (source, target) => f.tasks.setDemand('follow', source === 'uwb' ? null : target) });
   const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
@@ -110,8 +111,25 @@ test('follow UI separates a selected vessel task from actual model readiness and
   assert.equal(res.body.success, true);
   assert.equal(res.body.perception_task.desired_target, 'vessel');
   assert.equal(res.body.perception_task.ready, false);
-  assert.equal(res.body.can_start, true);
-  assert.equal(res.body.start_blocker, null);
+  assert.equal(res.body.can_start, false);
+  assert.equal(res.body.start_blocker, '等待双目模型加载');
+  f.ack('loading'); f.ack('ready');
+  assert.equal(service.read().start_blocker, '等待首帧双目观测');
+  const empty = { status: 'no_target', image: { width: 640, height: 480, bbox_xyxy_px: null },
+    position: null, model_confidence: null };
+  for (const [index, [fields, blocker]] of [
+    [empty, '未检测到目标'], [{ ...empty, selection_reason: 'ambiguous' }, '检测到多个候选，等待单一目标'],
+    [{ position: null }, '已识别目标，等待有效深度'], [{}, null],
+  ].entries()) {
+    f.advance(1);
+    assert.equal(f.perception.ingest(f.packet({ ...fields, sequence: index + 1 }), f.now()).ok, true);
+    assert.equal(service.read().can_start, blocker === null);
+    assert.equal(service.read().start_blocker, blocker);
+  }
+  assert.equal(service.read().state.vision.confidence, 0.9);
+  f.advance(501);
+  assert.equal(service.read().can_start, false);
+  assert.equal(service.read().start_blocker, '双目观测已过期');
   f.ack('loading', { model_id: null }); f.ack('error', { model_id: null, reason: 'model_not_configured' });
   assert.equal(service.read().can_start, false);
   assert.equal(service.read().start_blocker, 'model_not_configured');

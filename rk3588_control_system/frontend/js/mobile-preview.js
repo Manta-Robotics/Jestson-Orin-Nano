@@ -597,13 +597,13 @@
             showToast("请先稳定连接 Manta，再开始 IMU 校准", "Connect to Manta with a stable control link before IMU calibration.");
             return;
         }
-        resetCalibrationWizard();
+        if (!state.calibrationStarted) resetCalibrationWizard();
         renderCalibrationWizard();
         setModal("imuCalibrationModal", true);
     }
 
     function closeImuCalibrationWizard() {
-        if (state.calibrating) {
+        if (state.calibrating && state.calibrationStatus !== "timeout") {
             showToast("校准已开始，请完成飞控要求的六个姿态", "Calibration is active. Complete all six poses requested by the FCU.");
             return;
         }
@@ -630,7 +630,7 @@
         counter.textContent = Math.min(6, state.calibrationConfirmed) + " / 6";
         bar.style.width = Math.max(0, Math.min(100, Number(state.calibrationProgress) || 0)) + "%";
         cancel.hidden = state.calibrationStarted || Boolean(state.calibrationResult);
-        close.hidden = state.calibrationStarted && !state.calibrationResult;
+        close.hidden = state.calibrationStarted && !state.calibrationResult && state.calibrationStatus !== "timeout";
         emergency.hidden = !state.calibrationStarted || Boolean(state.calibrationResult);
         next.disabled = false;
 
@@ -659,9 +659,9 @@
             stage.dataset.pose = "intro";
             progressText.textContent = localize("等待飞控姿态请求", "Waiting for FCU pose request");
             poseTitle.textContent = localize("不要自行切换方向", "Do not choose a pose manually");
-            instruction.textContent = state.transportMode === "live"
-                ? localize("仅当遥测状态为 AWAITING_POSITION 且包含有效 stepCode 时才能确认。", "Confirmation is enabled only when telemetry reports AWAITING_POSITION with a valid stepCode.")
-                : localize("正在准备第一个模拟姿态。", "Preparing the first simulated pose.");
+            instruction.textContent = state.calibrationStatus === "timeout"
+                ? localize("飞控尚未确认，请检查连接。校准仍在等待中。", "Check the FCU link. Confirmation is still pending.")
+                : localize("请保持当前姿态，等待飞控确认后再操作。", "Hold this pose until the FCU responds.");
             next.textContent = localize("等待飞控确认", "Waiting for FCU");
             next.disabled = true;
             return;
@@ -679,103 +679,13 @@
         next.disabled = state.calibrationStatus === "confirming";
     }
 
-    function beginImuCalibration() {
-        if (state.calibrationStarted) return;
-        state.calibrationStarted = true;
-        state.calibrationStatus = "starting";
-        setCalibrationMotionLock(true);
-        renderCalibrationWizard();
-        transport.startImuCalibration("ACCEL").then(function (result) {
-            if (state.transportMode === "mock") {
-                state.calibrationStepCode = 1;
-                state.calibrationStatus = "awaiting_position";
-            } else {
-                state.calibrationStepCode = null;
-                state.calibrationStatus = "waiting_fcu";
-                var calibration = result && result.telemetry && result.telemetry.imuCalibration;
-                if (calibration) handleImuCalibrationTelemetry(calibration);
-            }
-            addLog({ level: "COMMAND", source: "PIXHAWK", message: "IMU 六面校准已启动，推进控制已锁定", messageEn: "Six-position IMU calibration started; thrust control is locked", category: "command" });
-            renderCalibrationWizard();
-        }).catch(function (error) {
-            finishImuCalibration(false, error.message);
-        });
-    }
-
-    function confirmCurrentImuPose() {
-        if (state.calibrationResult) { closeImuCalibrationWizard(); return; }
-        if (!state.calibrationStarted) { beginImuCalibration(); return; }
-        var pose = calibrationPoseByCode(state.calibrationStepCode);
-        if (!pose || state.calibrationStatus === "confirming") return;
-        if (state.transportMode === "live" && state.calibrationStatus !== "awaiting_position") {
-            showToast("仍在等待飞控的 AWAITING_POSITION 状态", "Still waiting for the FCU AWAITING_POSITION state.");
-            return;
-        }
-        state.calibrationStatus = "confirming";
-        renderCalibrationWizard();
-        transport.confirmImuCalibration(pose.code).then(function () {
-            state.calibrationConfirmed = Math.max(state.calibrationConfirmed, CALIBRATION_POSES.indexOf(pose) + 1);
-            state.calibrationProgress = state.calibrationConfirmed / 6 * 100;
-            if (state.transportMode === "mock") {
-                if (pose.code === 6) {
-                    setTimeout(function () { finishImuCalibration(true); }, 500);
-                } else {
-                    state.calibrationStepCode = pose.code + 1;
-                    state.calibrationStatus = "awaiting_position";
-                    renderCalibrationWizard();
-                }
-            } else {
-                state.calibrationStepCode = null;
-                state.calibrationStatus = "waiting_fcu";
-                showToast("确认命令已发送；HTTP 成功不代表该面已完成", "Confirmation sent; HTTP success does not mean the pose is complete.");
-                renderCalibrationWizard();
-            }
-        }).catch(function (error) {
-            state.calibrationStatus = "awaiting_position";
-            showToast(error.message);
-            renderCalibrationWizard();
-        });
-    }
-
-    function handleImuCalibrationTelemetry(calibration) {
-        if (!state.calibrationStarted || state.transportMode !== "live") return;
-        var status = String(calibration.status || "").toUpperCase();
-        var progress = Number(calibration.progress);
-        if (Number.isFinite(progress)) state.calibrationProgress = Math.max(0, Math.min(100, progress));
-        if (/COMPLETE|SUCCESS|DROBOTIC/.test(status)) {
-            finishImuCalibration(true, calibration.instructions);
-            return;
-        }
-        if (/FAIL|ERROR|CANCEL/.test(status)) {
-            finishImuCalibration(false, calibration.instructions || status);
-            return;
-        }
-        if (calibration.active === false) {
-            if (state.calibrationProgress >= 100) finishImuCalibration(true, calibration.instructions);
-            return;
-        }
-        if (status === "AWAITING_POSITION" && calibrationPoseByCode(calibration.stepCode)) {
-            state.calibrationStepCode = Number(calibration.stepCode);
-            state.calibrationStatus = "awaiting_position";
-        } else {
-            state.calibrationStepCode = null;
-            state.calibrationStatus = "waiting_fcu";
-        }
-        renderCalibrationWizard();
-    }
-
-    function finishImuCalibration(success, message) {
-        state.calibrationResult = success ? "success" : "failed";
-        state.calibrationResultMessage = message || (success ? localize("飞控已确认六面校准完成。", "The FCU confirmed all six calibration poses.") : localize("请检查飞控状态后重试。", "Check the FCU status and try again."));
-        state.calibrationStarted = false;
-        state.calibrationStepCode = null;
-        state.calibrationStatus = success ? "complete" : "failed";
-        if (success) state.calibrationProgress = 100;
-        setCalibrationMotionLock(false);
-        $("#imuState").textContent = success ? localize("良好", "Good") : localize("需校准", "Needs calibration");
-        renderCalibrationWizard();
-        showToast(success ? "IMU 六面校准完成" : "IMU 校准未完成", success ? "Six-position IMU calibration complete" : "IMU calibration incomplete");
-    }
+    var imuWizard = window.MantaImuCalibration.create({
+        state: state, transport: function () { return transport; }, render: renderCalibrationWizard,
+        lock: setCalibrationMotionLock, toast: showToast, localize: localize, close: closeImuCalibrationWizard
+    });
+    function handleImuCalibrationTelemetry(sample) { imuWizard.receive(sample); }
+    function confirmCurrentImuPose() { return imuWizard.next(); }
+    function finishImuCalibration(success, message) { imuWizard.finish(success, message); }
 
 var recordingBusy=false,recordingInstance=null,recordingRevision=-1,recordingPastInstances=[],recordingLastError=null;
 function recordingControlAvailable(){
@@ -1039,7 +949,7 @@ function renderRecordTimer(){
         renderGimbalOsd();
         renderCalibrationWizard();
         renderMediaPreviewButton();
-        if (state.calibrationResult) $("#imuState").textContent = state.calibrationResult === "success" ? localize("良好", "Good") : localize("需校准", "Needs calibration");
+        $("#imuState").textContent = state.connected ? imuWizard.statusText() : localize("未连接", "Offline");
         renderLogs();
         updateClock();
         clearTimeout(toastTimer);

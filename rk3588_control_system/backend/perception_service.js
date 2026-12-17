@@ -2,7 +2,7 @@
 // Position is calibrated vessel FRD (forward/right/down, metres), never inferred
 // from a monocular box or from a model's association ranking.
 const SOURCES = ['mono', 'stereo'];
-export const PERCEPTION_TARGETS = Object.freeze(['swimmer', 'swim_cap', 'vessel']);
+export const PERCEPTION_TARGETS = Object.freeze(['swimmer', 'swim_cap', 'vessel', 'face']);
 const TARGETS = PERCEPTION_TARGETS;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value);
@@ -24,6 +24,47 @@ export class PerceptionService {
     this.taskGuard = taskGuard;
     this.channels = new Map();
     this.producers = new Map();
+    this.depthProbe = null;
+  }
+
+  ingestDepthProbe(packet, now = Date.now()) {
+    if (packet?.sensor_id !== 'stereo-front' || !identifier(packet.stream_epoch)
+        || !Number.isSafeInteger(packet.sequence) || packet.sequence < 0 || !finite(packet.captured_at_ms)) {
+      return failure(400, 'PERCEPTION_DEPTH_IDENTITY', 'Invalid depth producer, sequence or capture time');
+    }
+    const age = now - packet.captured_at_ms;
+    if (age > this.maxAgeMs || age < -this.maxFutureMs) {
+      return failure(422, 'PERCEPTION_DEPTH_TIME', 'Depth frame is stale or too far in the future');
+    }
+    const xyz = packet.xyz_camera_m;
+    let distance = null, bearing = null;
+    if (xyz !== null) {
+      if (!Array.isArray(xyz) || xyz.length !== 3 || !xyz.every(finite) || xyz[2] <= 0
+          || Math.hypot(...xyz) > this.maxDistanceM) {
+        return failure(400, 'PERCEPTION_DEPTH_COORDINATES', 'Expected optical right/down/forward metres or null');
+      }
+      distance = Math.hypot(...xyz);
+      bearing = Math.atan2(xyz[0], xyz[2]) * (180 / Math.PI);
+    }
+    const previous = this.depthProbe;
+    if (previous && (packet.captured_at_ms <= previous.captured_at_ms
+        || (packet.stream_epoch === previous.stream_epoch && packet.sequence <= previous.sequence)
+        || (packet.stream_epoch !== previous.stream_epoch && now - previous.captured_at_ms <= this.maxAgeMs))) {
+      return failure(409, 'PERCEPTION_DEPTH_ORDER', 'Older frame or active depth producer');
+    }
+    this.depthProbe = {
+      sensor_id: packet.sensor_id, stream_epoch: packet.stream_epoch, sequence: packet.sequence,
+      captured_at_ms: packet.captured_at_ms, frame: 'camera_optical_rdf',
+      distance_m: distance, bearing_deg: bearing,
+    };
+    return { ok: true, sample: this.latestDepthProbe(now) };
+  }
+
+  latestDepthProbe(now = Date.now()) {
+    if (!this.depthProbe) return null;
+    const age = now - this.depthProbe.captured_at_ms;
+    if (age > this.maxAgeMs || age < -this.maxFutureMs) return null;
+    return { ...this.depthProbe, age_ms: Math.max(0, age) };
   }
 
   ingest(packet, now = Date.now()) {
@@ -36,6 +77,9 @@ export class PerceptionService {
     if ((packet.task_request_id != null || packet.task_generation != null)
         && (!identifier(packet.task_request_id) || !Number.isSafeInteger(packet.task_generation) || packet.task_generation < 0))
       return failure(400, 'PERCEPTION_TASK_IDENTITY', 'Invalid task request or generation');
+    if (packet.source === 'stereo' && packet.track_id != null
+        && (!identifier(packet.track_id) || packet.status !== 'detected'))
+      return failure(400, 'PERCEPTION_TRACK_ID', 'Invalid measured stereo target identity');
     if (packet.source === 'stereo' && this.taskGuard) {
       const gate = this.taskGuard(packet, now);
       if (!gate?.ok) return gate || failure(409, 'PERCEPTION_TASK_REJECTED', 'Stereo task is unavailable');
@@ -118,7 +162,9 @@ export class PerceptionService {
       model_id: packet.model_id, stream_epoch: packet.stream_epoch, sequence: packet.sequence, captured_at_ms: packet.captured_at_ms,
       received_at_ms: now, frame_id: packet.frame_id, status: packet.status,
       image: { width: image.width, height: image.height, bbox_xyxy_px: bbox ? [...bbox] : null },
+      ...(packet.source === 'stereo' && packet.track_id != null ? { track_id: packet.track_id } : {}),
       model_confidence: confidence, selection_score: packet.selection_score ?? null,
+      ...(packet.status === 'no_target' && packet.selection_reason === 'ambiguous' ? { selection_reason: 'ambiguous' } : {}),
       position, depth_valid: position !== null, diagnostics, stream_path: packet.stream_path ?? null
     };
     if (packet.task_request_id != null) {
@@ -131,6 +177,10 @@ export class PerceptionService {
       captured_at_ms: packet.captured_at_ms, retired });
     this.channels.set(key, observation);
     return { ok: true, statusCode: 200, observation: clone(observation) };
+  }
+
+  hasObservation(source, target) {
+    return this.channels.has(`${source}:${target}`);
   }
 
   latest(source, target, now = Date.now()) {
@@ -166,8 +216,15 @@ export class PerceptionService {
 
 export function installPerceptionApi(app, service, { taskService = null, authorize = req =>
   ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress) } = {}) {
-  app.get('/api/perception/state', (_req, res) => res.json({ success: true,
-    data: { ...service.state(), ...(taskService ? { task: taskService.state() } : {}) } }));
+  app.get('/api/perception/state', (_req, res) => res.set('Cache-Control', 'no-store').json({ success: true,
+    data: { ...service.state(), depth_probe: service.latestDepthProbe(),
+      ...(taskService ? { task: taskService.state() } : {}) } }));
+  app.post('/api/perception/depth', (req, res) => {
+    if (!authorize(req)) return res.status(403).json({ success: false, code: 'PERCEPTION_PRODUCER_FORBIDDEN', message: 'Board-local producer required' });
+    const result = service.ingestDepthProbe(req.body);
+    if (!result.ok) return res.status(result.statusCode).json({ success: false, code: result.code, message: result.message });
+    return res.json({ success: true, data: result.sample });
+  });
   app.post('/api/perception/observations', (req, res) => {
     if (!authorize(req)) return res.status(403).json({ success: false, code: 'PERCEPTION_PRODUCER_FORBIDDEN', message: 'Board-local producer required' });
     const result = service.ingest(req.body);

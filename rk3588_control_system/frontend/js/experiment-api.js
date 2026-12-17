@@ -135,7 +135,7 @@
     }
 
     const demoState = {
-        fc_mode: 'MANUAL', armed: false, control_owner: 'uwb', follow_side: 'left', follow_active: false,
+        fc_mode: 'MANUAL', armed: false, control_owner: 'uwb', follow_side: 'side', follow_active: false,
         heading_deg: 82, yaw_rate_deg_s: 4, ground_speed_m_s: 0.6,
         ax_m_s2: 0, ay_m_s2: 0.2, az_m_s2: 9.8, uwb_range_m: 4.2, uwb_bearing_deg: 18,
         gimbal_yaw_deg: 12, gimbal_pitch_deg: 0, gimbal_cmd_yaw_deg: 15, bearing_error_deg: 6,
@@ -145,7 +145,7 @@
         frame_id: 'mock/f' + display_no, play_us: display_no * 200000, t_ms: 10000 + display_no * 200,
         time_kind: 'host_decode', identity: 'exact' }));
     const demoHistory = [
-        [1, 10000, 'mode', 'info', 'MODE_APPLIED', '已选择左侧伴随 · 跟随待机', 'mode_applied', null],
+        [1, 10000, 'mode', 'info', 'MODE_APPLIED', '已选择侧向跟随 · 自动选侧', 'mode_applied', null],
         [2, 10350, 'uwb', 'warn', 'UWB_STALE', 'UWB 实测更新超时', 'alert_open', 'demo-uwb'],
         [3, 11050, 'uwb', 'error', 'UWB_STALE', 'UWB 实测更新超时，已升为错误', 'alert_level', 'demo-uwb'],
         [4, 11700, 'uwb', 'info', 'UWB_STALE', '已恢复收到有效 UWB 实测', 'alert_close', 'demo-uwb'],
@@ -177,7 +177,7 @@
             const elapsed = started == null ? null : Math.max(0, Date.now() - started);
             const readings = {
                 fc: [demoReading('heading_deg', '航向', '°'), demoReading('yaw_rate_deg_s', '艏向角速度', '°/s'), demoReading('ground_speed_m_s', '航速', 'm/s')],
-                mode: [demoReading('fc_mode', '飞控'), demoReading('armed', '解锁', null, state.armed?.armed ?? false), demoReading('follow_side', '伴随位置', null, state.uwbFollow?.followMode || 'left'), demoReading('follow_active', '跟随', null, state.uwbFollow?.active ?? false)],
+                mode: [demoReading('fc_mode', '飞控'), demoReading('armed', '解锁', null, state.armed?.armed ?? false), demoReading('follow_side', '伴随位置', null, state.uwbFollow?.followMode || 'rear'), demoReading('follow_active', '跟随', null, state.uwbFollow?.active ?? false)],
                 imu: [demoReading('ax_m_s2', '前轴加速度', 'm/s²'), demoReading('ay_m_s2', '右轴加速度', 'm/s²'), demoReading('az_m_s2', '下轴加速度', 'm/s²')],
                 uwb: [demoReading('uwb_range_m', '上次实测距离', 'm', 4.2, 'last_valid'), demoReading('uwb_bearing_deg', '上次实测方位', '°', 18, 'last_valid')],
                 gimbal: [demoReading('gimbal_yaw_deg', '实测偏航', '°'), demoReading('gimbal_cmd_yaw_deg', '目标偏航', '°'), demoReading('bearing_error_deg', '目标相对镜头方位', '°')],

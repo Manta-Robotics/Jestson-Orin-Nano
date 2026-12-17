@@ -15,6 +15,16 @@ const targets = {
     searching: '正在寻找泳者', lost: '已丢失目标', idle: '尚未跟踪'
 };
 const intents = { MOVE: '移动取景', RELATIVE_HOLD: '保持相对位置', WORLD_HOLD: '原地保持', STOP: '停机' };
+const blockers = {
+    pixhawk_offline: '等待飞控连接',
+    uwb_stale: '等待新的 UWB 距离与方位',
+    uwb_untrusted: 'UWB 测量暂未通过质量检查',
+    stereo_unavailable: '等待双目目标位置',
+    imu_stale: '等待飞控航向数据',
+    pilot_steering_not_ready: '等待飞控转向配置',
+    holding_distance: '目标太近，船体已暂停跟随，云台继续跟踪',
+    target_identity_changed: 'UWB 目标信标已变化'
+};
 const sceneRanges = [2, 5, 10, 20, 50, 100, 200];
 
 function finite(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
@@ -27,15 +37,18 @@ function visionSpec(value, fallback) {
 }
 
 export function normalizeCinemaScene(value, receivedAt = Date.now()) {
-    if (!value || value.frame !== 'boat_origin_ne') return null;
+    if (!value || !['boat_origin_ne', 'boat_origin_frd'].includes(value.frame)) return null;
     const boatHeading = finite(value.boat?.heading_deg);
     const gimbal = value.gimbal || {};
+    const vesselFrame = value.frame === 'boat_origin_frd';
     return {
         status: value.status === 'live' ? 'live' : 'unavailable',
         source: typeof value.source === 'string' ? value.source : null,
-        frame: 'boat_origin_ne', sample_at_ms: finite(value.sample_at_ms), age_ms: finite(value.age_ms), received_at_ms: receivedAt,
+        frame: value.frame, sample_at_ms: finite(value.sample_at_ms), age_ms: finite(value.age_ms), received_at_ms: receivedAt,
         boat: { north_m: 0, east_m: 0, heading_deg: boatHeading },
-        swimmer: point(value.swimmer),
+        // The plot uses north/east as its vertical/horizontal fields.
+        swimmer: vesselFrame ? point({ north_m: value.swimmer?.forward_m, east_m: value.swimmer?.right_m }) : point(value.swimmer),
+        relative_bearing_deg: finite(value.relative_bearing_deg),
         trail: (Array.isArray(value.trail) ? value.trail : []).slice(-60).map(sample => {
             const position = point(sample);
             return position ? { ...position, at_ms: finite(sample.at_ms) } : null;
@@ -59,7 +72,7 @@ export function cinemaScenePlot(scene, now = Date.now()) {
     const project = sample => ({ x: 180 + sample.east_m * scale, y: 132 - sample.north_m * scale });
     const swimmer = project(scene.swimmer);
     const trail = samples.map(project);
-    const heading = scene.boat.heading_deg;
+    const heading = scene.frame === 'boat_origin_frd' ? 0 : scene.boat.heading_deg;
     const yaw = scene.gimbal.valid ? scene.gimbal.yaw_relative_deg : null;
     const aim = heading === null || yaw === null ? null : (() => {
         const radians = (heading + yaw) * Math.PI / 180;
@@ -98,6 +111,7 @@ export function normalizeCinematography(data) {
 
 export function cinematographyTargetLabel(data) {
     if (data.p_enabled && data.gimbal_model?.configured === false) return `等待${perceptionTargetName(data.vision_target)}模型配置`;
+    if (!data.p_enabled && data.target_state === 'searching') return '正在搜索 UWB 信标';
     const label = data.vision_target !== 'swimmer' && data.p_enabled
         ? ({ detected: '已检测到' + targetNames[data.vision_target], searching: '正在寻找' + targetNames[data.vision_target] }[data.target_state] || targets[data.target_state] || '—')
         : targets[data.target_state] || '—';
@@ -119,15 +133,15 @@ function mount(preview, request) {
       </header>
       <div class="cinema-workbench">
         <section class="cinema-scene" aria-labelledby="cinemaSceneTitle">
-          <div class="cinema-section-heading"><div><h3 id="cinemaSceneTitle">本船与目标</h3><p>以本船为中心，北向朝上</p></div><span id="cinemaSceneSource" class="cinema-source">等待数据</span></div>
+          <div class="cinema-section-heading"><div><h3 id="cinemaSceneTitle">本船与目标</h3><p id="cinemaSceneOrientation">以本船为中心，北向朝上</p></div><span id="cinemaSceneSource" class="cinema-source">等待数据</span></div>
           <div class="cinema-plot" id="cinemaPlot">
             <svg id="cinemaSceneSvg" viewBox="0 0 360 264" role="img" aria-label="本船与目标相对位置、目标轨迹及云台指向">
               <g class="cinema-chart-grid" aria-hidden="true">
                 <circle cx="180" cy="132" r="96"></circle><circle cx="180" cy="132" r="48"></circle>
                 <path d="M180 36v192M84 132h192"></path>
               </g>
-              <text class="cinema-compass" x="180" y="23" text-anchor="middle">北</text>
-              <text class="cinema-compass" x="300" y="136">东</text>
+              <text class="cinema-compass" id="cinemaPlotUp" x="180" y="23" text-anchor="middle">北</text>
+              <text class="cinema-compass" id="cinemaPlotRight" x="300" y="136">东</text>
               <path id="cinemaTrail" class="cinema-trail" d=""></path>
               <line id="cinemaAim" class="cinema-aim" x1="180" y1="132" x2="180" y2="132" hidden></line>
               <g id="cinemaBoat" class="cinema-boat" transform="translate(180 132)"><path d="M0 -19L12 14Q0 20 -12 14Z"></path><path d="M0 -14V10"></path></g>
@@ -227,12 +241,16 @@ function mount(preview, request) {
     function renderScene(simulated) {
         const scene = data.scene;
         const plot = cinemaScenePlot(scene);
+        const vesselFrame = scene?.frame === 'boat_origin_frd';
         const empty = find('#cinemaSceneEmpty');
         const swimmer = find('#cinemaSwimmerMarker');
         const aim = find('#cinemaAim');
         const trail = find('#cinemaTrail');
         const boat = find('#cinemaBoat');
         const targetName = data.p_enabled ? perceptionTargetName(data.vision_target) : '信标目标';
+        find('#cinemaSceneOrientation').textContent = vesselFrame ? '以本船为中心，船首朝上' : '以本船为中心，北向朝上';
+        find('#cinemaPlotUp').textContent = vesselFrame ? '船首' : '北';
+        find('#cinemaPlotRight').textContent = vesselFrame ? '右舷' : '东';
         swimmer.querySelector('text').textContent = targetName;
         find('#cinemaTargetLegend').textContent = targetName;
         empty.hidden = Boolean(plot);
@@ -249,13 +267,15 @@ function mount(preview, request) {
         find('#cinemaTrailLegend').textContent = `目标相对轨迹${positionLabel ? '（' + positionLabel + '）' : ''}`;
         const distance = plot?.distance_m ?? (data.position_source === 'uwb' ? data.uwb_distance_m : null);
         find('#cinematographyDistance').textContent = distance === null ? '—' : distance.toFixed(2) + ' m';
-        const relativeBearing = plot && plot.heading !== null ? (plot.bearing_deg - plot.heading + 540) % 360 - 180 : null;
+        const relativeBearing = plot ? scene.relative_bearing_deg
+            ?? (plot.heading !== null ? (plot.bearing_deg - plot.heading + 540) % 360 - 180 : null) : null;
         find('#cinemaRelativeBearing').textContent = relativeBearing === null ? '—' : `${relativeBearing >= 0 ? '右' : '左'} ${Math.abs(relativeBearing).toFixed(0)}°`;
         const yaw = plot && scene.gimbal.valid ? scene.gimbal.yaw_relative_deg : null;
         find('#cinemaGimbalAngle').textContent = yaw === null ? '—' : `${yaw >= 0 ? '右' : '左'} ${Math.abs(yaw).toFixed(0)}°`;
-        find('#cinemaSceneDescription').textContent = simulated ? '本地界面模拟。轨迹仅展示目标相对船体的位置变化。'
-            : plot ? `板端${positionLabel ? ' ' + positionLabel : ''}相对解算；轨迹表示目标相对船体的位置变化。`
-            : data.position_source === 'stereo' ? '等待双目有效深度与相对位置。云台独立视觉跟踪，不使用双目控制云台。' : '位置或姿态尚无有效数据；不会用估计值代替实测方向。';
+        find('#cinemaSceneDescription').textContent = simulated ? '本地界面模拟。轨迹表示目标相对本船的位置变化。'
+            : vesselFrame ? '航向暂不可用，显示信标相对船首的实测位置。'
+            : plot ? '轨迹表示目标相对本船的位置变化。'
+            : data.position_source === 'stereo' ? '等待双目有效深度与相对位置。' : '等待板端收到有效的 UWB 距离和方位。';
         find('#cinemaSceneSvg').setAttribute('aria-label', plot
             ? `${targetName}在本船${find('#cinemaRelativeBearing').textContent}，距离${find('#cinematographyDistance').textContent}；云台相对船首${find('#cinemaGimbalAngle').textContent}`
             : '本船与目标相对位置暂无有效数据');
@@ -263,9 +283,10 @@ function mount(preview, request) {
 
     function render() {
         const simulated = preview.state.transportMode === 'mock';
-        status.textContent = (simulated ? '演示 · ' : '') + (states[data.state] || '状态未知');
+        const waiting = data.can_stop && ['stereo_unavailable', 'uwb_stale'].includes(data.reason);
+        status.textContent = (simulated ? '演示 · ' : '') + (waiting ? '持续搜索 · 推进停止' : states[data.state] || '状态未知');
         status.dataset.state = data.state;
-        reason.textContent = [data.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
+        reason.textContent = [blockers[data.reason] || data.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
         vision.checked = data.p_enabled === true;
         const visualReady = data.vision_targets[data.vision_target]?.available === true;
         vision.disabled = busy || !canRequestCinematography(data, authority, 'vision');
@@ -296,7 +317,7 @@ function mount(preview, request) {
         find('#cinematographyTarget').textContent = cinematographyTargetLabel(data);
         find('#cinematographyIntent').textContent = data.intent_mode === 'WORLD_HOLD' && data.executed_mode === 'STOP'
             ? '原地停机（策略请求原地保持）' : intents[data.intent_mode] || '—';
-        if (cameraMode) cameraMode.textContent = data.state !== 'running' ? '运镜待机 · 云台未接管'
+        if (cameraMode) cameraMode.textContent = waiting ? '运镜搜索中 · 推进停止' : data.state !== 'running' ? '运镜待机 · 云台未接管'
             : data.p_enabled ? `云台独立视觉：${perceptionTargetName(data.vision_target)}` : '视觉关闭 · UWB 指向';
         renderScene(simulated);
         const signature = JSON.stringify(data.modes);
@@ -420,6 +441,8 @@ function mount(preview, request) {
     });
     window.addEventListener('pagehide', close);
     window.addEventListener('pageshow', event => { if (event.persisted && !panel.hidden) open(); });
+    // The navigation event may precede loading this module on a slow connection.
+    if (!panel.hidden) open();
 }
 
 if (typeof window !== 'undefined' && window.MantaPreview && window.MantaAppTransport) {

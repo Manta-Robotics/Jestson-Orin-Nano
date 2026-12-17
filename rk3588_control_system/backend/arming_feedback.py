@@ -27,7 +27,7 @@ class ArmingFeedback:
         if not match:
             return
         now = self.clock()
-        self.prearm = {'reason': match.group(2).strip(), 'at': now}
+        self.prearm = {'reason': match.group(2).strip(), 'at': now, 'kind': match.group(1).lower()}
         self.send('prearm_status', {
             'reason': self.prearm['reason'],
             'updatedAt': int(self.wall_clock() * 1000),
@@ -35,7 +35,7 @@ class ArmingFeedback:
         # Some FCUs send the explanatory STATUSTEXT just after COMMAND_ACK.
         # Update that same failed transaction so clients can include the reason.
         if self.last_failure and 0 <= now - self.last_failure[1] <= 1.0:
-            result = dict(self.last_failure[0], reason=self.prearm['reason'])
+            result = dict(self.last_failure[0], reason=self.prearm['reason'], reasonSource=self.prearm['kind'])
             self.last_failure = (result, self.last_failure[1])
             self.send('arm_ack', result)
 
@@ -56,6 +56,8 @@ class ArmingFeedback:
             'result': result,
             'resultName': result_name,
             'reason': reason,
+            'reasonSource': ('recent' if self.prearm['at'] < request['sentAt']
+                             else self.prearm['kind']) if reason else '',
             'updatedAt': int(self.wall_clock() * 1000),
         }
         if request['action'] == 'arm' and result not in (0, 5):

@@ -7,6 +7,9 @@ import {calibrationUwbObservation} from '../backend/beacon_calibration_input.js'
 import {computeBeaconControl} from '../backend/gimbal_beacon.js';
 import {UwbFollowController} from '../backend/uwb_follow.js';
 import {IntermittentUwbFollow} from '../backend/uwb_target_prediction.js';
+import {UwbRawControl} from '../backend/uwb_raw_control.js';
+import {UwbUsbSource} from '../backend/uwb_usb_source.js';
+import {selectRelativeControlTelemetry} from '../backend/relative_position_control.js';
 
 const now=10000;
 const packet=()=>({online:true,fresh:true,measurementStatus:'trusted',source:'USB_SERIAL',
@@ -82,15 +85,86 @@ test('explicit horizontal hold targets zero instead of retaining a tilted pose, 
   }
 });
 
-test('server control path shares smooth telemetry without selecting raw candidates',()=>{
+function serverUwbContext(uwb, overrides = {}) {
   const source=fs.readFileSync(new URL('../backend/server.js',import.meta.url),'utf8');
   const start=source.indexOf('function stabilizeBeaconUwb('),end=source.indexOf('\nfunction setBeaconAbsoluteCommand',start);
-  const u=new SmoothedUwbOutput().view(packet(),now);
-  const ctx={systemState:{telemetry:{uwb:u}},directUwbGuidance:true,Date,Number};
+  const ctx = { systemState: { isConnected: true, telemetry: { uwb } },
+    directUwbGuidance: true, JETSON_UWB_ONLY: true, UWB_USB_ENABLED: true,
+    uwbFollowMode: 'rear', sidePrecision: null, uwbOnlyTelemetry: input => input,
+    uwbVisionService: { followSource: 'uwb', visionTarget: 'vessel', guidance: () => null },
+    perceptionService: { latest: () => null }, uwbFollowController: { config: { uwbTimeoutMs: 450 } },
+    smoothedUwbOutput: new SmoothedUwbOutput(), rearUsbControl: new UwbRawControl(),
+    selectRelativeControlTelemetry, ...overrides };
   vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);
+  return ctx;
+}
+
+test('shared gimbal and non-Jetson views use the admitted smooth coordinates',()=>{
+  const u=new SmoothedUwbOutput().view(packet(),now);
+  const ctx=serverUwbContext(u,{JETSON_UWB_ONLY:false});
   const result=ctx.sharedUwbControlTelemetry(now).uwb;
   assert.equal(result.controlSource,'smoothed');assert.equal(result.distanceM,2);assert.equal(result.directControl,true);
-  assert.doesNotMatch(source,/rawUwbControl|uwb_raw_distance_m|uwb_raw_azimuth_deg/);
+  assert.equal(ctx.sharedUwbControlTelemetry(now,true).uwb.controlSource,'smoothed');
+});
+
+test('Jetson rear follow uses complete USB frames across 180 degrees at 66 degrees per second',()=>{
+  let at = now;
+  const usb = new UwbUsbSource({ max_azimuth_rate_deg_s: 45, speed_gate_enabled: false,
+    output_speed_gate_enabled: false, measurement_expiry_enabled: false }, {},
+  { monotonic: () => at, wall: () => at });
+  usb.accept({ type: 'connection', connected: true });
+  const display = new SmoothedUwbOutput();
+  const ctx = serverUwbContext({});
+  const controller = new UwbFollowController({ execution_mode: 'relative_imu', bearing_sign: 1,
+    bearing_scale: 1, bearing_offset_deg: 0,
+    following_distance_m: 0.5, safety_distance_m: 0.3, arc_follow: { enabled: true } });
+  let latest;
+  for (let i = -5; i <= 80; i++) {
+    at += 25;
+    const angle = (178 + Math.floor(Math.max(0,i) * 66 / 40)) % 360;
+    usb.accept({ type: 'position', version: 0x0102, sequenceId: i + 6, anchorId: 1, tagId: 5557,
+      azimuthDeg: angle, distanceCm: 250, elevationDeg: 0 });
+    latest = display.view(usb.snapshot(),at);
+    ctx.systemState.telemetry = { uwb: latest, flightMode: 'MANUAL', armed: true,
+      attitude: { yaw: 0, updatedAt: at }, pilotSteering: { ready: true, type: 0 } };
+    if (i < 0) continue;
+    const control = ctx.sharedUwbControlTelemetry(at,true);
+    const expected = angle >= 180 ? angle - 360 : angle;
+    assert.equal(control.uwb.controlSource,'raw');
+    assert.equal(control.uwb.measurementUpdatedAt,at);
+    assert.ok(Math.abs(control.uwb.azimuthDeg - expected) < 1e-9);
+    assert.ok(Math.abs(control.uwb.distanceM - 2.5) < 1e-9);
+    assert.ok(Math.abs(Math.hypot(control.uwb.relativeXM,control.uwb.relativeYM) - 2.5) < 1e-9);
+    const result = controller.update({ now: at, telemetry: control, connected: true });
+    assert.equal(result.safe,true);
+    assert.ok(Math.abs(result.controlBearingDeg - expected) < 1e-9,
+      `expected ${expected}°, received ${result.controlBearingDeg}° at frame ${i}`);
+    assert.equal(ctx.sharedUwbControlTelemetry(at).uwb.azimuthDeg,latest.azimuthDeg);
+  }
+  assert.ok(Math.abs(ctx.sharedUwbControlTelemetry(at,true).uwb.azimuthDeg - latest.azimuthDeg) > 60);
+  for (const side of ['left','right']) {
+    ctx.uwbFollowMode = side;
+    assert.equal(ctx.sharedUwbControlTelemetry(at,true).uwb.azimuthDeg,latest.azimuthDeg);
+  }
+  ctx.uwbFollowMode = 'rear';
+  ctx.uwbVisionService.followSource = 'stereo';
+  assert.equal(ctx.sharedUwbControlTelemetry(at,true).uwb.controlSource,'stereo');
+  ctx.uwbVisionService.followSource = 'uwb';
+  const stale = ctx.sharedUwbControlTelemetry(at+451,true);
+  assert.equal(stale.uwb.fresh,false);
+  assert.equal(controller.preflight({ now: at+451, telemetry: stale, connected: true }).reason,'uwb_stale');
+  at += 25;
+  usb.accept({ type: 'position', version: 0x0102, sequenceId: 87, anchorId: 1, tagId: 5557,
+    azimuthDeg: 305, distanceCm: 20, elevationDeg: 0 });
+  latest = display.view(usb.snapshot(),at);
+  ctx.systemState.telemetry.uwb = latest;
+  ctx.systemState.telemetry.attitude.updatedAt = at;
+  const near = ctx.sharedUwbControlTelemetry(at,true);
+  assert.ok(near.uwb.distanceM <= 0.21);
+  assert.equal(controller.update({ now: at, telemetry: near, connected: true }).throttlePercent,0);
+  usb.accept({ type: 'connection', connected: false });
+  ctx.systemState.telemetry.uwb = display.view(usb.snapshot(),at);
+  assert.equal(ctx.sharedUwbControlTelemetry(at,true).uwb.fresh,false);
 });
 
 test('status UI shows unavailable elevation explicitly and removes raw overlay selection',()=>{

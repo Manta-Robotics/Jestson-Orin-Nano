@@ -138,7 +138,20 @@ class FrameSession:
         self.next_slot += PERIOD_MS
         return decision
 
+    def _flush(self, message):
+        # Evaluate only already-buffered images. Do not advance the camera clock.
+        through = message.get("throughMs")
+        if (not self.pending or self.next_slot >= WINDOW_MS
+                or message.get("frameId") != self.last_id or message.get("timeMs") != self.last_ms
+                or type(through) not in (int, float) or not math.isfinite(through)
+                or not self.start_ms + self.next_slot <= through <= self.last_ms + MAX_FRAME_GAP_MS):
+            raise ValueError("Invalid PPO decision deadline")
+        return dict(type="sample", frameId=self.last_id, timeMs=self.last_ms,
+                    flushed=True, decision=self._decide(), policyVersion=self.actor.version)
+
     def receive(self, message):
+        if message.get("type") == "decide":
+            return self._flush(message)
         if message.get("type") != "frame":
             raise ValueError("Expected camera frame")
         frame_id, now, enabled = (message[key] for key in ("frameId", "timeMs", "visualEnabled"))
@@ -146,7 +159,11 @@ class FrameSession:
             raise ValueError("Camera frame ID did not advance")
         if type(now) not in (int, float) or not math.isfinite(now) or now < 0:
             raise ValueError("Invalid camera clock")
-        if self.last_ms is not None and not 0 < now - self.last_ms <= MAX_FRAME_GAP_MS:
+        reset = message.get("resetWindow", False)
+        if type(reset) is not bool:
+            raise ValueError("Invalid policy window reset")
+        if self.last_ms is not None and (now <= self.last_ms
+                                         or (not reset and now - self.last_ms > MAX_FRAME_GAP_MS)):
             raise ValueError("Camera clock discontinuity")
         if type(enabled) is not bool or (not enabled and message.get("target") is not None):
             raise ValueError("Unexpected visual observation while detection is disabled")
@@ -156,7 +173,9 @@ class FrameSession:
                 raise ValueError("Expected a supported JPEG camera frame")
             channels = prepare_frame(image, target_map)
 
-        if self.start_ms is None or now - self.start_ms >= WINDOW_MS or self.enabled != enabled:
+        # A target pause invalidates recurrent state and pending images, but not
+        # the monotonic intent ID checked by the vessel executor.
+        if reset or self.start_ms is None or now - self.start_ms >= WINDOW_MS or self.enabled != enabled:
             self.actor.reset_window()
             self.pending.clear()
             self.start_ms = now
@@ -175,12 +194,30 @@ class FrameSession:
         if elapsed == self.next_slot:
             decision = self._decide()
         self.last_id, self.last_ms, self.enabled = frame_id, now, enabled
-        return dict(type="sample", frameId=frame_id, timeMs=now,
-                    decision=decision, policyVersion=self.actor.version)
+        reply = dict(type="sample", frameId=frame_id, timeMs=now,
+                     decision=decision, policyVersion=self.actor.version)
+        if self.pending and self.next_slot < WINDOW_MS:
+            reply["nextDecisionMs"] = self.start_ms + self.next_slot
+        return reply
 
 
 def emit(message):
     print(json.dumps(message, separators=(",", ":"), allow_nan=False), flush=True)
+
+
+def warm_actor(actor):
+    # Warm preprocessing and the strided batches used by live decisions before
+    # accepting timestamped frames. The first real input has a 600 ms gap budget.
+    sample = prepare_frame(Image.new("RGB", SIZE), person_map(None))
+    devices = [torch.cuda.current_device()] if actor.device.type == "cuda" else []
+    with torch.random.fork_rng(devices=devices):
+        for count in (1, 2, 3, 4):
+            actor.decide([sample] * count, 0)
+            actor.decide([sample] * count, PERIOD_MS)
+    actor.intent_id = -1
+    actor.reset_window()
+    if devices:
+        torch.cuda.synchronize(actor.device)
 
 
 def main():
@@ -197,12 +234,7 @@ def main():
             torch.manual_seed(args.seed)
         device = args.device if args.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
         actor = CinemaActor(device=device)
-        # Verify this board can execute the archived graph before announcing readiness.
-        with torch.inference_mode():
-            zero = actor.action.new_zeros
-            actor.net(zero((1, 5, SIZE[1], SIZE[0])), actor.action, zero((3,)), zero((1,)), actor.hidden, zero((1,)))
-            if actor.device.type == "cuda":
-                torch.cuda.synchronize(actor.device)
+        warm_actor(actor)
         session = FrameSession(actor)
         emit(dict(type="ready", policyVersion=actor.version, device=device))
         while True:

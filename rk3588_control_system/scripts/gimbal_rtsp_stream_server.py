@@ -34,15 +34,17 @@ PROXY_HOST = str(VIDEO.get('proxy_host', '127.0.0.1')).strip() or '127.0.0.1'
 RTSP_INPUT = str(VIDEO.get('recognition_input', VIDEO.get('rtsp_input', VIDEO.get('input_url', '')))).strip()
 ENV_INPUT = str(os.environ.get('GIMBAL_VIDEO_INPUT', '')).strip()
 INPUT_URL = ENV_INPUT or RTSP_INPUT
+RTSP_TRANSPORT = os.environ.get('GIMBAL_VIDEO_RTSP_TRANSPORT') or str(VIDEO.get('rtsp_transport', 'tcp'))
 FRAME_FPS = int(VIDEO.get('fps', 25))
 LOW_LATENCY = bool(VIDEO.get('low_latency', True))
 VIDEO_ROTATION_DEG = int(VIDEO.get('rotation_deg', 0))
 if VIDEO_ROTATION_DEG not in (0, 90, 180, 270):
     raise SystemExit('gimbal.video.rotation_deg must be 0, 90, 180, or 270')
 FRAME_STALL_SECONDS = max(1.0, float(VIDEO.get('stall_reconnect_seconds', 2.0)))
+FIRST_FRAME_TIMEOUT_SECONDS = max(FRAME_STALL_SECONDS, float(VIDEO.get('first_frame_timeout_seconds', 15.0)))
 MOBILE_WIDTH = max(160, int(VIDEO.get('mobile_width', 960)))
 MOBILE_HEIGHT = max(90, int(VIDEO.get('mobile_height', 540)))
-MOBILE_FPS = max(1.0, float(VIDEO.get('mobile_fps', 12)))
+MOBILE_FPS = min(5.0, max(1.0, float(VIDEO.get('mobile_fps', 12))))
 MOBILE_JPEG_QUALITY = min(95, max(35, int(VIDEO.get('mobile_jpeg_quality', 68))))
 
 if not INPUT_URL.lower().startswith('rtsp://'):
@@ -61,6 +63,30 @@ FRAME_SEQUENCE = 0
 ALIGNMENT_ENABLED = av is not None and VIDEO.get('shared_frame_alignment', True) is not False
 
 
+def clear_capture_frames(error: str) -> None:
+    with FRAME_CHANGED:
+        FRAME_CACHE.update(bytes=b'', timestamp=0.0, metadata=None, error=error)
+        MOBILE_FRAME_CACHE.update(bytes=b'', timestamp=0.0, metadata=None)
+        FRAME_HISTORY.clear()
+        FRAME_READY.clear()
+        MOBILE_FRAME_READY.clear()
+        FRAME_CHANGED.notify_all()
+
+
+def frame_is_fresh(cache) -> bool:
+    return bool(cache['bytes']) and 0 <= time.monotonic() - cache['timestamp'] <= FRAME_STALL_SECONDS
+
+
+def publish_frame(payload: bytes, stamp: float, metadata) -> None:
+    global FRAME_SEQUENCE
+    with FRAME_CHANGED:
+        FRAME_SEQUENCE += 1
+        FRAME_HISTORY.append((FRAME_SEQUENCE, payload, metadata))
+        FRAME_CACHE.update(timestamp=stamp, bytes=payload, metadata=metadata, error='')
+        FRAME_CHANGED.notify_all()
+    FRAME_READY.set()
+
+
 def update_mobile_frame(payload: bytes, timestamp: float, metadata=None, image=None) -> None:
     global MOBILE_LAST_ENCODED_AT
     if timestamp - MOBILE_LAST_ENCODED_AT < MOBILE_INTERVAL_SECONDS:
@@ -69,9 +95,14 @@ def update_mobile_frame(payload: bytes, timestamp: float, metadata=None, image=N
         image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         return
-    resized = cv2.resize(image, (MOBILE_WIDTH, MOBILE_HEIGHT), interpolation=cv2.INTER_AREA)
-    ok, encoded = cv2.imencode('.jpg', resized, [cv2.IMWRITE_JPEG_QUALITY, MOBILE_JPEG_QUALITY])
-    if not ok:
+    # Budget only the browser MJPEG fallback. Full-resolution recognition and recording use FRAME_CACHE.
+    for scale, quality in ((1, MOBILE_JPEG_QUALITY), (.75, 58), (.5, 50), (.33, 40), (.2, 35)):
+        size = (max(1, round(MOBILE_WIDTH * scale)), max(1, round(MOBILE_HEIGHT * scale)))
+        resized = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        ok, encoded = cv2.imencode('.jpg', resized, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if ok and encoded.nbytes <= 21 * 1024:
+            break
+    else:
         return
     with FRAME_LOCK:
         MOBILE_FRAME_CACHE.update({'timestamp': timestamp, 'bytes': encoded.tobytes(), 'metadata': metadata})
@@ -89,7 +120,7 @@ def build_capture_command() -> list[str]:
         '-thread_queue_size', '32' if LOW_LATENCY else '512',
     ]
     command.extend([
-        '-rtsp_transport', str(VIDEO.get('rtsp_transport', 'tcp')),
+        '-rtsp_transport', RTSP_TRANSPORT,
         '-analyzeduration', '0',
         '-probesize', '32768',
     ])
@@ -113,6 +144,7 @@ def capture_loop() -> None:
         capture_shared_frames()
         return
     while True:
+        clock = FrameClock()
         process = None
         try:
             process = subprocess.Popen(
@@ -125,7 +157,8 @@ def capture_loop() -> None:
                 os.set_blocking(process.stdout.fileno(), False)
 
             frame_buffer = bytearray()
-            last_frame_at = time.time()
+            waiting_for_first_frame = True
+            deadline = time.monotonic() + FIRST_FRAME_TIMEOUT_SECONDS
 
             while True:
                 if process.poll() is not None:
@@ -133,46 +166,52 @@ def capture_loop() -> None:
                 if not process.stdout:
                     break
 
-                ready, _, _ = select.select([process.stdout.fileno()], [], [], 0.6)
-                if not ready:
-                    if time.time() - last_frame_at > FRAME_STALL_SECONDS:
-                        raise RuntimeError('gimbal rtsp stream stalled; reconnecting')
-                    continue
-
-                chunk = os.read(process.stdout.fileno(), 65536)
-                if not chunk:
-                    break
-
-                frame_buffer.extend(chunk)
-                while True:
-                    start = frame_buffer.find(b'\xff\xd8')
-                    if start == -1:
-                        if len(frame_buffer) > 1048576:
-                            frame_buffer.clear()
+                remaining = max(0.0, deadline - time.monotonic())
+                ready, _, _ = select.select([process.stdout.fileno()], [], [], min(0.6, remaining))
+                if ready:
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
                         break
 
-                    end = frame_buffer.find(b'\xff\xd9', start + 2)
-                    if end == -1:
-                        if start > 0:
-                            del frame_buffer[:start]
-                        break
+                    frame_buffer.extend(chunk)
+                    while True:
+                        start = frame_buffer.find(b'\xff\xd8')
+                        if start == -1:
+                            if len(frame_buffer) > 1048576:
+                                frame_buffer.clear()
+                            break
 
-                    payload = bytes(frame_buffer[start:end + 2])
-                    del frame_buffer[:end + 2]
-                    if len(payload) < 1024:
-                        continue
+                        end = frame_buffer.find(b'\xff\xd9', start + 2)
+                        if end == -1:
+                            if start > 0:
+                                del frame_buffer[:start]
+                            break
 
-                    with FRAME_LOCK:
-                        FRAME_CACHE.update({'timestamp': time.time(), 'bytes': payload, 'error': ''})
-                    update_mobile_frame(payload, time.time())
-                    FRAME_READY.set()
-                    last_frame_at = time.time()
+                        payload = bytes(frame_buffer[start:end + 2])
+                        del frame_buffer[:end + 2]
+                        if len(payload) < 1024:
+                            continue
 
-            raise RuntimeError('ffmpeg gimbal process exited unexpectedly')
+                        # The pipe supplies JPEGs without source PTS. Identify each
+                        # frame at host reception before publishing it to consumers.
+                        metadata = clock.observe(None, None)
+                        stamp = time.monotonic()
+                        publish_frame(payload, stamp, metadata)
+                        update_mobile_frame(payload, stamp, metadata)
+                        waiting_for_first_frame = False
+                        deadline = time.monotonic() + FRAME_STALL_SECONDS
+
+                if time.monotonic() >= deadline:
+                    if waiting_for_first_frame:
+                        raise RuntimeError(f'No first gimbal JPEG within {FIRST_FRAME_TIMEOUT_SECONDS:g}s; reconnecting')
+                    raise RuntimeError('gimbal rtsp stream stalled; reconnecting')
+
+            returncode = process.poll()
+            if returncode is None:
+                raise RuntimeError('ffmpeg closed its gimbal JPEG output')
+            raise RuntimeError(f'ffmpeg gimbal process exited with code {returncode}')
         except Exception as error:
-            with FRAME_LOCK:
-                FRAME_CACHE['error'] = str(error)
-            FRAME_READY.clear()
+            clear_capture_frames(str(error))
         finally:
             if process and process.poll() is None:
                 process.terminate()
@@ -180,18 +219,20 @@ def capture_loop() -> None:
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     process.kill()
+                    process.wait()
+            if process and process.stdout:
+                process.stdout.close()
 
         time.sleep(0.4)
 
 
 def capture_shared_frames():
-    global FRAME_SEQUENCE
     clock = FrameClock()
     rotation = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}.get(VIDEO_ROTATION_DEG)
     while True:
         clock.reset()
         try:
-            with av.open(INPUT_URL, options={'rtsp_transport': str(VIDEO.get('rtsp_transport', 'tcp')),
+            with av.open(INPUT_URL, options={'rtsp_transport': RTSP_TRANSPORT,
                          'fflags': '+discardcorrupt'}, timeout=(4.0, FRAME_STALL_SECONDS)) as source:
                 stream = source.streams.video[0]
                 stream.codec_context.thread_count = 2
@@ -206,22 +247,11 @@ def capture_shared_frames():
                     if not ok:
                         continue
                     payload, stamp = encoded.tobytes(), time.monotonic()
-                    with FRAME_CHANGED:
-                        FRAME_SEQUENCE += 1
-                        FRAME_HISTORY.append((FRAME_SEQUENCE, payload, metadata))
-                        FRAME_CACHE.update(timestamp=stamp, bytes=payload, metadata=metadata, error='')
-                        FRAME_CHANGED.notify_all()
-                    FRAME_READY.set()
+                    publish_frame(payload, stamp, metadata)
                     update_mobile_frame(payload, stamp, metadata, image)
             raise RuntimeError('Video input ended')
         except (av.error.FFmpegError, OSError, RuntimeError, ValueError, IndexError) as error:
-            with FRAME_CHANGED:
-                FRAME_CACHE.update(bytes=b'', metadata=None, error=str(error))
-                MOBILE_FRAME_CACHE.update(bytes=b'', metadata=None)
-                FRAME_HISTORY.clear()
-                FRAME_CHANGED.notify_all()
-            FRAME_READY.clear()
-            MOBILE_FRAME_READY.clear()
+            clear_capture_frames(str(error))
         time.sleep(0.4)
 
 
@@ -261,18 +291,21 @@ class GimbalStreamHandler(BaseHTTPRequestHandler):
         if path in ('/healthz', '/health'):
             with FRAME_LOCK:
                 status = {'ok': True, 'inputUrl': INPUT_URL, 'inputType': 'rtsp', 'lastError': FRAME_CACHE['error'],
-                          'ready': bool(FRAME_CACHE['bytes']), 'shared_frame_alignment': ALIGNMENT_ENABLED}
+                          'ready': frame_is_fresh(FRAME_CACHE), 'shared_frame_alignment': ALIGNMENT_ENABLED,
+                          'cinema_frame_ready': frame_is_fresh(FRAME_CACHE) and bool(FRAME_HISTORY)}
             self._send_json(status)
             return
 
         if path == '/_cinema-frame.jpg':
-            if self.client_address[0] not in ('127.0.0.1', '::1') or not ALIGNMENT_ENABLED:
+            if self.client_address[0] not in ('127.0.0.1', '::1'):
                 self.send_error(404)
                 return
             wanted = parse_qs(urlsplit(self.path).query).get('id', [None])[0]
             with FRAME_LOCK:
+                # PPO consumes host-observed frame time and identity. Frames from
+                # the FFmpeg pipe carry both, even without container timestamps.
                 match = next(((payload, meta) for _, payload, meta in reversed(FRAME_HISTORY)
-                              if wanted is None or meta['frame_id'] == wanted), None)
+                              if wanted is None or meta['frame_id'] == wanted), None) if frame_is_fresh(FRAME_CACHE) else None
             if not match:
                 self.send_error(404)
                 return
@@ -299,7 +332,7 @@ class GimbalStreamHandler(BaseHTTPRequestHandler):
         if path in ('/stream', '/stream.mjpg', '/mobile', '/mobile.mjpg'):
             mobile = path in ('/mobile', '/mobile.mjpg')
             ready = MOBILE_FRAME_READY if mobile else FRAME_READY
-            if not ready.wait(timeout=4):
+            if not ready.wait(timeout=FIRST_FRAME_TIMEOUT_SECONDS):
                 with FRAME_LOCK:
                     err = FRAME_CACHE['error'] or 'Gimbal stream not ready yet.'
                 self._send_json({'ok': False, 'message': err, 'inputUrl': INPUT_URL}, status=503)
@@ -317,14 +350,14 @@ class GimbalStreamHandler(BaseHTTPRequestHandler):
                 while True:
                     with FRAME_LOCK:
                         cache = MOBILE_FRAME_CACHE if mobile else FRAME_CACHE
-                        frame = cache['bytes']
+                        frame = cache['bytes'] if frame_is_fresh(cache) else b''
                         ts = cache['timestamp']
                         metadata = cache['metadata']
                         err = FRAME_CACHE['error']
 
                     if not frame:
                         if err:
-                            raise RuntimeError(err)
+                            return
                         time.sleep(0.05)
                         continue
 
@@ -350,7 +383,7 @@ class GimbalStreamHandler(BaseHTTPRequestHandler):
 
         if path in ('/', '/snapshot.jpg', '/frame.jpg'):
             with FRAME_LOCK:
-                frame = FRAME_CACHE['bytes']
+                frame = FRAME_CACHE['bytes'] if frame_is_fresh(FRAME_CACHE) else b''
                 err = FRAME_CACHE['error']
             if not frame:
                 self._send_json({'ok': False, 'message': err or 'Gimbal stream not ready yet.', 'inputUrl': INPUT_URL}, status=503)

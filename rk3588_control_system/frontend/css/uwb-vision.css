@@ -15,6 +15,20 @@
 }
 .quad-drive > .quad-header .drive-follow-switch strong { font-size: 12px; white-space: nowrap; }
 .quad-drive > .quad-header .drive-follow-switch small { font-size: 10px; }
+.quad-drive > .quad-header .stereo-follow-stable-start {
+  inline-size: min(10.5rem, 52vw);
+  block-size: 30px;
+  justify-content: flex-start;
+  box-sizing: border-box;
+}
+.quad-drive > .quad-header .stereo-follow-stable-start small {
+  max-width: none;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
 .quad-drive:has(#driveFollowControl:not([hidden])) #driveOutput { display: none; }
 .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body { grid-template-columns: repeat(2, minmax(0,1fr)); }
 .follow-workspace:has(#uwbVisionModule:not([hidden])) .relative-position-panel { grid-column: 1; }

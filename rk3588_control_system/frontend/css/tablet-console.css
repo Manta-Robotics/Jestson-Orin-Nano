@@ -1,0 +1,166 @@
+/* Camera controls need sufficient contrast in either theme. */
+body[data-theme="light"] .quad-video > .video-toolbar {
+  --t1: #f4f8fb;
+  --t2: rgba(238, 247, 252, .82);
+  --t3: rgba(228, 241, 248, .68);
+  --ice: #7ec8e3;
+  --red: #ef4444;
+}
+
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1366px) and (min-height: 580px),
+       (orientation: landscape) and (pointer: coarse) and (min-width: 1367px) and (max-width: 1600px) and (min-height: 580px) {
+  #deviceView { overflow: auto; }
+  #appShell:not([data-workspace="cinematography"]) .control-view {
+    box-sizing: border-box;
+    flex: none;
+    height: 100%;
+    min-height: 0;
+    padding: 8px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+
+  .control-toolbar {
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 4px 8px;
+    padding: 3px 8px;
+  }
+  .control-identity > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; }
+  .control-identity small { margin-left: 0; }
+  .control-mode { margin-inline-end: auto; padding: 2px; }
+  .control-mode button, .disconnect-btn { min-height: 44px; }
+  #controlSessionLabel {
+    padding: 4px 7px;
+    color: var(--t2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  #controlSessionLabel:empty { display: none; }
+  #claimControlButton {
+    color: var(--t1);
+    background: var(--ice-dim);
+    border: 1px solid rgba(126, 200, 227, .45);
+  }
+  #claimControlButton:not(:disabled):hover { background: var(--ice-glow); }
+  #claimControlButton:disabled { color: var(--t3); background: transparent; border-color: var(--border); }
+
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid {
+    flex: 1 0 0;
+    min-height: 488px;
+    display: grid;
+    gap: 8px;
+    grid-template: "video drive" minmax(310px, 1.65fr) "imu logs" minmax(170px, 1fr)
+                   / minmax(0, 1.14fr) minmax(0, 1fr);
+  }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid.swapped {
+    grid-template: "drive video" minmax(310px, 1.65fr) "logs imu" minmax(170px, 1fr)
+                   / minmax(0, 1fr) minmax(0, 1.14fr);
+  }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad {
+    min-width: 0;
+    min-height: 0;
+  }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad-imu { grid-area: imu; }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad-logs { grid-area: logs; }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad-drive { grid-area: drive; container-type: normal; }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad-video {
+    grid-area: video;
+    align-self: stretch;
+    height: auto;
+  }
+
+  :where(#appShell:not([data-workspace="cinematography"])) .quad-video > .video-feed {
+    flex: 1 1 0;
+    min-height: 0;
+    border-radius: 0;
+  }
+  :where(#appShell:not([data-workspace="cinematography"])) .quad-video > .video-toolbar {
+    position: static;
+    flex: none;
+    flex-flow: row wrap;
+    justify-content: flex-start;
+    gap: 3px 6px;
+    padding: 3px 5px;
+    background: #111b25;
+  }
+  :where(#appShell:not([data-workspace="cinematography"])) .video-toolbar :is(.gimbal-modes, .gimbal-actions) {
+    width: auto;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  :where(#appShell:not([data-workspace="cinematography"])) .video-toolbar button { min-height: 44px; }
+  :where(#appShell:not([data-workspace="cinematography"])) .video-toolbar .gimbal-mode-btn {
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+
+  .quad-drive .drive-body {
+    container-type: normal;
+    display: grid;
+    flex: none;
+    grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
+    grid-template-rows: auto auto;
+    align-items: start;
+    align-content: start;
+    gap: 7px;
+    padding: 7px;
+    overflow: visible;
+    touch-action: auto;
+  }
+  .quad-drive .drive-body > #joystick {
+    grid-area: 1 / 1;
+    width: min(100%, clamp(105px, 16.5dvh, 138px));
+    height: auto;
+    aspect-ratio: 1;
+    justify-self: center;
+    touch-action: none;
+  }
+  .quad-drive .drive-body > .drive-side {
+    grid-area: 2 / 1;
+    align-self: start;
+    min-width: 0;
+    max-height: none;
+    gap: 5px;
+  }
+  .drive-side .arm-control { order: -1; max-width: none; margin: 0; }
+  .drive-side :is(.arm-slider, .disarm-button) { width: 100%; min-height: 44px; }
+  .quad-drive .motor-status-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quad-drive .motor-status-card { min-width: 0; padding: 5px; }
+  .motor-status-card header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .quad-drive .drive-body > .relative-position-panel {
+    grid-area: 1 / 2 / 3 / 3;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 0;
+    padding: 7px;
+  }
+  .drive-body .relative-position-head {
+    grid-template: "title title" auto "controls expand" 44px / minmax(0, 1fr) 44px;
+  }
+  .drive-body .relative-position-head > span { grid-area: title; }
+  .drive-body .relative-head-controls { grid-area: controls; }
+  .drive-body .relative-radar-expand { grid-area: expand; }
+  .drive-body .relative-position-plot { flex: none; width: 100%; height: clamp(103px, 17dvh, 152px); }
+  .drive-body .relative-sample-row { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; }
+  .drive-body .relative-decision { white-space: normal; line-height: 1.35; }
+
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body { grid-template-rows: auto; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel { grid-area: 1 / 1; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .drive-side { grid-area: 1 / 2; }
+
+  .quad-stereo .stereo-console { gap: 8px; padding: 6px 9px; }
+  .quad-stereo .stereo-camera { justify-content: flex-start; gap: 5px; }
+  .quad-stereo .stereo-attitude { align-content: start; gap: 4px; }
+  .quad-stereo .stereo-attitude .attitude-orb { width: min(8dvh, 72px, 100%); }
+  .quad-logs .experiment-output { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .quad-logs .log-footer { flex: none; }
+}

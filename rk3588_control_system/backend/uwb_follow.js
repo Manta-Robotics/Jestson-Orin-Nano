@@ -4,6 +4,7 @@ import { TraditionalFastGuidance } from './traditional_fast_guidance.js';
 import { usableControlEstimate } from './uwb_target_prediction.js';
 import { RelativeImuControl } from './uwb_relative_imu.js';
 import { RELATIVE_NMPC_DEFAULTS } from './uwb_relative_nmpc.js';
+import { uwbMeasurementUntrusted, uwbRawProtection, uwbTargetIdentity } from './uwb_quality.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -52,7 +53,12 @@ function zero(reason, extra = {}) {
 export class UwbFollowController {
   constructor(config = {}) {
     this.config = {
-      arcFollow: arcFollowOptions(config.arc_follow),
+      rearStabilization: config.rear_stabilization_enabled === true,
+      arcFollow: {
+        ...arcFollowOptions(config.arc_follow),
+        bearing_turn_enabled: config.jetson_uwb_only === true && config.arc_follow?.enabled === true,
+        rear_speed_limit_enabled: config.jetson_uwb_only !== true
+      },
       prediction: config.prediction || {},
       pathFollow: {...PATH_FOLLOW_DEFAULTS,...config.path_follow,enabled:config.path_follow?.enabled===true},
       manualPropulsion: config.manual_propulsion === 'single_side',
@@ -183,10 +189,13 @@ export class UwbFollowController {
       yaw_rate_damping: this.config.traditionalYawRateDamping,
       minimum_turn_speed_scale: this.config.traditionalMinimumTurnSpeedScale
     });
+    this.jetsonUwbOnly = config.jetson_uwb_only === true;
+    this.rawReceiverFovHalfDeg = finite(config.receiver_fov_half_deg, 180);
     this.reset();
   }
 
-  reset() {
+  reset({ preserveRadioTarget = false } = {}) {
+    if (!preserveRadioTarget) this.sessionTargetKey = null;
     this.relativeImuControl = new RelativeImuControl(this.config);
     this.previousDistanceM = null;
     this.previousBearingDeg = null;
@@ -255,6 +264,13 @@ export class UwbFollowController {
         && uwb.fusedSafetyUpdatedAt <= now && now - uwb.fusedSafetyUpdatedAt <= this.config.uwbTimeoutMs
         && uwb.fusedSafetyDistanceM <= this.config.safetyDistanceM) return zero('holding_distance');
     if (yawDeg === null) return zero('imu_invalid');
+    if (this.jetsonUwbOnly && this.config.executionMode === 'relative_imu' && telemetry.armed !== true) {
+      if (uwbMeasurementUntrusted(uwb)) return zero('uwb_measurement_untrusted', { controlMode: 'relative_manual', requiredFlightMode: 'MANUAL' });
+      const raw = uwbRawProtection(uwb, now, { safetyDistanceM: this.config.safetyDistanceM,
+        uwbTimeoutMs: this.config.uwbTimeoutMs,
+        receiverFovHalfDeg: typeof this.coverage === 'function' ? this.coverage(uwb) : this.rawReceiverFovHalfDeg });
+      if (raw) return zero(raw, { controlMode: 'relative_manual', requiredFlightMode: 'MANUAL' });
+    }
     let navigationReason = null;
     if (finite(gps.fixType, 0) < this.config.minimumGpsFixType) {
       navigationReason = 'gps_fix_invalid';
@@ -316,15 +332,51 @@ export class UwbFollowController {
     };
   }
 
-  update({ now = Date.now(), telemetry = {}, connected = false, controlMode = 'auto', targetEstimate = null, targetMotionEstimate = null } = {}) {
+  update(input = {}) {
+    if (!this.jetsonUwbOnly) return this.updateControl(input);
+    const { now = Date.now(), telemetry = {} } = input, u = telemetry.uwb || {};
+    const metadata = { rawControl: u.controlSource === 'raw', directControl: u.directControl === true || u.controlSource === 'raw' };
+    if (this.config.executionMode === 'relative_imu') {
+      const check = this.preflight(input);
+      if (!check.safe) {
+        this.relativeImuControl.pause();this.relativeImuControl.cruise = 0;
+        return { ...check, ...metadata };
+      }
+      if (telemetry.armed === true && String(telemetry.flightMode || '').toUpperCase() === 'MANUAL') {
+        // A stereo-only interval supplies no new radio identity. Check the
+        // original tag again when UWB returns, even after a receiver dropout.
+        const key = u.stereoFallback ? this.sessionTargetKey : uwbTargetIdentity(u);
+        if (this.sessionTargetKey !== null && this.sessionTargetKey !== key || u.rejectionReason === 'target_identity_changed') {
+          this.relativeImuControl.pause();this.relativeImuControl.cruise = 0;
+          return { ...zero('target_identity_changed'), ...metadata };
+        }
+        const untrusted = uwbMeasurementUntrusted(u);
+        const raw = uwbRawProtection(u, now, { safetyDistanceM: this.config.safetyDistanceM,
+          uwbTimeoutMs: this.config.uwbTimeoutMs, receiverFovHalfDeg: this.rawReceiverFovHalfDeg ?? 180 });
+        if (untrusted || raw) {
+          this.relativeImuControl.pause();this.relativeImuControl.cruise = 0;
+          return { ...zero(raw || 'uwb_measurement_untrusted'), ...metadata,
+          safe: true, status: raw === 'holding_distance' ? 'holding' : 'waiting_target', pausePropulsion: true,
+          controlMode: 'relative_manual', requiredFlightMode: 'MANUAL', relativeImuControl: true,
+          gpsSpeedControlActive: false, absoluteSpeedObservable: false };
+        }
+        this.sessionTargetKey = key;
+      }
+    }
+    return { ...this.updateControl(input), ...metadata };
+  }
+
+  updateControl({ now = Date.now(), telemetry = {}, connected = false, controlMode = 'auto', targetEstimate = null, targetMotionEstimate = null, followReference = null } = {}) {
     const preflight = this.preflight({ now, telemetry, connected, controlMode, targetEstimate });
-    if (this.config.arcFollow.enabled && (!preflight.safe || telemetry.armed !== true
+    if (this.config.rearStabilization && !this.followMode && (!preflight.safe || telemetry.armed !== true
+      || String(telemetry.flightMode || '').toUpperCase() !== 'MANUAL')) this.relativeImuControl.reset();
+    else if (this.config.arcFollow.enabled && (!preflight.safe || telemetry.armed !== true
       || String(telemetry.flightMode || '').toUpperCase() !== 'MANUAL')) this.relativeImuControl.arcControl.reset();
     if (!preflight.safe) return preflight;
     if(this.config.executionMode==='relative_imu') {
       if(String(telemetry.flightMode||'').toUpperCase()!=='MANUAL') return zero('manual_required',{controlMode:'relative_manual',requiredFlightMode:'MANUAL'});
       if(telemetry.armed!==true)return zero('armed_required',{controlMode:'relative_manual',requiredFlightMode:'MANUAL'});
-      return this.relativeImuControl.update({now,preflight,telemetry,estimate:targetMotionEstimate,guidance:this.traditionalFastGuidance});
+      return this.relativeImuControl.update({now,preflight,telemetry,estimate:targetMotionEstimate,guidance:this.traditionalFastGuidance,reference:followReference});
     }
     const {
       distanceM,

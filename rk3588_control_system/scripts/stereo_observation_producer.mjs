@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { PerceptionService, PERCEPTION_TARGETS } from '../backend/perception_service.js';
+import { resolveStereoVisualModel } from '../backend/visual_model_registry.js';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
@@ -28,7 +29,7 @@ export function validateCalibration(value) {
 
 export function stereoPacket(sample, calibration, { sensorId, modelId, targetType, streamEpoch, sequence,
   taskRequestId, taskGeneration }) {
-  validateCalibration(calibration);
+  if (calibration != null) validateCalibration(calibration);
   if (!sample || !['detected', 'no_target'].includes(sample.status)) throw new Error('A measured detected/no_target frame is required');
   const packet = { schema_version: 1, source: 'stereo', sensor_id: sensorId, model_id: modelId,
     target_type: targetType, stream_epoch: streamEpoch, sequence,
@@ -37,6 +38,8 @@ export function stereoPacket(sample, calibration, { sensorId, modelId, targetTyp
     image: { width: sample.image?.width, height: sample.image?.height,
       bbox_xyxy_px: sample.status === 'detected' ? sample.image?.bbox_xyxy_px : null },
     model_confidence: sample.status === 'detected' ? sample.model_confidence : null, position: null };
+  if (sample.status === 'detected' && sample.track_id != null) packet.track_id = sample.track_id;
+  if (sample.status === 'no_target' && sample.selection_reason === 'ambiguous') packet.selection_reason = 'ambiguous';
   if (taskRequestId != null) {
     packet.task_request_id = taskRequestId;
     packet.task_generation = taskGeneration;
@@ -45,11 +48,13 @@ export function stereoPacket(sample, calibration, { sensorId, modelId, targetTyp
     const xyz = sample.xyz_camera_m;
     if (!Array.isArray(xyz) || xyz.length !== 3 || !xyz.every(finite) || xyz[2] <= 0)
       throw new Error('Valid depth requires measured camera RDF xyz with positive forward Z');
-    const body = calibration.rotation_body_from_camera.map((row, i) =>
-      row.reduce((sum, value, j) => sum + value * xyz[j], calibration.translation_body_m[i]));
-    packet.position = { valid: true, frame: 'body_frd', forward_m: body[0], right_m: body[1],
-      down_m: body[2], calibration_id: calibration.calibration_id };
     packet.diagnostics = { frame: 'camera_optical_rdf', xyz_camera_m: [...xyz], depth_m: xyz[2] };
+    if (calibration != null) {
+      const body = calibration.rotation_body_from_camera.map((row, i) =>
+        row.reduce((sum, value, j) => sum + value * xyz[j], calibration.translation_body_m[i]));
+      packet.position = { valid: true, frame: 'body_frd', forward_m: body[0], right_m: body[1],
+        down_m: body[2], calibration_id: calibration.calibration_id };
+    }
   }
   return packet;
 }
@@ -58,7 +63,7 @@ export function stereoPacket(sample, calibration, { sensorId, modelId, targetTyp
 // echoes the task it processed. Never relabel an old result as the new target.
 export class StereoTaskAdapter {
   constructor({ calibration, sensorId, streamEpoch = randomUUID(), post, writeTask, clock = Date.now }) {
-    this.calibration = validateCalibration(calibration);
+    this.calibration = calibration == null ? null : validateCalibration(calibration);
     this.sensorId = sensorId;
     this.streamEpoch = streamEpoch;
     this.post = post;
@@ -75,8 +80,35 @@ export class StereoTaskAdapter {
     if (this.task?.request_id === task.request_id && this.task.generation === task.generation) return false;
     this.task = { ...task };
     this.loaded = null;
+    this.handshake = { pending: [], busy: false, retryAt: 0, delay: 250 };
     this.writeTask({ type: 'task', ...task });
     return true;
+  }
+  // The worker emits each state only once. Replay only unconfirmed ACKs, in
+  // order, on successful polls of this same task. Never reissue a camera task.
+  async flushAcks() {
+    const h = this.handshake;
+    if (!h || h.busy || !h.pending.length || this.clock() < h.retryAt) return;
+    h.busy = true;
+    try {
+      while (this.handshake === h && h.pending.length) {
+        const ack = h.pending[0];
+        try {
+          await this.post('/api/perception/task/ack', ack);
+        } catch (error) {
+          if (this.handshake !== h) return;
+          const permanent = error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
+          h.retryAt = permanent ? Infinity : this.clock() + h.delay;
+          h.delay = Math.min(h.delay * 2, 5000);
+          throw error;
+        }
+        if (this.handshake !== h) return;
+        h.pending.shift();
+        h.retryAt = 0;
+        h.delay = 250;
+        this.loaded = { state: ack.state, model_id: ack.model_id };
+      }
+    } finally { h.busy = false; }
   }
   async consume(message) {
     const task = this.task;
@@ -88,12 +120,19 @@ export class StereoTaskAdapter {
       const ack = { request_id: task.request_id, generation: task.generation, target_type: task.target_type,
         sensor_id: this.sensorId, stream_epoch: this.streamEpoch, model_id: message.model_id ?? null,
         state: message.state, reason: message.reason };
-      await this.post('/api/perception/task/ack', ack);
+      const h = this.handshake;
+      const previous = h.pending.at(-1)?.state ?? this.loaded?.state;
+      if (!['loading', 'ready', 'error'].includes(ack.state) || previous === 'error'
+          || previous === ack.state || (previous && ack.state === 'loading')
+          || (task.model_id && !previous && ack.state !== 'loading'))
+        return { accepted: false, reason: 'out_of_order_ack' };
+      h.pending.push(ack);
+      await this.flushAcks();
       if (this.task !== task) return { accepted: false, reason: 'retired_task' };
-      this.loaded = { state: ack.state, model_id: ack.model_id };
-      return { accepted: true, type: 'ack' };
+      return h.pending.includes(ack) ? { accepted: false, reason: 'ack_pending' } : { accepted: true, type: 'ack' };
     }
-    if (message.type !== 'observation' || this.loaded?.state !== 'ready' || message.model_id !== this.loaded.model_id)
+    if (message.type !== 'observation' || this.handshake.pending.length
+        || this.loaded?.state !== 'ready' || message.model_id !== this.loaded.model_id)
       return { accepted: false, reason: 'model_not_acknowledged' };
     if (!Number.isFinite(message.captured_at_ms) || message.captured_at_ms < task.requested_at_ms)
       return { accepted: false, reason: 'frame_predates_task' };
@@ -112,8 +151,9 @@ export async function runTaskAdapter(options) {
   if (endpoint.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(endpoint.hostname)
       || endpoint.pathname !== '/' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash)
     throw new Error('Task server must be a loopback HTTP origin');
-  if (!options.upstream || !options.sensor || !options.calibration) throw new Error('Task mode requires calibration, sensor and upstream');
-  const calibration = validateCalibration(JSON.parse(fs.readFileSync(options.calibration, 'utf8')));
+  if (!options.upstream || !options.sensor) throw new Error('Task mode requires sensor and upstream');
+  const calibration = options.calibration ? validateCalibration(JSON.parse(fs.readFileSync(options.calibration, 'utf8'))) : null;
+  if (!calibration) console.error('Stereo mount calibration unavailable; publishing optical diagnostics only');
   const child = spawn(options.upstream, options['upstream-arg'] || [], { stdio: ['pipe', 'pipe', 'inherit'], shell: false });
   let stopped = false, polling = false, pollTimer;
   const jsonRequest = async (path, body) => {
@@ -121,19 +161,39 @@ export async function runTaskAdapter(options) {
       ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(2000), redirect: 'error' });
     const result = await response.json();
-    if (!response.ok || result.success !== true) throw new Error(result.code || `HTTP ${response.status}`);
+    if (!response.ok || result.success !== true)
+      throw Object.assign(new Error(result.code || `HTTP ${response.status}`), { status: response.status });
     return result.data;
   };
   const adapter = new StereoTaskAdapter({ calibration, sensorId: options.sensor, post: jsonRequest,
-    writeTask: task => child.stdin.write(JSON.stringify(task) + '\n') });
+    writeTask: task => {
+      const model = options['model-root'] && task.target_type
+        ? resolveStereoVisualModel(task.target_type, { projectRoot: options['model-root'] }) : undefined;
+      child.stdin.write(JSON.stringify({ ...task, model }) + '\n');
+    } });
+  let lastPoll = performance.now();
+  let probeSequence = 0;
   let workerError = null;
   child.on('error', error => { workerError = error; });
   child.stdin.on('error', error => { workerError = error; });
   const poll = async () => {
     if (stopped || polling) return;
     polling = true;
-    try { const task = await jsonRequest('/api/perception/task'); if (!stopped) adapter.acceptTask(task); }
-    catch (error) { console.error('Stereo task poll: ' + error.message); }
+    try {
+      const task = await jsonRequest('/api/perception/task');
+      if (stopped) return;
+      const changed = adapter.acceptTask(task);
+      lastPoll = performance.now();
+      if (!changed) await adapter.flushAcks();
+    } catch (error) {
+      // A lost backend cannot leave a targeting camera running forever.
+      // A new poll must perform the normal loading/ready handshake again.
+      if (!stopped && adapter.task?.target_type && performance.now() - lastPoll >= 3000) {
+        adapter.acceptTask({ request_id: randomUUID(), generation: 0, target_type: null,
+          model_id: null, requested_at_ms: Date.now(), owners: [] });
+      }
+      console.error('Stereo task poll: ' + error.message);
+    }
     finally { polling = false; }
   };
   try {
@@ -141,7 +201,15 @@ export async function runTaskAdapter(options) {
     pollTimer = setInterval(() => { void poll(); }, 250);
     for await (const line of readline.createInterface({ input: child.stdout, crlfDelay: Infinity })) {
       if (!line.trim()) continue;
-      try { await adapter.consume(JSON.parse(line)); }
+      try {
+        const sample = JSON.parse(line);
+        if (sample.type === 'depth_probe') {
+          await jsonRequest('/api/perception/depth', {
+            sensor_id: options.sensor, stream_epoch: adapter.streamEpoch, sequence: probeSequence++,
+            captured_at_ms: sample.captured_at_ms, xyz_camera_m: sample.xyz_camera_m
+          });
+        } else await adapter.consume(sample);
+      }
       catch (error) { console.error('Stereo result rejected: ' + error.message); }
     }
     if (workerError) throw workerError;
@@ -162,13 +230,14 @@ export async function runTaskAdapter(options) {
 export async function main(args = process.argv.slice(2)) {
   if (args.includes('--help')) {
     console.log('Offline: --calibration measured.json --sensor stereo-front --model pink_cap_v1 --target swim_cap < measured.ndjson');
-    console.log('Live: --task-server http://127.0.0.1:3000 --calibration measured.json --sensor stereo-front --upstream python3 --upstream-arg actual_stereo_worker.py');
+    console.log('Live: --task-server http://127.0.0.1:3000 --sensor stereo-front --upstream python3 --upstream-arg actual_stereo_worker.py [--calibration measured.json] [--model-root project-directory]');
+    console.log('Without measured mount calibration only optical diagnostics and 2D detections are published.');
     console.log('Live upstream reads task NDJSON and returns loading/ready ack then measured observations carrying the same request_id, generation, target_type and model_id. No inference is simulated.');
     return;
   }
   const options = {};
   for (let i = 0; i < args.length; i += 2) {
-    if (!['--calibration', '--sensor', '--model', '--target', '--send', '--task-server', '--upstream', '--upstream-arg'].includes(args[i]) || !args[i + 1]) throw new Error('Invalid option; use --help');
+    if (!['--calibration', '--sensor', '--model', '--target', '--send', '--task-server', '--upstream', '--upstream-arg', '--model-root'].includes(args[i]) || !args[i + 1]) throw new Error('Invalid option; use --help');
     const key = args[i].slice(2);
     if (key === 'upstream-arg') (options[key] ||= []).push(args[i + 1]);
     else options[key] = args[i + 1];

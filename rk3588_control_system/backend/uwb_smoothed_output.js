@@ -6,6 +6,11 @@ const gateKeys=['enabled','thresholdMps','comparison','acceptedCount','rejectedC
 const sensorKeys = ['receiverId', 'anchorId', 'tagId', 'sequenceId', 'tagStatus', 'rxBytes', 'goodCount',
   'heartbeatCount', 'checksumErrors', 'lengthErrors', 'noiseBytes', 'unsupportedVersions', 'positionRateHz'];
 
+// Symbol-keyed guard evidence stays out of public JSON telemetry.
+const controlEvidence=Symbol('uwb control-only guard evidence');
+const signature=p=>JSON.stringify([p.source,p.streamId,p.measurementUpdatedAt,p.updatedAt,
+  (p.sensors||[]).map(s=>[s.receiverId,s.tagId])]);
+
 // Public position contract. Incoming serial observations are only filter inputs;
 // no diagnostic candidate can replace the admitted position here.
 export class SmoothedUwbOutput {
@@ -51,6 +56,19 @@ export class SmoothedUwbOutput {
       }),
       smoothing:{...cloneKeys(sm,smoothingKeys),ready,elevationSmoothed:elevationReady&&!raw},
       transport:cloneKeys(packet.transport,transportKeys),speedGate:cloneKeys(packet.speedGate,gateKeys)};
+    out[controlEvidence]=Object.freeze({signature:signature(out),sensors:Object.freeze((packet.sensors||[]).map(s=>Object.freeze({
+      ...cloneKeys(s,['receiverId','anchorId','tagId','valid','fresh','measurementStatus','rawDistanceM',
+        'rawDistanceUpdatedAt','rawAzimuthDeg','rawRejectedAt','fovHalfDeg','receivedMeasurementAt',
+        'mountYawDeg','positionXM','positionYM','filterUncertaintyM']),
+      ...(s.rawObservation?{rawObservation:Object.freeze({...s.rawObservation})}:{}),
+      ...(s.occlusionDiagnostics?{occlusionDiagnostics:Object.freeze({...s.occlusionDiagnostics})}:{})
+    })))});
     return out;
+  }
+  controlView(packet={}) {
+    const evidence=packet[controlEvidence];
+    if(!evidence)return packet;
+    if(evidence.signature!==signature(packet))return {...packet,online:false,fresh:false,rejectionReason:'guard_evidence_mismatch'};
+    return {...packet,sensors:(packet.sensors||[]).map((s,i)=>({...s,...evidence.sensors[i]}))};
   }
 }

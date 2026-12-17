@@ -78,6 +78,8 @@ export function modeMiddleware(live, refresh) {
       refresh();
       if (res.statusCode >= 400 || body?.success === false)
         live.modeOutcome(axis, id, 'rejected', body?.message ?? '请求被拒绝');
+      else if (axis === 'follow_active' && requested && body?.searching && body.state?.continuousFollow)
+        live.modeOutcome(axis, id, 'accepted', '已启动搜索，等待有效定位');
       else if (live.actual(axis) === requested) live.modeOutcome(axis, id, 'applied', null);
       return original.call(this, body);
     };

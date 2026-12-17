@@ -70,7 +70,8 @@ test('read-only pairing requests authorized reads without claiming control or op
   const requests = [];
   const { MantaAppTransport } = loadClient(async (url, options) => {
     requests.push({ url, options });
-    return response({ success: true, data: url === '/api/experiments/live' ? wireSnapshot('first', 1) : {} });
+    return response({ success: true, controlSession: { authenticated: true },
+      data: url === '/api/experiments/live' ? wireSnapshot('first', 1) : {} });
   });
   const live = MantaAppTransport.create('live');
   live.connectSocket = () => {

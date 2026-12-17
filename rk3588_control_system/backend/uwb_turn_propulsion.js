@@ -1,5 +1,48 @@
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
+// Angle in degrees, inner and outer motor commands in percent. Shared
+// endpoints avoid a propulsion step when a noisy measurement crosses a band.
+const TURN_POINTS = [[45, 12, 62], [90, 10, 70], [150, 0, 80], [180, 0, 90]];
+
+export function bearingTurnTargets(bearingDeg, previousSide = 0) {
+  const angle = clamp(Math.abs(bearingDeg), 45, 180);
+  const side = angle >= 170 && previousSide ? previousSide : Math.sign(bearingDeg);
+  const i = Math.max(1, TURN_POINTS.findIndex(point => angle <= point[0]));
+  const [lo, inner, outer] = TURN_POINTS[i - 1];
+  const [hi, nextInner, nextOuter] = TURN_POINTS[i];
+  const t = (angle - lo) / (hi - lo);
+  return { side, inner: inner + t * (nextInner - inner), outer: outer + t * (nextOuter - outer) };
+}
+
+// Ramp both motors together so starting a tight turn cannot introduce a
+// forward surge. A positive steering angle gives the left motor more thrust.
+export function bearingTurnDrive(c, target, { throttle, steering, dt, throttleCap, braking, clearance }) {
+  // Shed common thrust first when close. Scaling both propellers equally
+  // can leave a turn radius larger than the distance to a stationary tag.
+  const common = target.inner * clamp((clearance - c.safetyResumeDistanceM)
+    / Math.max(0.05, c.minimumThrottleRangeErrorM), 0, 1);
+  const turn = (target.outer - target.inner) / 2;
+  const mean = common + turn;
+  const scale = Math.min(1, c.relativeThrottleLimitPercent / (mean + turn),
+    c.relativeSteeringLimitDeg / 0.45 / turn, throttleCap / mean);
+  const requested = mean * scale;
+  const deltaMean = requested - throttle;
+  const deltaTurn = target.side * turn * scale - steering / 0.45;
+  let fraction = 1;
+  for (const delta of [deltaMean + deltaTurn, deltaMean - deltaTurn]) {
+    if (delta > 0) fraction = Math.min(fraction, c.throttleAccelPercentS * dt / delta);
+    if (delta < 0) fraction = Math.min(fraction, -c.throttleDecelPercentS * dt / delta);
+  }
+  if (deltaTurn) fraction = Math.min(fraction, c.steeringSlewDegS * dt / (0.45 * Math.abs(deltaTurn)));
+  const nextMean = clamp(throttle + fraction * deltaMean, 0, braking ? requested : c.relativeThrottleLimitPercent);
+  const bound = Math.min(nextMean, c.relativeThrottleLimitPercent - nextMean, c.relativeSteeringLimitDeg / 0.45);
+  const nextTurn = clamp(steering / 0.45 + fraction * deltaTurn, -bound, bound);
+  let nextSteering = nextTurn === 0 ? 0 : nextTurn * 0.45;
+  if (Math.abs(nextSteering) / 45 * 100 > nextMean) nextSteering *= 1 - Number.EPSILON;
+  return { requested, throttle: nextMean, steering: nextSteering,
+    inner: common * scale, outer: (mean + turn) * scale };
+}
+
 // Keep the existing forward follower, but do not multiply its two heading
 // slowdowns all the way to zero while the rear-only arc is still inactive.
 export function frontTurnReference(config, bearingDeg) {

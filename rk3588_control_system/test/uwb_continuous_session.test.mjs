@@ -6,9 +6,8 @@ import {UwbFollowController} from '../backend/uwb_follow.js';
 import {IntermittentUwbFollow} from '../backend/uwb_target_prediction.js';
 import {UwbAutoResume} from '../backend/uwb_auto_resume.js';
 import {LastUwbPointApproach, holdForMissingUwb} from '../backend/uwb_loss_policy.js';
-import {withFollowBearing} from '../backend/uwb_follow_source.js';
-import {evaluateUwbVision} from '../frontend/js/uwb-vision-core.js';
-import {fusionBodyLeftUwb} from '../backend/swimmer_vision_input.js';
+import {selectRelativeControlTelemetry, uwbRelativeObservation} from '../backend/relative_position_control.js';
+import {evaluateUwbStereo} from '../backend/uwb_stereo_fusion.js';
 
 const source=fs.readFileSync(new URL('../backend/server.js',import.meta.url),'utf8');
 const config={execution_mode:'relative_imu',bearing_sign:1,bearing_scale:1,bearing_offset_deg:0,
@@ -31,6 +30,7 @@ function fixture(){
   uwbFollowState:{active:true,controlMode:'relative_manual',relativeImuControl:true,status:'tracking'},
   uwbFollowTransitionBusy:false,uwbFollowTransitionId:0,uwbFollowControlMode:'relative_manual',
   uwbTrackingMethod:'traditional',UWB_HOLD_ON_POSITION_LOSS:true,ROVER_COMMAND_TIMEOUT_MS:500,
+  uwbVisionService:{followSource:'uwb'},JETSON_UWB_ONLY:false,holdForMissingUwb,
   ROVER_THROTTLE_MIN:-100,ROVER_THROTTLE_MAX:100,ROVER_STEERING_MIN:-45,ROVER_STEERING_MAX:45,
   ROVER_LEFT_CHANNEL:1,ROVER_RIGHT_CHANNEL:3,PWM_CENTER:1500,UWB_HOLD_PWM_TOLERANCE:25,
   UWB_HOLD_MODE_RETRY_MS:500,UWB_HOLD_NEUTRAL_TIMEOUT_MS:1500,
@@ -51,7 +51,7 @@ function fixture(){
   publishUwbFollowState:(r,active)=>{c.uwbFollowState={...r,active};}};
  vm.createContext(c);
  for(const name of ['holdOutputsAreNeutral','maintainUwbHoldingMode','resetUwbHoldTransition','sendUwbRelativeDrive',
-   'updateUwbFollow','updateManualRoverSlew'])vm.runInContext(functionSource(name),c);
+   'attachFollowGuidance','updateUwbFollow','updateManualRoverSlew'])vm.runInContext(functionSource(name),c);
  return {c,t,commands,logs,step(fresh){now+=100;t.attitude.updatedAt=now;
   Object.assign(t.uwb,{online:fresh,fresh,rejectionReason:fresh?null:'no_radio_position'});
   if(fresh)t.uwb.measurementUpdatedAt=now;
@@ -72,28 +72,27 @@ test('real server loss path estimates briefly, then renews neutral leases withou
  assert.equal(f.commands.filter(x=>['ARM','DISARM','STOP'].includes(x.cmd)).length,0);
 });
 
-test('fusion steers the vessel, falls back to radio bearing, and only permits neutral output during range loss', () => {
+test('fusion drives from either sensor and renews neutral commands on loss of both positions', () => {
   const run = fixture();
   const {c, t} = run;
   const calibration = { bearingSign: -1, bearingScale: 0.8, bearingOffsetDeg: 4 };
   Object.assign(c.uwbFollowController.config, calibration);
   Object.assign(t.uwb, {azimuthDeg: 5, relativeXM: 2, relativeYM: 0});
   let vision = true;
-  c.withFollowBearing = withFollowBearing;
-  c.holdForMissingUwb = holdForMissingUwb;
-  c.directUwbGuidance = true;
-  c.uwbVisionService = { guidance(now) {
-    return evaluateUwbVision({ now, enabled: true, config: {calibrated: true},
-      uwb: fusionBodyLeftUwb(t.uwb, calibration), trackerActive: vision,
-      pose: {checksumValid: true, yawDeg: 15, updatedAt: now},
-      target: {mode: 'swimmer', locked: true, conf: 1, frame_w: 100, frame_h: 100,
-        x: 50, y: 50, w: 10, h: 10, timestamp: now} });
-  }};
-  for (const name of ['stabilizeBeaconUwb', 'sharedUwbControlTelemetry'])
-    vm.runInContext(functionSource(name), c);
+  c.JETSON_UWB_ONLY = true;
+  c.UWB_HOLD_ON_POSITION_LOSS = false;
+  c.uwbVisionService.followSource = 'uwb+vision';
+  c.sharedUwbControlTelemetry = now => {
+    const uwb = uwbRelativeObservation(t.uwb, { now, calibration });
+    const stereo = vision ? { source: 'stereo', target_type: 'swimmer', model_confidence: 1,
+      captured_at_ms: now, status: 'detected', frame_id: String(now),
+      position: { valid: true, frame: 'body_frd', forward_m: 2, right_m: -.45, down_m: 0 } } : null;
+    const fusion = evaluateUwbStereo({ now, enabled: true, uwb, stereo });
+    return selectRelativeControlTelemetry({ telemetry: t, source: 'uwb+vision', now, fusion });
+  };
   for (let i = 0; i < 10; i++) run.step(true);
   assert.equal(c.uwbFollowState.guidanceSource, 'uwb+vision');
-  assert.ok(Math.abs(c.uwbFollowState.bearingDeg + 9.75) < 1e-8);
+  assert.ok(Math.abs(c.uwbFollowState.bearingDeg - Math.atan2(-.45 * .65, 2) * 180 / Math.PI) < 1e-8);
   assert.ok(c.systemState.roverControl.steering < 0);
   assert.equal(t.uwb.azimuthDeg, 5);
   vision = false;
@@ -102,6 +101,10 @@ test('fusion steers the vessel, falls back to radio bearing, and only permits ne
   assert.equal(c.uwbFollowState.bearingDeg, 0);
   const lastAt = t.uwb.measurementUpdatedAt;
   vision = true;
+  run.step(false);
+  assert.equal(c.uwbFollowState.guidanceSource, 'stereo');
+  assert.ok(c.systemState.roverControl.throttle > 0);
+  vision = false;
   for (let i = 0; i < 8; i++) {
     run.step(false);
     assert.equal(c.uwbFollowState.guidanceSource, 'unavailable');
@@ -111,6 +114,7 @@ test('fusion steers the vessel, falls back to radio bearing, and only permits ne
     assert.equal(c.systemState.roverControl.steering, 0);
     assert.equal(t.uwb.measurementUpdatedAt, lastAt);
   }
+  vision = true;
   run.step(true);
   assert.equal(c.uwbFollowState.guidanceSource, 'uwb+vision');
 });
@@ -123,7 +127,8 @@ test('a genuine Pixhawk disconnect still stops the session',()=>{
 
 function startFixture(){
  const commands=[];let handler;const auto=new UwbAutoResume(config);
- const c={app:{post(_path,fn){handler=fn;}},UWB_FOLLOW_ENABLED:true,UWB_HOLD_ON_POSITION_LOSS:true,
+ const c={systemState:{telemetry:{}},app:{post(_path,fn){handler=fn;}},UWB_FOLLOW_ENABLED:true,UWB_HOLD_ON_POSITION_LOSS:true,
+  uwbVisionService:{followSource:'uwb'},
   uwbAutoResume:auto,uwbFollowTransitionBusy:false,uwbFollowState:{active:false},
   intermittentUwbFollow:{reset(){}},uwbFollowController:{reset(){}},uwbGpsDriftHold:{reset(){}},
   lastUwbPointApproach:new LastUwbPointApproach(config),

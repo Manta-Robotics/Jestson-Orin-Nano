@@ -25,6 +25,7 @@ export class TraditionalDualMotorLimiter {
 
   reset(now = Date.now()) {
     this.target = { throttle: 0, steering: 0 };
+    this.allowInnerStop = false;
     this.motors = { left: 0, right: 0 };
     this.output = { throttle: 0, steering: 0 };
     this.updatedAt = now;
@@ -35,6 +36,7 @@ export class TraditionalDualMotorLimiter {
   }
 
   setTarget(input = {}) {
+    this.allowInnerStop = input.allowInnerStop === true && input.throttle > 0;
     this.target = {
       throttle: clamp(finite(input.throttle, 0), -this.throttleLimit, this.throttleLimit),
       steering: clamp(finite(input.steering, 0), -this.steeringLimit, this.steeringLimit)
@@ -49,8 +51,8 @@ export class TraditionalDualMotorLimiter {
     const throttle = this.target.throttle;
     const direction = Math.sign(throttle);
     this.turnCommand = toward(this.turnCommand, this.target.steering, this.config.steeringRatePerS * dt);
-    const turn = clamp(this.turnCommand / this.steeringSpan * this.throttleSpan,
-      -Math.abs(throttle) * this.config.steeringShare, Math.abs(throttle) * this.config.steeringShare);
+    const turnLimit = Math.abs(throttle) * (this.allowInnerStop ? 1 : this.config.steeringShare);
+    const turn = clamp(this.turnCommand / this.steeringSpan * this.throttleSpan, -turnLimit, turnLimit);
     const requested = { left: throttle + turn, right: throttle - turn };
     const maximum = Math.max(Math.abs(requested.left), Math.abs(requested.right));
     const scale = maximum > this.throttleLimit ? this.throttleLimit / maximum : 1;
@@ -67,7 +69,7 @@ export class TraditionalDualMotorLimiter {
     }
     const nowMoving = this.motors.left !== 0 || this.motors.right !== 0;
     if (moving && !nowMoving) this.reverseReadyAt = now + this.config.reverseNeutralMs;
-    if (nowMoving && !hold) this.lastDirection = direction;
+    if (nowMoving && !hold && direction !== 0) this.lastDirection = direction;
     this.output = motorTargetsToManual(this.motors.left, this.motors.right, this.throttleSpan, this.steeringSpan);
     return { ...this.output };
   }

@@ -2,15 +2,16 @@
 // offset in north/east axes; neither motion control nor the policy needs a GNSS fix.
 import { UwbFollowController, normalizeAngleDeg } from './uwb_follow.js';
 import { uwbObservationQuarantined } from './uwb_quality.js';
+import { CinematographyDrive } from './cinematography_drive.js';
 
 const RAD = Math.PI / 180;
 const MIN_RANGE_M = 3;
+const RANGE_RESUME_BUFFER_M = 0.15;
 const MAX_RANGE_M = 9;
 export const CINEMA_DECISION_TIMEOUT_MS = 1000;
 const modes = new Set(['move', 'relative_hold', 'world_hold']);
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const fresh = (at, now, limit) => Number.isFinite(at) && at > 0 && at <= now && now - at <= limit;
-const approach = (v, target, step) => v + clamp(target - v, -step, step);
 
 function validDecision(d) {
   return d && modes.has(d.mode) && Number.isSafeInteger(d.intentId) && d.intentId >= 0
@@ -21,9 +22,10 @@ function validDecision(d) {
 }
 
 export class CinematographyExecutor {
-  constructor(followConfig = {}) {
+  constructor(followConfig = {}, manual = {}) {
     this.follow = new UwbFollowController({ ...followConfig, execution_mode: 'relative_imu' });
     this.config = this.follow.config;
+    this.drive = new CinematographyDrive(this.follow, manual);
     this.reset();
   }
 
@@ -35,9 +37,9 @@ export class CinematographyExecutor {
     this.lastRange = null;
     this.lastMeasurement = null;
     this.lastTick = null;
-    this.throttle = 0;
-    this.steering = 0;
+    this.drive.reset();
     this.panSide = 0;
+    this.holdingDistance = false;
   }
 
   preflight({ now = Date.now(), telemetry = {}, connected = false } = {}) {
@@ -71,29 +73,49 @@ export class CinematographyExecutor {
     const uncertainty = Math.max(c.prediction.measurement_noise_m ?? 0.12,
       ...selected.map(s => Number.isFinite(s.filterUncertaintyM) ? s.filterUncertaintyM : 0));
     const rawAt = u.rawDistanceUpdatedAt ?? (legacyClock ? u.updatedAt : null);
-    if (u.distanceM <= minRange + uncertainty
-      || (Number.isFinite(u.fusedSafetyDistanceM) && u.fusedSafetyDistanceM <= minRange
-        && fresh(u.fusedSafetyUpdatedAt, now, c.uwbTimeoutMs))
-      || (Number.isFinite(u.rawDistanceM) && u.rawDistanceM >= 0 && u.rawDistanceM <= minRange && fresh(rawAt, now, c.uwbTimeoutMs))
-      || sensors.some(s => Number.isFinite(s.rawDistanceM)
-      && s.rawDistanceM >= 0 && s.rawDistanceM <= minRange && fresh(s.rawDistanceUpdatedAt, now, c.uwbTimeoutMs))) {
-      return { safe: false, reason: 'holding_distance' };
-    }
+    // Raw/fused distances can reduce clearance but never replace the measured
+    // position in the PPO observation or the station error.
+    let safetyRange = u.distanceM;
+    const include = (distance, at) => {
+      if (Number.isFinite(distance) && distance >= 0 && fresh(at, now, c.uwbTimeoutMs)) {
+        safetyRange = Math.min(safetyRange, distance);
+      }
+    };
+    include(u.fusedSafetyDistanceM, u.fusedSafetyUpdatedAt);
+    include(u.rawDistanceM, rawAt);
+    for (const sensor of sensors) include(sensor.rawDistanceM, sensor.rawDistanceUpdatedAt);
+    const releaseBuffer = this.holdingDistance ? RANGE_RESUME_BUFFER_M : 0;
+    const holdingDistance = safetyRange <= minRange + uncertainty + releaseBuffer;
     const bearingDeg = Number.isFinite(u.followBearingDeg) ? u.followBearingDeg
       : normalizeAngleDeg(u.azimuthDeg * c.bearingSign * c.bearingScale + c.bearingOffsetDeg);
     const acquisitionYawDeg = t.yaw + t.yawRateDegS * (measurementAt - t.updatedAt) / 1000;
     const angle = (acquisitionYawDeg + bearingDeg) * RAD;
-    return { safe: true, reason: 'ready', distanceM: u.distanceM, minRange, uncertainty,
+    return { safe: true, reason: holdingDistance ? 'holding_distance' : 'ready',
+      holdingDistance, distanceM: u.distanceM, safetyRange, minRange, uncertainty,
       bearingDeg, tagId: tagIds[0] ?? null, measurementAt,
       offset: this.lastMeasurement?.at === measurementAt ? this.lastMeasurement.offset
         : { north: -u.distanceM * Math.cos(angle), east: -u.distanceM * Math.sin(angle) } };
   }
 
-  neutral(reason) {
+  stopDrive(now) {
+    this.drive.reset(now);
     this.lastTick = null;
     this.lastRange = null;
-    this.throttle = 0;
-    this.steering = 0;
+    this.reference = null;
+    this.panSide = 0;
+    // Keep the last timestamp and identity for integrity checks across a hold.
+    if (this.lastMeasurement) {
+      this.lastMeasurement.velocity = { north: 0, east: 0 };
+      this.lastMeasurement.instant = null;
+    }
+  }
+
+  trackApplied(applied, now) {
+    if (applied.reverseBlocked) this.stopDrive(now);
+  }
+
+  neutral(reason) {
+    this.stopDrive();
     return { safe: false, reason, throttlePercent: 0, steeringDegrees: 0, forwardSpeedMps: 0, yawRateDegS: 0,
       gimbalYawResidualDegS: 0, gimbalPitchResidualDegS: 0 };
   }
@@ -110,24 +132,27 @@ export class CinematographyExecutor {
     if (this.intentId !== null && (decision.intentId < this.intentId
       || (decision.intentId === this.intentId && decision.mode !== this.mode))) return this.neutral('intent_invalid');
     this.tagId ??= state.tagId;
+    this.holdingDistance = state.holdingDistance;
     const c = this.config;
+    if (this.lastTick !== null && now < this.lastTick) return this.neutral('control_clock_reversed');
     const dt = this.lastTick === null ? 0 : clamp((now - this.lastTick) / 1000, 0, 0.2);
     this.lastTick = now;
     const newIntent = decision.intentId !== this.intentId;
-    this.lastMeasurement = { at: state.measurementAt, offset: state.offset };
+    this.lastMeasurement = this.drive.observe(dt > 0 ? this.lastMeasurement : null, state.offset, state.measurementAt);
     // Only the two motion intents keep a reference. world_hold stops the boat in
     // place on this GNSS-free board instead of latching a relative station.
-    const executedMode = decision.mode === 'world_hold' ? 'stop' : decision.mode;
-    if (decision.mode !== 'world_hold' && (!this.reference || (newIntent && executedMode === 'relative_hold'))) {
+    const moveRequested = decision.mode === 'move' && Math.hypot(decision.radialMps, decision.tangentialMps) > 1e-6;
+    const executedMode = state.holdingDistance || decision.mode === 'world_hold'
+      || (decision.mode === 'move' && !moveRequested) ? 'stop' : decision.mode;
+    if (executedMode !== 'stop' && (!this.reference || (newIntent && executedMode === 'relative_hold'))) {
       this.reference = { ...state.offset };
     }
     this.intentId = decision.intentId;
     this.mode = decision.mode;
-    if (decision.mode === 'world_hold') {
-      this.throttle = 0;
-      this.steering = 0;
-      this.panSide = 0;
-      return { safe: true, reason: 'stop', throttlePercent: 0, steeringDegrees: 0,
+    if (executedMode === 'stop') {
+      this.stopDrive(now);
+      const gate = state.holdingDistance ? 'holding_distance' : 'stop';
+      return { safe: true, reason: gate, drive: { gate, arcActive: false }, throttlePercent: 0, steeringDegrees: 0,
         forwardSpeedMps: 0, yawRateDegS: 0, gimbalYawResidualDegS: decision.yawDps,
         gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM,
         bearingDeg: state.bearingDeg, measurementAt: state.measurementAt,
@@ -144,86 +169,60 @@ export class CinematographyExecutor {
       rangeRate = elapsed * 1000 <= c.uwbTimeoutMs
         ? rangeRate + c.targetSpeedAlpha * (clamp(observedRate, -c.maxSpeedMps, c.maxSpeedMps) - rangeRate) : 0;
     }
-    this.lastRange = { m: state.distanceM, at: state.measurementAt, rate: rangeRate };
+    if (!this.lastRange || state.measurementAt > this.lastRange.at) {
+      this.lastRange = { m: state.distanceM, at: state.measurementAt, rate: rangeRate };
+    }
     const stopAccel = Math.max(0.05, c.prediction.braking_deceleration_mps2 ?? 0.3);
     const latencyS = (now - state.measurementAt) / 1000 + c.uwbTimeoutMs / 1000;
     const outwardRate = Math.max(0, rangeRate);
     const recovering = state.distanceM + state.uncertainty + outwardRate * latencyS
       + outwardRate ** 2 / (2 * stopAccel) >= MAX_RANGE_M;
 
-    let north = 0;
-    let east = 0;
-    let referenceErrorM = 0;
+    let target = this.reference;
+    let requestN = 0;
+    let requestE = 0;
     if (recovering) {
       reason = 'recovering_range';
-      // Override the executed reference alone. Keep original policy requests in history.
+      // Only override the drive station. Preserve the original policy trajectory.
       const scale = (Math.min(state.distanceM, MAX_RANGE_M) - 1) / state.distanceM;
-      referenceErrorM = state.distanceM * (1 - scale);
-      north = c.rangeGain * (state.offset.north * scale - state.offset.north);
-      east = c.rangeGain * (state.offset.east * scale - state.offset.east);
-    } else {
-      let requestN = 0;
-      let requestE = 0;
-      if (decision.mode === 'move') {
-        const r = this.reference;
-        // N/E azimuth increases clockwise. The learned tangential axis increases CCW.
-        const radius = Math.hypot(r.north, r.east);
-        const oldAngle = Math.atan2(r.east, r.north);
-        const lag = Math.hypot(r.north - state.offset.north, r.east - state.offset.east);
-        const advance = clamp(1 - lag / c.lookaheadMaxM, 0, 1);
-        const dtRef = dt * advance;
-        const minimum = Math.min(MAX_RANGE_M, state.minRange + state.uncertainty);
-        const newRadius = clamp(radius + decision.radialMps * dtRef, minimum, MAX_RANGE_M);
-        const angle = oldAngle - decision.tangentialMps * dtRef / Math.max(radius, minimum);
-        this.reference = { north: newRadius * Math.cos(angle), east: newRadius * Math.sin(angle) };
-        if (dt > 0) {
-          requestN = (this.reference.north - r.north) / dt;
-          requestE = (this.reference.east - r.east) / dt;
-        }
-      }
-      const dn = this.reference.north - state.offset.north;
-      const de = this.reference.east - state.offset.east;
-      referenceErrorM = Math.hypot(dn, de);
-      const gain = c.rangeGain * Math.max(0, 1 - c.rangeDeadbandM / Math.max(referenceErrorM, 1e-6));
-      north = gain * dn + requestN;
-      east = gain * de + requestE;
+      target = { north: state.offset.north * scale, east: state.offset.east * scale };
+    } else if (moveRequested && dt > 0) {
+      const r = this.reference;
+      // N/E azimuth increases clockwise. The learned tangential axis increases CCW.
+      const radius = Math.hypot(r.north, r.east);
+      const oldAngle = Math.atan2(r.east, r.north);
+      const lag = Math.hypot(r.north - state.offset.north, r.east - state.offset.east);
+      const advance = clamp(1 - lag / c.lookaheadMaxM, 0, 1);
+      const dtRef = dt * advance;
+      const minimum = Math.min(MAX_RANGE_M, state.minRange + state.uncertainty);
+      const newRadius = clamp(radius + decision.radialMps * dtRef, minimum, MAX_RANGE_M);
+      const angle = oldAngle - decision.tangentialMps * dtRef / Math.max(radius, minimum);
+      this.reference = { north: newRadius * Math.cos(angle), east: newRadius * Math.sin(angle) };
+      requestN = (this.reference.north - r.north) / dt;
+      requestE = (this.reference.east - r.east) / dt;
+      target = this.reference;
     }
-    const velocity = Math.hypot(north, east);
-    let headingError = velocity > 1e-6
-      ? normalizeAngleDeg(Math.atan2(east, north) / RAD - telemetry.attitude.yaw) : 0;
     if (Number.isFinite(gimbalYawDeg)) {
       if (Math.abs(gimbalYawDeg) >= 120) this.panSide = Math.sign(gimbalYawDeg);
       else if (this.panSide * gimbalYawDeg <= 110) this.panSide = 0;
     } else this.panSide = 0;
-    // A bounded A8 pan axis can recover by rotating the hull toward its view.
-    if (this.panSide) {
-      headingError = this.panSide * Math.max(c.bearingSlowdownDeg, Math.abs(gimbalYawDeg) - 100);
-      reason = 'gimbal_headroom';
-    }
-    const maxSpeed = c.commissioningMode ? Math.min(c.commissioningSpeedMps, c.maxSpeedMps) : c.maxSpeedMps;
+    const panErrorDeg = this.panSide
+      ? this.panSide * Math.max(c.bearingSlowdownDeg, Math.abs(gimbalYawDeg) - 100) : null;
+    if (this.panSide) reason = 'gimbal_headroom';
     const closure = Math.max(0, -rangeRate);
-    const freeRange = state.distanceM - state.minRange - state.uncertainty - closure * latencyS
+    const freeRange = state.safetyRange - state.minRange - state.uncertainty - closure * latencyS
       - closure ** 2 / (2 * stopAccel);
-    const brakingSpeed = Math.sqrt(2 * stopAccel * Math.max(0, freeRange));
-    const guide = this.follow.traditionalFastGuidance.command({ headingErrorDeg: headingError,
-      forwardSpeedMps: Math.min(velocity, maxSpeed, brakingSpeed), maximumYawRateDegS: c.maxYawRateDegS,
-      measuredYawRateDegS: telemetry.attitude.yawRateDegS });
-    const pivot = Math.abs(headingError) >= c.bearingStopDeg || this.panSide !== 0;
-    const forward = pivot ? 0 : guide.forwardSpeedMps;
-    const yaw = Math.abs(headingError) <= c.bearingDeadbandDeg ? 0 : guide.desiredYawRateDegS;
-    const proportionalThrottle = forward / maxSpeed * c.relativeThrottleLimitPercent;
-    const targetThrottle = proportionalThrottle > 0.01 && referenceErrorM >= c.minimumThrottleRangeErrorM
-      ? Math.max(proportionalThrottle, c.minimumEffectiveThrottlePercent) : proportionalThrottle;
-    const targetSteering = yaw / c.maxYawRateDegS * c.relativeSteeringLimitDeg;
-    if (targetThrottle === 0) this.throttle = 0;
-    else this.throttle = Math.min(brakingSpeed / maxSpeed * c.relativeThrottleLimitPercent,
-      approach(this.throttle, targetThrottle, (targetThrottle >= this.throttle ? c.throttleAccelPercentS : c.throttleDecelPercentS) * dt));
-    this.steering = velocity <= 1e-6 && !this.panSide ? 0 : approach(this.steering, targetSteering, c.steeringSlewDegS * dt);
-    return { safe: true, reason, throttlePercent: this.throttle, steeringDegrees: this.steering,
-      forwardSpeedMps: forward, yawRateDegS: yaw, gimbalYawResidualDegS: decision.yawDps,
+    const reference = { offset: target, velocity: { north: requestN, east: requestE } };
+    const control = this.drive.update({ now, dt, telemetry, connected, reference,
+      measurement: this.lastMeasurement, panErrorDeg, moveRequested,
+      safetyRange: state.safetyRange, freeRange, closure, latencyS, stopAccel, resumeBuffer: RANGE_RESUME_BUFFER_M });
+    if (!control.safe) return this.neutral(control.reason);
+    const stopped = ['braking_margin', 'turn_without_move', 'ambiguous_turn'].includes(control.drive.gate);
+    return { ...control, reason, gimbalYawResidualDegS: decision.yawDps,
       gimbalPitchResidualDegS: decision.pitchDps, distanceM: state.distanceM, bearingDeg: state.bearingDeg,
-      measurementAt: state.measurementAt, originalMode: decision.mode, executedMode, referenceOffsetNE: { ...this.reference },
-      actualOffsetNE: state.offset, intentId: decision.intentId, headingErrorDeg: headingError, rangeRateMps: rangeRate };
+      measurementAt: state.measurementAt, originalMode: decision.mode, executedMode: stopped ? 'stop' : executedMode,
+      referenceOffsetNE: { ...target }, referenceVelocityNE: reference.velocity, actualOffsetNE: state.offset,
+      measuredVelocityNE: this.lastMeasurement.velocity, intentId: decision.intentId, rangeRateMps: rangeRate };
   }
 }
 

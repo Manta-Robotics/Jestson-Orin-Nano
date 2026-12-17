@@ -129,6 +129,7 @@ class SessionStore:
             self.manifest = {'schema_version': 2, 'session_id': session_id, 'boot_id': self.boot,
                 'session_start_mono_ns': str(self.now()), 'started_utc': utc_now(), 'ended_mono_ns': None,
                 'status': 'running', 'diagnostic_config': self.schema['diagnostic'],
+                'stereo_record_pairs': os.environ.get('MANTA_RECORD_STEREO_PAIRS') == '1',
                 'calibration': {}, 'channel_mapping': {'motor_channels': self.config.get('motor_channels', [1, 3])},
                 'rpm_conversion': self.config.get('rpm_conversion'), 'clips': [], 'gaps': []}
         self.session = self.manifest['session_id']
@@ -350,6 +351,11 @@ class SessionStore:
         self.manifest['gaps'] = ledger['gaps']
         self.write_manifest()
         return needs_replay
+
+    def stop_stereo_capture(self):
+        self.manifest.setdefault('stereo_cutoff_mono_ns', str(self.now()))
+        if self.opened:
+            self.write_manifest()
 
     def finish(self, status, reason=None, ended_mono_ns=None):
         if self.opened:

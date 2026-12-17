@@ -32,7 +32,7 @@ export class UwbRawControl {
         const x = (sensor.positionXM || 0) + d * Math.cos(angle);
         const y = (sensor.positionYM || 0) + d * Math.sin(angle);
         if (!finite(x) || !finite(y)) continue;
-        sample = { at: clock, distanceM: Math.hypot(x, y), azimuthDeg: Math.atan2(y, x) * 180 / Math.PI,
+        sample = { at: clock, x, y, distanceM: Math.hypot(x, y), azimuthDeg: Math.atan2(y, x) * 180 / Math.PI,
           elevationDeg: observation ? observation.elevationDeg : sensor.rawElevationDeg,
           receiverId: sensor.receiverId, tagId: sensor.tagId };
       }
@@ -47,6 +47,7 @@ export class UwbRawControl {
     const fresh = Boolean(selected);
     return { ...packet, controlSource: 'raw', online: fresh, fresh,
       distanceM: selected?.distanceM ?? null, azimuthDeg: selected?.azimuthDeg ?? null,
+      relativeXM: selected?.x ?? null, relativeYM: selected?.y ?? null,
       elevationDeg: selected?.elevationDeg ?? null,
       measurementUpdatedAt: selected?.at ?? null,
       activeReceiverIds: selected ? [selected.receiverId] : [], tagId: selected?.tagId ?? null,

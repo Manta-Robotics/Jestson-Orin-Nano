@@ -69,3 +69,86 @@ test('a delayed ready response cannot mark a replacement task loaded', async () 
   assert.equal((await pending).accepted, false);
   assert.equal(adapter.loaded, null);
 });
+
+function ackFixture(send) {
+  let now = 10000;
+  const task = { request_id: 'first', generation: 1, target_type: 'swim_cap', model_id: 'pink_cap_v1', requested_at_ms: now };
+  const calls = [], writes = [];
+  const adapter = new StereoTaskAdapter({ calibration, sensorId: 'stereo-front', clock: () => now,
+    writeTask: t => writes.push(t), post: async (path, data) => {
+      if (path.endsWith('/ack')) { calls.push(data.state); await send(data); }
+    } });
+  adapter.acceptTask(task);
+  const ack = state => adapter.consume({ ...task, type: 'ack', state });
+  const frame = () => adapter.consume({ ...task, ...sample, captured_at_ms: now, type: 'observation' });
+  return { adapter, task, ack, frame, calls, writes, advance: ms => { now += ms; } };
+}
+
+test('lost loading and ready ACKs recover in order without reloading or forwarding early frames', async () => {
+  const failed = new Set();
+  const f = ackFixture(({ state }) => {
+    if (!failed.has(state)) { failed.add(state); throw new Error('timeout'); }
+  });
+  assert.equal((await f.ack('ready')).accepted, false);
+  await assert.rejects(f.ack('loading'), /timeout/);
+  assert.equal((await f.ack('ready')).reason, 'ack_pending');
+  assert.equal((await f.frame()).accepted, false);
+  f.advance(249);
+  await f.adapter.flushAcks();
+  assert.deepEqual(f.calls, ['loading']);
+  f.advance(1);
+  await assert.rejects(f.adapter.flushAcks(), /timeout/);
+  assert.equal((await f.frame()).accepted, false);
+  f.advance(250);
+  await f.adapter.flushAcks();
+  assert.equal((await f.frame()).accepted, true);
+  assert.equal((await f.ack('loading')).accepted, false);
+  assert.equal((await f.ack('ready')).accepted, false);
+  assert.equal(f.adapter.loaded.state, 'ready');
+  assert.deepEqual(f.calls, ['loading', 'loading', 'ready', 'ready']);
+  assert.equal(f.writes.length, 1);
+});
+
+test('switching generation retires queued retries and a delayed recovery cannot mark the new model ready', async () => {
+  let done;
+  const f = ackFixture(() => {
+    if (f.calls.length === 1) throw new Error('timeout');
+    return new Promise(resolve => { done = resolve; });
+  });
+  await assert.rejects(f.ack('loading'), /timeout/);
+  await f.ack('ready');
+  f.advance(250);
+  const pending = f.adapter.flushAcks();
+  await f.adapter.flushAcks();
+  f.adapter.acceptTask({ ...f.task, request_id: 'next', generation: 2, target_type: 'vessel', model_id: 'vessel' });
+  done();
+  await pending;
+  f.advance(5000);
+  await f.adapter.flushAcks();
+  assert.equal(f.adapter.loaded, null);
+  assert.equal((await f.ack('ready')).reason, 'retired_task');
+  assert.deepEqual(f.calls, ['loading', 'loading']);
+});
+
+test('permanent ACK rejection is not retried, and an error closes the frame gate immediately', async () => {
+  const f = ackFixture(({ state }) => {
+    if (state === 'error') throw Object.assign(new Error('retired'), { status: 409 });
+  });
+  await f.ack('loading');
+  await f.ack('ready');
+  await assert.rejects(f.ack('error'), /retired/);
+  f.advance(10000);
+  await f.adapter.flushAcks();
+  assert.equal((await f.frame()).accepted, false);
+  assert.equal((await f.ack('ready')).accepted, false);
+  assert.deepEqual(f.calls, ['loading', 'ready', 'error']);
+});
+
+test('track IDs survive stereo transport only for current detections', () => {
+  const packet = stereoPacket({...sample, track_id:'1.42'}, calibration, producer);
+  const service = new PerceptionService();
+  assert.equal(service.ingest(packet, 10020).observation.track_id, '1.42');
+  assert.equal(new PerceptionService().ingest({...packet, track_id:'bad id'}, 10020).ok, false);
+  const miss = stereoPacket({...sample, status:'no_target', track_id:'1.42'}, calibration, producer);
+  assert.equal(miss.track_id, undefined);
+});

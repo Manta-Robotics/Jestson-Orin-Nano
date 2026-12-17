@@ -265,7 +265,7 @@ export class ExperimentJournal {
     };
     const child = spawn('bash', [path.join(this.root, 'scripts/experiment_logger/run.sh')], {
       stdio: ['ignore', 'ignore', 'pipe'],
-      env: process.env
+      env: { ...process.env, MANTA_RECORD_STEREO_PAIRS: '1' }
     });
     this.child = child;
     let error = '';

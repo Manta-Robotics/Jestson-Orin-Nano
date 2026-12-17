@@ -1,5 +1,6 @@
+import { RearFollowObserver } from './uwb_rear_follow.js';
 import { UwbGpsSpeedLoop } from './uwb_gps_speed.js';
-import { minimumTurnThrottle, turnModelThrottle } from './uwb_turn_propulsion.js';
+import { bearingTurnDrive, bearingTurnTargets, minimumTurnThrottle, turnModelThrottle } from './uwb_turn_propulsion.js';
 
 const RAD = Math.PI / 180;
 const TAU = 2 * Math.PI;
@@ -178,6 +179,10 @@ export class RadiusArcGuidance {
   }
 }
 
+function turnIdentity(u) {
+  return JSON.stringify([u.streamId, u.activeReceiverIds, (u.sensors || []).map(s => [s.receiverId, s.tagId])]);
+}
+
 // Reference-only controller: it never arms, changes modes or sends MAVLink.
 // The production sender remains the final same-direction motor authority.
 export class UwbArcFollowControl {
@@ -185,7 +190,8 @@ export class UwbArcFollowControl {
   reset() {
     this.at = null; this.stamp = null; this.distance = null; this.rangeRate = 0;
     this.throttle = 0; this.steering = 0; this.speed = 0; this.yawIntegral = 0;
-    this.identity = null; this.holding = false;
+    this.identity = null; this.holding = false; this.turnSide = 0;
+    this.turnObserver = new RearFollowObserver();
     this.guidance = new RadiusArcGuidance(this.options);
     this.gps = new UwbGpsSpeedLoop(this.c);
   }
@@ -193,9 +199,20 @@ export class UwbArcFollowControl {
     this.throttle = finite(throttle) ? Math.max(0, throttle) : 0;
     this.steering = finite(steering) ? steering : 0;
   }
+  // Preserve the angular trend across the 45° transition only for a recent
+  // measurement of the same receiver and tag. Discard the estimate on target change.
+  sameTarget(uwb) {
+    return !!uwb && turnIdentity(uwb) === this.identity;
+  }
+  observerFor(uwb) {
+    const stamp = this.turnObserver.at;
+    if (stamp === null || !finite(uwb?.measurementUpdatedAt) || !this.sameTarget(uwb)) return null;
+    const gap = uwb.measurementUpdatedAt - stamp;
+    return gap >= 0 && gap <= this.c.uwbTimeoutMs ? this.turnObserver : null;
+  }
   update({ now, preflight, telemetry, estimate, handover }) {
     const c = this.c, o = this.options, u = telemetry.uwb || {};
-    const identity = JSON.stringify([u.streamId, u.activeReceiverIds, (u.sensors || []).map(s => [s.receiverId, s.tagId])]);
+    const identity = turnIdentity(u);
     if (identity !== this.identity || this.at !== null && (now < this.at || now - this.at > c.navigationTimeoutMs)) {
       this.reset(); this.identity = identity;
     }
@@ -218,18 +235,27 @@ export class UwbArcFollowControl {
     const standOff = Math.max(c.safetyDistanceM, c.followingDistanceM);
     if (d <= standOff) this.holding = true;
     else if (d > standOff + c.rangeDeadbandM) this.holding = false;
-    const previousSide = this.guidance.side;
-    const plan = this.guidance.plan(d, bearing, standOff, { now, measurementUpdatedAt: u.measurementUpdatedAt,
-      observed: !estimate || ['measured', 'recovering'].includes(estimate.source),
-      maxMeasurementGapMs: c.uwbTimeoutMs, measuredYawRateDegS: preflight.measuredYawRateDegS,
-      hold: this.holding, canReplan: this.throttle === 0 && this.steering === 0 });
-    if (this.guidance.side !== previousSide) this.yawIntegral = 0;
-    const holding = this.holding || !plan?.active;
+    const observed = !estimate || ['measured', 'recovering'].includes(estimate.source);
     const a = Math.max(0.05, c.prediction?.braking_deceleration_mps2 ?? 0.3);
     const margin = Math.max(0.02, c.prediction?.measurement_noise_m ?? 0.12);
     const clearance = Math.max(0, d - standOff - margin);
     const reaction = 0.6 + clamp((now - u.measurementUpdatedAt) / 1000, 0, c.uwbTimeoutMs / 1000);
     const brakeCap = Math.sqrt((a * reaction) ** 2 + 2 * a * clearance) - a * reaction;
+    if (c.arcFollow.bearing_turn_enabled) {
+      if (c.rearStabilization && observed && finite(u.measurementUpdatedAt)
+          && finite(preflight.yawDeg) && finite(preflight.measuredYawRateDegS)) {
+        this.turnObserver.update(c, { at: u.measurementUpdatedAt, distance: d, bearing,
+          yaw: preflight.yawDeg, yawRate: preflight.measuredYawRateDegS, now });
+      }
+      return this.updateBearingTurn({ now, dt, telemetry, d, bearing, observed, standOff, clearance, brakeCap,
+        yawRateDegS: preflight.measuredYawRateDegS });
+    }
+    const previousSide = this.guidance.side;
+    const plan = this.guidance.plan(d, bearing, standOff, { now, measurementUpdatedAt: u.measurementUpdatedAt,
+      observed, maxMeasurementGapMs: c.uwbTimeoutMs, measuredYawRateDegS: preflight.measuredYawRateDegS,
+      hold: this.holding, canReplan: this.throttle === 0 && this.steering === 0 });
+    if (this.guidance.side !== previousSide) this.yawIntegral = 0;
+    const holding = this.holding || !plan?.active;
     const curvature = plan?.curvatureMInv || 0;
     const yawSpeedCap = Math.abs(curvature) > 1e-6 ? c.maxYawRateDegS * RAD / Math.abs(curvature) : Infinity;
     const desiredSpeed = holding ? 0 : Math.min(o.max_speed_mps, c.maxSpeedMps,
@@ -245,8 +271,7 @@ export class UwbArcFollowControl {
     requested = clamp(requested, 0, c.relativeThrottleLimitPercent);
     const braking = -this.rangeRate > brakeCap + 0.02;
     const minimumThrottle = minimumTurnThrottle(c, { distanceM: d, desiredSpeedMps: desiredSpeed,
-      braking, stopped: holding, gpsActive: gps.active,
-      observed: !estimate || ['measured', 'recovering'].includes(estimate.source) });
+      braking, stopped: holding, gpsActive: gps.active, observed });
     requested = Math.max(requested, minimumThrottle);
     if (braking) requested = Math.min(requested, Math.max(0, this.throttle - c.throttleDecelPercentS * dt));
     if (holding || desiredSpeed === 0) requested = 0;
@@ -290,5 +315,67 @@ export class UwbArcFollowControl {
       holdingDistanceM: standOff, hardStopResumeDistanceM: standOff + c.rangeDeadbandM,
       throttlePercent: this.throttle, desiredThrottlePercent: requested, steeringDegrees: this.steering,
       yawRateDegS: yawRate, yawRateRadS: yawRate * RAD, relativeBodyM: plan?.goal ?? { x: 0, y: 0 } };
+  }
+
+  updateBearingTurn({ now, dt, telemetry, d, bearing, observed, standOff, clearance, brakeCap, yawRateDegS = 0 }) {
+    const c = this.c;
+    const target = bearingTurnTargets(bearing, this.turnSide);
+    const holding = this.holding || clearance === 0;
+    if (holding) this.turnSide = 0;
+    else if (observed) this.turnSide = target.side;
+    const vesselLimit = c.commissioningMode ? Math.min(c.maxSpeedMps, c.commissioningSpeedMps) : c.maxSpeedMps;
+    const desiredSpeed = holding ? 0 : Math.min(vesselLimit, brakeCap);
+    const gps = this.gps.update({ now, telemetry, bearingDeg: bearing, rangeRateMps: this.rangeRate,
+      desiredClosingMps: 0, appliedThrottle: this.throttle, policySpeedMps: desiredSpeed, stop: holding });
+    const braking = -this.rangeRate > brakeCap + 0.02;
+    // Scale both motors equally as clearance runs out. Never boost a predicted
+    // sample, a braking command, or the speed loop's output to a motor floor.
+    const fade = Math.min(1, clearance / Math.max(0.05, c.minimumThrottleRangeErrorM),
+      desiredSpeed / this.options.max_speed_mps);
+    let throttleCap = Math.min(turnModelThrottle(c, vesselLimit), (target.inner + target.outer) / 2 * fade);
+    if (gps.active) throttleCap = Math.min(throttleCap, gps.throttlePercent);
+    if (!observed) throttleCap = Math.min(throttleCap, this.throttle);
+    if (braking) throttleCap = Math.min(throttleCap, Math.max(0, this.throttle - c.throttleDecelPercentS * dt));
+    let driveTarget = target;
+    if (c.rearStabilization && observed && !gps.active) {
+      // 大角度阶段先减共同推力，保留双桨差值，避免还没对准就向前冲。
+      const common = 0.9 * target.inner;
+      driveTarget = { ...target, inner: target.inner - common, outer: target.outer - common };
+      // 只在朝目标旋转时提前收力。时间包括船体惯性和现有差速指令退回死区的时间。
+      const towardDegS = Math.max(0, target.side * yawRateDegS);
+      const unwindS = Math.max(0, target.side * this.steering - 3.4) / c.steeringSlewDegS;
+      // Include relative line-of-sight motion in the time left to unwind.
+      const sight = clamp(target.side * (this.observerFor(telemetry.uwb)?.sightRate ?? 0), -18, 18);
+      const closingRate = Math.max(0, towardDegS - sight);
+      const previewS = 0.6 + 0.53 * clamp(this.rangeRate / 0.4, 0, 1);
+      const remainingDeg = Math.abs(bearing) - towardDegS * (previewS + 0.6 * unwindS)
+        - 1.5 * closingRate * clamp((3.8 - d) / 1.2, 0, 1);
+      const yawCut = clamp((towardDegS - 28) / 12, 0, 1);
+      throttleCap *= 1 - 0.75 * Math.max(yawCut, clamp((26 - remainingDeg) / 30, 0, 1));
+    }
+    const drive = bearingTurnDrive(c, driveTarget, { throttle: this.throttle, steering: this.steering, dt,
+      throttleCap, clearance, braking: braking || holding || throttleCap === 0 });
+    this.throttle = drive.throttle;
+    this.steering = drive.steering;
+    this.gps.trackApplied(this.throttle, dt);
+    const yawRate = this.steering / c.relativeSteeringLimitDeg * c.maxYawRateDegS;
+    return { safe: true, reason: holding ? 'holding_distance' : 'tracking', status: holding ? 'holding' : 'tracking',
+      controlMode: 'relative_manual', requiredFlightMode: 'MANUAL', commandFrame: 'BODY_RELATIVE',
+      relativeImuControl: true, planner: 'bearing_turn', pathFollowActive: false, nmpcActive: false,
+      bearingTurn: { side: holding ? 'holding' : target.side > 0 ? 'right' : 'left',
+        innerPercent: target.inner, outerPercent: target.outer, limitedInnerPercent: drive.inner,
+        limitedOuterPercent: drive.outer, speedReferenceMps: desiredSpeed },
+      navigationAvailable: gps.active, navigationReason: gps.active ? null : 'uwb_imu_only',
+      gpsSpeedControlActive: gps.active, gpsSpeedControlReason: gps.reason,
+      speedControlMode: gps.active ? 'gps_speed_closed_loop' : 'bearing_turn',
+      absoluteSpeedObservable: gps.active, measuredForwardSpeedMps: gps.active ? gps.measuredForwardSpeedMps : null,
+      forwardSpeedMps: gps.active ? gps.desiredSpeedMps : null, desiredSpeedMps: desiredSpeed,
+      speedFeedForwardSource: gps.active ? 'gps_speed_pi' : 'bearing_turn', velocityNed: null,
+      distanceM: d, bearingDeg: bearing, controlBearingDeg: bearing, guidanceBearingDeg: bearing,
+      rangeErrorM: d - c.followingDistanceM, rangeRateMps: this.rangeRate, brakingActive: braking,
+      holdingDistanceM: standOff, hardStopResumeDistanceM: standOff + c.rangeDeadbandM,
+      throttlePercent: this.throttle, desiredThrottlePercent: drive.requested, steeringDegrees: this.steering,
+      yawRateDegS: yawRate, yawRateRadS: yawRate * RAD,
+      relativeBodyM: { x: d * Math.cos(bearing * RAD), y: d * Math.sin(bearing * RAD) } };
   }
 }

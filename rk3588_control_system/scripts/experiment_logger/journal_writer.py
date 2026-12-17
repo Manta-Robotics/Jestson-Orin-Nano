@@ -211,6 +211,10 @@ def run_journal(config, stop, *, normalize_imu=None, ros_worker=None, raw_port=1
                         grace = store.manifest['diagnostic_config'].get('finalize', 5000) / 1000
                         # Leave at least one more heartbeat for the final ACK and fsync.
                         deadline = now + config.get('finalize_seconds', grace) + 2
+                        try:
+                            store.stop_stereo_capture()
+                        except OSError as exc:
+                            client.error = {'code': 'LOG_WRITE_FAILED', 'message': str(exc)}
                     if deadline is not None:
                         client.request_stop()
                     if client.ready and (now >= next_flush or client.end_seq is not None):

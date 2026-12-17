@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { PATH_FOLLOW_BOUNDS } from '../backend/uwb_path_follow.js';
 import { SIDE_FOLLOW_BOUNDS, SIDE_FOLLOW_DEFAULTS } from '../backend/uwb_side_follow.js';
+import { SIDE_FOLLOW_BOUNDS as JETSON_SIDE_BOUNDS, SIDE_FOLLOW_DEFAULTS as JETSON_SIDE_DEFAULTS } from '../backend/uwb_side_follow_jetson.js';
 import { PREDICTION_DEFAULTS } from '../backend/uwb_target_prediction.js';
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -187,6 +188,8 @@ export function validateSystemConfig(config) {
   const recordings = isObject(config.recordings) ? config.recordings : {};
   if (!String(recordings.dir || '').trim()) errors.push('recordings.dir is required');
   const executionMode = config.uwb_follow?.execution_mode;
+  if (config.uwb_follow?.jetson_uwb_only !== undefined && typeof config.uwb_follow.jetson_uwb_only !== 'boolean')
+    errors.push('uwb_follow.jetson_uwb_only must be a boolean');
   const arc = config.uwb_follow?.arc_follow;
   if (arc !== undefined) {
     if (!isObject(arc) || typeof arc.enabled !== 'boolean') errors.push('uwb_follow.arc_follow must include a boolean enabled');
@@ -208,12 +211,32 @@ export function validateSystemConfig(config) {
   if (sideFollow !== undefined) {
     if (!isObject(sideFollow)) errors.push('uwb_follow.side_follow must be an object');
     else {
-      for (const [key, [low, high]] of Object.entries(SIDE_FOLLOW_BOUNDS)) {
+      for (const [key, [low, high]] of Object.entries(config.uwb_follow.jetson_uwb_only ? JETSON_SIDE_BOUNDS : SIDE_FOLLOW_BOUNDS)) {
         if (sideFollow[key] !== undefined && (typeof sideFollow[key] !== 'number'
           || !Number.isFinite(sideFollow[key]) || sideFollow[key] < low || sideFollow[key] > high))
           errors.push(`Invalid side_follow.${key}`);
       }
-      const side = { ...SIDE_FOLLOW_DEFAULTS, ...sideFollow };
+      const precision = sideFollow.precision;
+      if (precision !== undefined) {
+        if (!isObject(precision) || typeof precision.enabled !== 'boolean') {
+          errors.push('side_follow.precision must be an object with a boolean enabled');
+        } else if (precision.enabled) {
+          const bounds = {
+            throttle_deadband: [0, 0.15], steering_deadband: [0, 0.15],
+            neutral_pwm: [1400, 1600], span_pwm: [250, 550], sensor_delay_ms: [0, 250],
+            surge_mps_per_percent: [0.015, 0.05],
+          };
+          for (const [key, [low, high]] of Object.entries(bounds)) {
+            if (!Number.isFinite(precision[key]) || precision[key] < low || precision[key] > high) {
+              errors.push(`Invalid side_follow.precision.${key}`);
+            }
+          }
+          for (const key of ['left_output_sign', 'right_output_sign']) {
+            if (![-1, 1].includes(precision[key])) errors.push(`Invalid side_follow.precision.${key}`);
+          }
+        }
+      }
+      const side = { ...(config.uwb_follow.jetson_uwb_only ? JETSON_SIDE_DEFAULTS : SIDE_FOLLOW_DEFAULTS), ...sideFollow };
       if (side.motion_window_ms < side.motion_confirm_ms) errors.push('side_follow motion window must cover confirmation');
       if (side.distance_m <= (config.uwb_follow.safety_distance_m ?? 1) + 0.2)
         errors.push('side_follow.distance_m must exceed safety distance plus 0.2 m');

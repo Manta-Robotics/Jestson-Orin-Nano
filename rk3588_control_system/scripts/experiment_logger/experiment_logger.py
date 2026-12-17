@@ -19,9 +19,11 @@ import uuid
 
 from logger_config import load_logger_config
 from motion_labels import MotorLabels, esc_power, number
+from duration_metrics import DurationMetrics
 
 IMU_TYPES = {'HIGHRES_IMU', 'RAW_IMU', 'SCALED_IMU', 'SCALED_IMU2', 'SCALED_IMU3'}
 CSV_FIELDS = ['wall_ns', 'mono_ns', 'elapsed_s', 'snapshot_age_s', 'snapshot_sequence',
+              'follow_duration_ms', 'target_capture_duration_ms',
               'motor_state', 'motor_neutral_duration_s', 'rotation_feedback', 'segment_id',
               'experiment_label', 'water_context', 'hull_stationary_observer',
               'left_pwm', 'right_pwm', 'left_power_w', 'right_power_w', 'esc_age_s',
@@ -81,6 +83,7 @@ class Recorder:
         self.last_seq = {}
         self.gaps = collections.Counter()
         self.state = {}
+        self.duration_metrics = DurationMetrics()
         self.snapshot_mono_ns = None
         self.motors = MotorLabels(center=config.get('neutral_pwm', 1500),
                                   deadband=config.get('neutral_deadband_pwm', 25))
@@ -148,6 +151,7 @@ class Recorder:
         wall_ns = time.time_ns()
         kind = packet.get('kind')
         if kind == 'snapshot':
+            self.duration_metrics.observe(packet)
             self.state = packet['state']
             self.snapshot_mono_ns = int(packet['mono_ns'])
             self.snapshot_sequence = packet['sequence']
@@ -272,6 +276,7 @@ class Recorder:
             r = distance*math.cos(math.radians(elevation))
             values['uwb_x_forward_m'] = r*math.cos(math.radians(azimuth))
             values['uwb_y_right_m'] = r*math.sin(math.radians(azimuth))
+        values.update(self.duration_metrics.values(ns))
         self.row('samples.csv', CSV_FIELDS, values)
         self.counts['samples'] += 1
         if self.row_start_ns is None:

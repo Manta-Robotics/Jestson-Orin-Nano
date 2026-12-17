@@ -142,6 +142,9 @@ class FlightData:
     yaw: float = 0.0
     yaw_rate_dps: float = 0.0
     attitude_updated_at: Optional[int] = None
+    imu_acceleration: Optional[Dict[str, Any]] = None
+    highres_acceleration_at: Optional[int] = None
+    horizontal_accel_bias: Dict[bool, tuple[float, float, int]] = field(default_factory=dict)
     vx: float = 0.0
     vy: float = 0.0
     vz: float = 0.0
@@ -231,6 +234,8 @@ class ScalarKalmanFilter:
 
 @dataclass
 class IMUCalibrationState:
+    session_id: str = ''
+    revision: int = 0
     active: bool = False
     mode: str = 'IDLE'
     status: str = 'IDLE'
@@ -1032,6 +1037,7 @@ class MAVLinkBridge:
     def _update_imu_calibration(self, **changes: Any) -> None:
         for key, value in changes.items():
             setattr(self.imu_calibration, key, value)
+        self.imu_calibration.revision += 1
         self.imu_calibration.updated_at = time.time()
 
     def _mav_result_name(self, result_code: int) -> str:
@@ -1127,9 +1133,10 @@ class MAVLinkBridge:
                 last_ack_command=MAV_CMD_ACCELCAL_VEHICLE_POS,
                 last_ack_result='',
             )
-            logger.info('IMU calibration pose confirmed: %s', step_name)
+            logger.info('IMU pose confirmation sent: %s', step_name)
             return True
         except Exception as exc:
+            self._update_imu_calibration(active=False, status='FAILED', instructions=str(exc))
             logger.error('Failed to confirm IMU calibration pose: %s', exc)
             self._update_imu_calibration(
                 active=True,
@@ -1143,6 +1150,9 @@ class MAVLinkBridge:
 
     def _handle_imu_pose_request(self, position_code: int) -> None:
         if position_code == ACCELCAL_POSITION_SUCCESS:
+            # A repeated completion from an earlier run cannot finish a new one.
+            if self.imu_calibration.step_code != 6:
+                return
             self._update_imu_calibration(
                 active=False,
                 mode='ACCEL',
@@ -1195,6 +1205,8 @@ class MAVLinkBridge:
         progress_value = progress if isinstance(progress, int) and 0 <= progress <= 100 else self.imu_calibration.progress
 
         if command == MAV_CMD_PREFLIGHT_CALIBRATION:
+            if self.imu_calibration.status not in ('STARTING', 'IN_PROGRESS'):
+                return
             if result in (MAV_RESULT_ACCEPTED, MAV_RESULT_IN_PROGRESS):
                 if self.imu_calibration.mode == 'LEVEL':
                     self._update_imu_calibration(
@@ -1227,6 +1239,8 @@ class MAVLinkBridge:
                 )
 
         if command == MAV_CMD_ACCELCAL_VEHICLE_POS:
+            if self.imu_calibration.status not in ('CONFIRMING_POSITION', 'IN_PROGRESS'):
+                return
             if result in (MAV_RESULT_ACCEPTED, MAV_RESULT_IN_PROGRESS):
                 step_name = self.imu_calibration.step or ACCELCAL_POSITION_LABELS.get(self.imu_calibration.step_code or 0, '')
                 instructions = (
@@ -1473,12 +1487,18 @@ class MAVLinkBridge:
 
         if command == 'IMU_CALIBRATION_START':
             calibration_type = str(params.get('type', 'ACCEL'))
+            self.imu_calibration = IMUCalibrationState(session_id=str(params.get('sessionId', '')))
             self._start_imu_calibration(calibration_type)
             return
 
         if command == 'IMU_CALIBRATION_CONFIRM':
             position_code = int(params.get('positionCode', 0))
-            self._confirm_imu_calibration_position(position_code)
+            cal = self.imu_calibration
+            if (cal.active and cal.mode == 'ACCEL' and cal.status == 'AWAITING_POSITION'
+                    and cal.step_code == position_code and params.get('sessionId', '') == cal.session_id):
+                self._confirm_imu_calibration_position(position_code)
+            else:
+                logger.warning('Ignored stale IMU pose confirmation: %s', position_code)
             return
 
         if command == 'EMERGENCY_STOP':
@@ -1653,8 +1673,10 @@ class MAVLinkBridge:
             self.flight_data.yaw_rate_dps = math.degrees(float(getattr(msg, 'yawspeed', 0.0)))
             self.flight_data.attitude_updated_at = int(time.time() * 1000)
 
-        elif msg_type == 'HIGHRES_IMU':
-            self.flight_data.board_temperature = float(getattr(msg, 'temperature', self.flight_data.board_temperature or 0.0))
+        elif msg_type in ('HIGHRES_IMU', 'SCALED_IMU'):
+            if msg_type == 'HIGHRES_IMU':
+                self.flight_data.board_temperature = float(getattr(msg, 'temperature', self.flight_data.board_temperature or 0.0))
+            self._update_horizontal_acceleration(msg, msg_type == 'HIGHRES_IMU')
 
         elif msg_type in ('SCALED_PRESSURE', 'SCALED_PRESSURE2', 'SCALED_PRESSURE3'):
             temperature_cdeg = getattr(msg, 'temperature', None)
@@ -1704,11 +1726,14 @@ class MAVLinkBridge:
             if progress_raw is not None:
                 progress_value = int(progress_raw)
                 progress = progress_value if 0 <= progress_value <= 100 else None
-            self._handle_imu_ack(command, result, progress)
+            if (command in (MAV_CMD_PREFLIGHT_CALIBRATION, MAV_CMD_ACCELCAL_VEHICLE_POS)
+                    and msg.get_srcSystem() == self.target_system and msg.get_srcComponent() == self.target_component):
+                self._handle_imu_ack(command, result, progress)
 
         elif msg_type in ('COMMAND_LONG', 'COMMAND_INT'):
             command = int(getattr(msg, 'command', 0) or 0)
-            if command == MAV_CMD_ACCELCAL_VEHICLE_POS:
+            if (command == MAV_CMD_ACCELCAL_VEHICLE_POS and msg.get_srcSystem() == self.target_system
+                    and msg.get_srcComponent() == self.target_component):
                 position_code = int(round(float(getattr(msg, 'param1', 0) or 0)))
                 self._handle_imu_pose_request(position_code)
 
@@ -1753,21 +1778,14 @@ class MAVLinkBridge:
                 self._send_node_log(level, f'FCU: {text}', key=f'statustext:{text}', min_interval=2.0)
 
                 lower_text = text.lower()
-                if self.imu_calibration.active and any(keyword in lower_text for keyword in ('calib', 'accel', 'imu', 'trim', 'place vehicle')):
-                    next_status = self.imu_calibration.status
-                    next_active = self.imu_calibration.active
-                    if 'success' in lower_text or 'completed' in lower_text:
-                        next_status = 'SUCCESS'
-                        next_active = False
-                    elif 'failed' in lower_text or 'error' in lower_text:
-                        next_status = 'FAILED'
-                        next_active = False
-
-                    self._update_imu_calibration(
-                        active=next_active,
-                        status=next_status,
-                        instructions=text,
-                    )
+                # Generic EKF/IMU messages and progress percentages cannot finish
+                # a six-pose calibration. Accept only explicit FCU completion.
+                cal = self.imu_calibration
+                if cal.active and cal.mode == 'ACCEL':
+                    if lower_text.rstrip('.') in ('calibration successful', 'accelerometer calibration successful'):
+                        self._handle_imu_pose_request(ACCELCAL_POSITION_SUCCESS)
+                    elif lower_text.startswith(('calibration failed', 'accelerometer calibration failed')):
+                        self._update_imu_calibration(active=False, status='FAILED', instructions=text)
 
         elif msg_type == 'SERVO_OUTPUT_RAW':
             self.flight_data.servo_outputs['ch1'] = int(getattr(msg, 'servo1_raw', 0) or 0)
@@ -1862,6 +1880,48 @@ class MAVLinkBridge:
             'measurementNis': max((s['filterNis'] for s in fused_uwb['sensors'] if s.get('filterNis') is not None and (not uwb_fresh or s['receiverId'] in fused_uwb['active_receiver_ids'])), default=None),
         }
 
+    def _update_horizontal_acceleration(self, msg: Any, highres: bool) -> None:
+        data = self.flight_data
+        now = int(time.time() * 1000)
+        if data.attitude_updated_at is None or not 0 <= now - data.attitude_updated_at <= 100:
+            return
+        if highres:
+            if getattr(msg, 'id', 0) != 0 or getattr(msg, 'fields_updated', 0) & 0x07 != 0x07:
+                return
+        elif data.highres_acceleration_at is not None and 0 <= now - data.highres_acceleration_at <= 350:
+            return
+        scale = 1.0 if highres else 0.00980665  # SCALED_IMU reports milli-g.
+        x, y, z = (float(getattr(msg, axis)) * scale for axis in ('xacc', 'yacc', 'zacc'))
+        if not all(math.isfinite(value) for value in (x, y, z, data.roll, data.pitch, data.yaw, data.yaw_rate_dps)):
+            return
+        if not 7.0 <= math.sqrt(x*x + y*y + z*z) <= 13.0:
+            return
+        # In FRD/NED the gravity term is purely vertical after rotation.
+        roll, pitch, yaw = map(math.radians, (data.roll, data.pitch,
+            data.yaw + data.yaw_rate_dps * (now - data.attitude_updated_at) / 1000))
+        forward = math.cos(pitch) * x + math.sin(pitch) * (math.sin(roll) * y + math.cos(roll) * z)
+        right = math.cos(roll) * y - math.sin(roll) * z
+        # Small attitude offsets can leave a persistent horizontal gravity
+        # projection. Learn that offset in the level body frame while disarmed.
+        bias_forward, bias_right, sample_count = data.horizontal_accel_bias.get(highres, (0.0, 0.0, 0))
+        if not data.armed and abs(data.yaw_rate_dps) < 2 and math.hypot(forward, right) < 0.24:
+            sample_count = min(sample_count + 1, 24)
+            bias_forward += (forward - bias_forward) / sample_count
+            bias_right += (right - bias_right) / sample_count
+            data.horizontal_accel_bias[highres] = (bias_forward, bias_right, sample_count)
+        if highres:
+            data.highres_acceleration_at = now
+        if sample_count < 12:
+            data.imu_acceleration = None
+            return
+        forward -= bias_forward
+        right -= bias_right
+        data.imu_acceleration = {
+            'northMps2': math.cos(yaw) * forward - math.sin(yaw) * right,
+            'eastMps2': math.sin(yaw) * forward + math.cos(yaw) * right,
+            'updatedAt': now,
+        }
+
     def _telemetry_payload(self) -> Dict[str, Any]:
         temperature_payload: Dict[str, Any] = {}
         if self.flight_data.board_temperature is not None:
@@ -1890,6 +1950,7 @@ class MAVLinkBridge:
                 'yawRateDegS': self.flight_data.yaw_rate_dps,
                 'updatedAt': self.flight_data.attitude_updated_at,
             },
+            'imuAcceleration': self.flight_data.imu_acceleration,
             'velocity': {
                 'vx': self.flight_data.vx,
                 'vy': self.flight_data.vy,
@@ -1949,6 +2010,8 @@ class MAVLinkBridge:
             },
             'uwb': self._uwb_payload(fused_uwb),
             'imuCalibration': {
+                'sessionId': self.imu_calibration.session_id,
+                'revision': self.imu_calibration.revision,
                 'active': self.imu_calibration.active,
                 'mode': self.imu_calibration.mode,
                 'status': self.imu_calibration.status,

@@ -46,16 +46,23 @@ def main():
     shutil.copyfile(args.weights, staged)
     height, width = config['input_size']
     precision = config.get('engine_precision', 'fp16')
+    if precision not in ('fp16', 'fp32'):
+        parser.error('Unsupported engine build precision')
     engine = Path(YOLO(str(staged), task='detect').export(format='engine', imgsz=(height, width),
-                  batch=1, dynamic=False, half=precision == 'fp16', nms=False, device=0, workspace=2))
+                  batch=1, dynamic=False, half=precision == 'fp16', simplify=False,
+                  nms=False, device=0, workspace=2))
     spec = {'target_type': args.target, 'model_id': config['model_id'], 'url': args.url,
             'bytes': engine.stat().st_size, 'sha256': hashlib.sha256(engine.read_bytes()).hexdigest(),
             'class_names': config['class_names'], 'input_size': config['input_size'],
-            'source_sha256': source_hash, 'precision': precision, 'preprocessing': config.get('preprocessing', 'fixed_letterbox'),
+            'source_sha256': source_hash, 'precision': precision, 'build_precision': precision,
+            'preprocessing': config.get('preprocessing', 'fixed_letterbox'),
             'runtime': {'architecture': platform.machine(), 'tensorrt': trt.__version__,
                         'cuda': torch.version.cuda, 'compute_capability': list(torch.cuda.get_device_capability(0)),
                         'ultralytics': ultralytics.__version__}}
-    verify(engine, spec)
+    for key in ('input_dtype', 'output_dtype'):
+        if key in config:
+            spec[key] = config[key]
+    spec.update(verify(engine, spec))
     release = destination / 'release.json'
     release.write_text(json.dumps({'schema_version': 1, 'engines': [spec]}, indent=2) + '\n', encoding='utf-8')
     print('Built and verified engine:', engine)

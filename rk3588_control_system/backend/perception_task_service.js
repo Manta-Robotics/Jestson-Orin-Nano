@@ -43,6 +43,7 @@ export class PerceptionTaskService {
     if (next && !id(modelId)) throw error('PERCEPTION_TASK_MODEL', 'Target registry must provide a stable modelId', 400);
     this.demands = demands;
     if (next !== this.target || modelId !== this.modelId) {
+      this.clearManualPoints();
       this.target = next;
       this.modelId = modelId;
       this.generation += 1;
@@ -57,8 +58,35 @@ export class PerceptionTaskService {
   request(owner, target) { return this.setDemand(owner, target); }
   release(owner) { return this.setDemand(owner, null); }
 
+  // Temporary coordinates never create a perception owner, advance generation
+  // or admit observations. A real task supersedes them until a new explicit click.
+  clearManualPoints() { this.pointsLease = null; }
+
+  manualPoints() {
+    if (this.target || this.pointsLease?.until <= performance.now()) this.clearManualPoints();
+    return this.pointsLease;
+  }
+
+  setManualPoints(action, id) {
+    const lease = this.manualPoints();
+    if (action === 'stop') {
+      if (lease?.id === id) this.clearManualPoints();
+      return true;
+    }
+    if (this.target) return false;
+    if (action === 'start') {
+      this.pointsLease = { id, since: this.clock(), until: performance.now() + 5000 };
+      return true;
+    }
+    if (action !== 'renew' || lease?.id !== id) return false;
+    lease.until = performance.now() + 5000;
+    return true;
+  }
+
   getTask() {
+    const manual = this.manualPoints();
     return { schema_version: 1, request_id: this.requestId, generation: this.generation,
+      ...(manual ? { manual_points_since_ms: manual.since } : {}),
       target_type: this.target, model_id: this.modelId, owners: [...this.demands.keys()], requested_at_ms: this.requestedAt };
   }
 
@@ -110,7 +138,8 @@ export class PerceptionTaskService {
       state, worker_state: this.loaded?.state ?? null, loaded: this.loaded ? { ...this.loaded } : null,
       ready, observation_ready: live, position_ready: Boolean(live && observation.status === 'detected' && observation.position?.valid),
       reason: !this.target ? null : this.loaded?.reason || (ready ? null : !this.loaded ? 'worker_pending'
-        : acknowledged ? 'awaiting_live_observation' : this.loaded.state === 'error' ? 'worker_error' : 'model_loading') };
+        : acknowledged ? (this.perception.hasObservation?.('stereo', this.target) ? 'observation_expired' : 'awaiting_live_observation')
+        : this.loaded.state === 'error' ? 'worker_error' : 'model_loading') };
   }
   status(now) { return this.state(now); }
 }

@@ -1,6 +1,9 @@
 import { SegmentedRecording } from './segmented_recording.js';
+import { createStereoRecorders, RecordingGroup, stereoSources } from './dual_recording.js';
+import { listRecordingFiles, recordingFile, recordingKey } from './recording_storage.js';
 import { SiyiCamera } from './siyi_camera.js';
 import { exportRecording } from './recording_export.js';
+import { createRecordingThumbnailer } from './recording_thumbnail.js';
 import { createPreviewDemand, MediaAlignment, subscribeMediaFrames } from './media_alignment.js';
 import { randomUUID } from 'node:crypto';
 /**
@@ -27,6 +30,7 @@ import fs from 'fs';
 import bodyParser from 'body-parser';
 import dgram from 'dgram';
 import { UwbUsbWorkerSource } from './uwb_usb_worker_source.js';
+import { UwbRawControl } from './uwb_raw_control.js';
 import { spawn } from 'child_process';
 import { prepareBoardShutdown, powerOffBoard } from './board_shutdown.js';
 import { createAsyncHealth } from './async_health.js';
@@ -39,10 +43,14 @@ import { validateSystemConfig } from '../scripts/validate_config.mjs';
 import { isSameOriginRequest, rejectCrossOrigin } from './origin_policy.js';
 import { createControlAccess, loadControlPin } from './control_access.js';
 import { installUwbVisionApi } from './uwb_vision_service.js';
-import { PerceptionService, installPerceptionApi } from './perception_service.js';
+import { PerceptionService, PERCEPTION_TARGETS, installPerceptionApi } from './perception_service.js';
+import { installStereoPreview } from './stereo_preview.js';
+import { createDashboardStatePublisher } from './dashboard_state_rate.js';
 import { PerceptionTaskService, installPerceptionTaskApi } from './perception_task_service.js';
-import { resolveVisualModel, VISUAL_TARGETS } from './visual_model_registry.js';
+import { resolveVisualModel, resolveStereoVisualModel, VISUAL_TARGETS } from './visual_model_registry.js';
 import { selectRelativeControlTelemetry, uwbRelativeObservation } from './relative_position_control.js';
+import { FollowAcquisition, missingPosition } from './follow_acquisition.js';
+import { StereoFollowGap } from './stereo_follow_gap.js';
 import { monoTargetObservation, measuredMonoTargetTime } from './mono_target_adapter.js';
 import { createGimbalWebrtcProxy } from './gimbal_webrtc_proxy.js';
 import { WifiLatestDelivery, WIFI_COMPRESSION, restrictCompressionToWifi, emitWifiAwareState } from './wifi_latest_delivery.js';
@@ -55,7 +63,11 @@ import { shapeRoverAxis } from './rover_slew.js';
 import { DualThrustRoverLimiter } from './dual_thrust_rover.js';
 import { TraditionalManualPropulsion } from './traditional_manual_propulsion.js';
 import { UwbFollowController } from './uwb_follow.js';
+import { uwbOnlyFollowConfig, uwbOnlyTelemetry } from './uwb_only_follow.js';
 import { UwbSideFollowController, FOLLOW_MODES } from './uwb_side_follow.js';
+import { UwbSideFollowController as JetsonSideFollowController, FOLLOW_MODES as JETSON_FOLLOW_MODES } from './uwb_side_follow_jetson.js';
+import { encodeSidePilotDeadband } from './uwb_side_precision.js';
+import { uwbMeasurementUntrusted, uwbObservationQuarantined } from './uwb_quality.js';
 import { IntermittentUwbFollow } from './uwb_target_prediction.js';
 import { SmoothedUwbPath } from './uwb_path_integration.js';
 import { SmoothedUwbOutput } from './uwb_smoothed_output.js';
@@ -122,6 +134,8 @@ const SYSTEM_LOG_FILE = path.join(LOGS_DIR, 'system.log');
 const FLIGHT_CSV_FILE = path.join(LOGS_DIR, 'flight_data.csv');
 const UWB_TEST_LOG_DIR = path.join(LOGS_DIR, 'uwb_tests');
 const RECORDINGS_DIR = path.resolve(PROJECT_ROOT, (config.recordings && config.recordings.dir) || './recordings/gimbal');
+const recordingDirectories = { gimbal: RECORDINGS_DIR };
+for (const source of stereoSources) recordingDirectories[source] = path.resolve(PROJECT_ROOT, 'recordings', source);
 const THERMAL_CLASS_DIR = '/sys/class/thermal';
 const NETWORK_CLASS_DIR = '/sys/class/net';
 
@@ -139,7 +153,8 @@ const MANTA_SERVICE_NAME = String(config.manta_service_name || 'Manta');
 const cameraConfig = config.camera || {};
 const gimbalConfig = config.gimbal || {};
 const GIMBAL_BEACON_CONFIG = gimbalConfig.beacon || {};
-const UWB_FOLLOW_CONFIG = config.uwb_follow || {};
+const JETSON_UWB_ONLY = config.uwb_follow?.jetson_uwb_only === true;
+const UWB_FOLLOW_CONFIG = JETSON_UWB_ONLY ? uwbOnlyFollowConfig(config.uwb_follow) : config.uwb_follow || {};
 const UWB_HOLD_ON_POSITION_LOSS = UWB_FOLLOW_CONFIG.uwb_loss_action === 'last_point_model';
 const UWB_USB_ENABLED = config.uwb_usb?.enabled === true;
 const usbUwbSource = UWB_USB_ENABLED ? new UwbUsbWorkerSource({...config.uwb_usb,measurement_filter:config.uwb_measurement_filter}, config.uwb_dual) : null;
@@ -150,6 +165,7 @@ const UWB_FOLLOW_ENABLED = UWB_FOLLOW_CONFIG.enabled === true;
 const UWB_FOLLOW_RATE_HZ = Math.max(2, Math.min(20, Number(UWB_FOLLOW_CONFIG.control_rate_hz || 10)));
 const uwbControllerConfig = {
   ...UWB_FOLLOW_CONFIG,
+  receiver_fov_half_deg: config.uwb_dual?.receiver_fov_half_deg ?? 90,
   neural_model_path: path.resolve(PROJECT_ROOT, UWB_FOLLOW_CONFIG.neural_model_path || 'models/smart_usv_uwb_policy.json')
 };
 const smoothedUwbOutput = new SmoothedUwbOutput();
@@ -157,21 +173,38 @@ const smoothedUwbOutput = new SmoothedUwbOutput();
 const directUwbGuidance = UWB_FOLLOW_CONFIG.direct_control ?? (UWB_FOLLOW_CONFIG.control_input === 'raw');
 const intermittentUwbFollow = new IntermittentUwbFollow(UWB_FOLLOW_CONFIG.prediction, uwbControllerConfig);
 const uwbAutoResume = new UwbAutoResume(uwbControllerConfig);
+const stereoFollowGap = new StereoFollowGap();
+let followSession = null;
 const lastUwbPointApproach = new LastUwbPointApproach(uwbControllerConfig);
 const uwbGpsDriftHold = new UwbGpsDriftHold(uwbControllerConfig);
 let startUwbFollowRequest = null;
 const traditionalUwbFollowController = new UwbFollowController({ ...uwbControllerConfig, manual_propulsion: 'single_side' });
-const sideUwbFollowController = new UwbSideFollowController({ ...uwbControllerConfig,
+const rearUsbControl = new UwbRawControl({
+  ...config.uwb_dual,
+  enabled_receiver_ids: [config.uwb_usb?.receiver_id ?? 1],
+  timeout_ms: traditionalUwbFollowController.config.uwbTimeoutMs
+});
+const SideFollowController = JETSON_UWB_ONLY ? JetsonSideFollowController : UwbSideFollowController;
+const availableFollowModes = JETSON_UWB_ONLY ? JETSON_FOLLOW_MODES : FOLLOW_MODES;
+const sideUwbFollowController = new SideFollowController({ ...uwbControllerConfig,
+  ...(JETSON_UWB_ONLY ? { relative_nmpc: { ...uwbControllerConfig.relative_nmpc, enabled: false } } : {}),
   side_receiver_fov_half_deg: config.uwb_dual?.receiver_fov_half_deg });
+const sidePrecision = JETSON_UWB_ONLY && UWB_FOLLOW_CONFIG.side_follow?.precision?.enabled === true
+  ? UWB_FOLLOW_CONFIG.side_follow.precision : null;
+const sidePrecisionFrames = [];
 let uwbFollowMode = 'rear';
 const uwbPathPlanner = new SmoothedUwbPath(traditionalUwbFollowController.config);
 let neuralUwbFollowController = null;
 let neuralUwbFollowLoadError = null;
-try {
-  neuralUwbFollowController = new NeuralUwbFollowController(uwbControllerConfig);
-} catch (error) {
-  neuralUwbFollowLoadError = error.message;
-  console.error(`[UWB Follow] Neural policy unavailable: ${error.message}`);
+if (JETSON_UWB_ONLY) {
+  neuralUwbFollowLoadError = 'Jetson UWB-only control uses traditional or side following';
+} else {
+  try {
+    neuralUwbFollowController = new NeuralUwbFollowController(uwbControllerConfig);
+  } catch (error) {
+    neuralUwbFollowLoadError = error.message;
+    console.error(`[UWB Follow] Neural policy unavailable: ${error.message}`);
+  }
 }
 let uwbTrackingMethod = String(UWB_FOLLOW_CONFIG.tracking_method || 'traditional').trim().toLowerCase() === 'neural'
   && neuralUwbFollowController ? 'neural' : 'traditional';
@@ -185,6 +218,7 @@ let uwbFollowState = {
   trackingMethod: uwbTrackingMethod,
   followMode: uwbFollowMode,
   sideDistanceM: sideUwbFollowController.options.distance_m,
+  ...sideReferenceSettings(),
   controlMode: 'auto',
   requiredFlightMode: null,
   navigationAvailable: false,
@@ -339,20 +373,28 @@ const io = new Server(httpServer, {
 const wirelessAddresses = () => os.networkInterfaces()[String(config.wireless_interface || 'wlan0')] || [];
 restrictCompressionToWifi(io, wirelessAddresses);
 const wifiDelivery = new WifiLatestDelivery({ wirelessAddresses, maxInFlight: 2 });
+const dashboardStatePublisher = createDashboardStatePublisher((event, value, options) => {
+  emitWifiAwareState(io, wifiDelivery, event, value, options);
+});
 function emitDashboardState(event, value, options) {
   if(event==='uwb_follow_update'||event==='gimbal_state')refreshExperimentModes();
   if(event==='rover_control_update'&&[value.leftPwm,value.rightPwm].every(Number.isFinite)){
     const origin=String(value.source??'').toUpperCase();
     if(origin)experimentLive.modes({control_owner:origin==='PPO'?'ppo':origin.startsWith('UWB')?'uwb':/WEB|SOCKET|MANUAL/.test(origin)?'manual':'other'});
   }
-  emitWifiAwareState(io, wifiDelivery, event, value, options);
+  dashboardStatePublisher.emit(event, value, options);
 }
 
 const controlAccess = createControlAccess({
   pin: loadControlPin(PROJECT_ROOT),
   onControlLost(reason) {
+    perceptionTasks.clearManualPoints();
     if (cinema.active) cinema.stop('控制端已断开');
     if (reason === 'transport_lost') {
+      if (uwbFollowState.continuousFollow) {
+        stopUwbFollow(reason, { disarm: true });
+        return false;
+      }
       if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending) return true;
       const current = systemState.roverControl || {}, target = manualRoverSlew.target || {};
       if (Number(current.throttle) || Number(current.steering) || Number(target.throttle) || Number(target.steering)) {
@@ -377,6 +419,7 @@ io.use(controlAccess.authenticateSocket);
 const commandSocket = dgram.createSocket('udp4');
 const telemetrySocket = dgram.createSocket('udp4');
 const FFMPEG_BIN = process.env.FFMPEG_BIN || 'ffmpeg';
+const recordingThumbnail = createRecordingThumbnailer(FFMPEG_BIN);
 
 const GIMBAL_PROTOCOL = String(gimbalConfig.protocol || 'ztd095').toLowerCase();
 const IS_SIYI = GIMBAL_PROTOCOL === 'siyi';
@@ -656,6 +699,8 @@ function beginGimbalResponseCheck(command) {
 
 function createDefaultImuCalibrationState() {
   return {
+    sessionId: '',
+    revision: 0,
     active: false,
     mode: 'IDLE',
     status: 'IDLE',
@@ -1041,16 +1086,21 @@ app.use(bodyParser.urlencoded({ extended: true, limit: '64kb', parameterLimit: 1
 let perceptionTasks;
 const perceptionService = new PerceptionService({ maxAgeMs: 500,
   taskGuard: packet => perceptionTasks.guardObservation(packet) });
-perceptionTasks = new PerceptionTaskService({ perception: perceptionService, resolveModel: resolveVisualModel });
+perceptionTasks = new PerceptionTaskService({ perception: perceptionService, resolveModel: resolveStereoVisualModel });
 // Producer ingress has its own loopback-only guard and cannot select modes or
 // write motors. Browser control routes remain behind the existing owner gate.
 installPerceptionApi(app, perceptionService, { taskService: perceptionTasks });
 installPerceptionTaskApi(app, perceptionTasks);
 controlAccess.installRoutes(app);
 app.use('/api', controlAccess.middleware);
-const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig);
+installStereoPreview(app, { tasks: perceptionTasks });
+const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig, {
+  ...manualPropulsionConfig, maximum_dt_s: 2 / UWB_FOLLOW_RATE_HZ
+});
 const cinema = new CinematographySession({
   blocker: cinemaBlocker,
+  defaultVisionEnabled: false,
+  scene: () => cinemaScene(cinemaControlTelemetry()),
   leaseMs: ROVER_COMMAND_TIMEOUT_MS,
   sceneMaxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
   gimbalMaxAgeMs: 300,
@@ -1061,6 +1111,7 @@ const cinema = new CinematographySession({
   releasePerception: () => perceptionTasks.release('cinema'),
   acquiring: cinemaAcquisitionReason,
   reset: () => cinemaExecutor.reset(),
+  pauseDrive: () => cinemaExecutor.stopDrive(),
   openPolicy: callbacks => openCinemaPolicy(PROJECT_ROOT, callbacks),
   frame: id => readCinemaFrame(frameBroker,id),
   camera(visual, target) {
@@ -1082,18 +1133,14 @@ const cinema = new CinematographySession({
     const telemetry = cinemaControlTelemetry(now);
     const result = cinemaExecutor.step({now,telemetry,connected:systemState.isConnected,
       decision,decisionAt:now-ageMs,gimbalYawDeg:gimbalState.feedback?.yawDeg});
-    const scene = buildCinematographyScene({ execution: result, telemetry,
-      gimbalFeedback: gimbalState.feedback, now,
-      uwbMaxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
-      headingMaxAgeMs: cinemaExecutor.config.navigationTimeoutMs });
+    const scene = cinemaScene(telemetry, now);
     if (result.safe) {
       const applied = sendManualRoverOutput({throttle:result.throttlePercent,steering:result.steeringDegrees}, 'PPO');
       Object.assign(result, { throttlePercent: applied.throttle, steeringDegrees: applied.steering,
         leftPwm: applied.leftPwm, rightPwm: applied.rightPwm, reverseBlocked: applied.reverseBlocked === true });
       if (applied.reverseBlocked) {
         Object.assign(result, { reason: 'reverse_blocked', executedMode: 'stop', forwardSpeedMps: 0, yawRateDegS: 0 });
-        cinemaExecutor.throttle = 0;
-        cinemaExecutor.steering = 0;
+        cinemaExecutor.trackApplied(applied, now);
       }
       lastRoverCommandAt = now;
     }
@@ -1102,7 +1149,7 @@ const cinema = new CinematographySession({
 });
 function cinemaBlocker(running = false) {
   if (SIMULATION_MODE) return '本地 SITL 未连接运镜相机';
-  if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending || isVisionActive())
+  if (followInProgress() || isVisionActive())
     return '请先停止其他船体跟随';
   if (!running && (gimbalState.trackingActive || isBeaconCalibrationActive())) return '请先停止云台跟踪或校准';
   if (cinema.visual) {
@@ -1121,8 +1168,13 @@ function cinemaBlocker(running = false) {
       ![feedback.updatedAt,feedback.yawDeg,feedback.pitchDeg].every(Number.isFinite) ||
       now < feedback.updatedAt || now-feedback.updatedAt > 300) return '等待新鲜的云台姿态';
   const preflight = cinemaExecutor.preflight({now,telemetry:cinemaControlTelemetry(now),connected:systemState.isConnected});
-  if (!preflight.safe && !(cinema.visual && (!running || cinema.phase === 'starting')
-      && preflight.reason === 'stereo_unavailable')) return preflight.reason;
+  if (!preflight.safe && !missingPosition(preflight.reason)) return preflight.reason;
+  // An absent target cannot mask a simultaneous loss of navigation or steering.
+  const { attitude, pilotSteering } = systemState.telemetry;
+  if (!Number.isFinite(attitude?.yaw) || !Number.isFinite(attitude.yawRateDegS)
+      || !Number.isFinite(attitude.updatedAt) || attitude.updatedAt > now
+      || now - attitude.updatedAt > cinemaExecutor.config.navigationTimeoutMs) return 'imu_stale';
+  if (pilotSteering?.ready !== true || ![0,1,2,3].includes(pilotSteering.type)) return 'pilot_steering_not_ready';
   if (systemState.telemetry.armed !== true || String(systemState.telemetry.flightMode).toUpperCase() !== 'MANUAL')
     return '请将飞控设为 MANUAL 并解锁船体';
   return null;
@@ -1134,6 +1186,11 @@ app.use('/api', (req,res,next) => {
       (req.path.startsWith('/gimbal/') && !req.path.startsWith('/gimbal/recording/'))) {
     return res.status(409).json({success:false,code:'CINEMATOGRAPHY_ACTIVE',message:'请先停止自主运镜'});
   }
+  next();
+});
+// Normalize old Jetson button requests before logging the requested mode.
+if (JETSON_UWB_ONLY) app.post('/api/uwb-follow/mode', (req, _res, next) => {
+  if (['left', 'right'].includes(req.body?.mode)) req.body.mode = 'side';
   next();
 });
 app.use('/api',modeMiddleware(experimentLive,refreshExperimentModes));
@@ -1169,13 +1226,14 @@ app.use(express.static(path.join(PROJECT_ROOT, 'frontend')));
 const uwbVisionService = installUwbVisionApi(app, {
   filename: process.env.MANTA_UWB_VISION_CONFIG || path.join(PROJECT_ROOT, 'data', 'uwb-vision.json'),
   model: '等待双目模型',
-  followInProgress: () => uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending,
+  followInProgress,
   getStereo: (target, now) => perceptionService.latest('stereo', target, now),
   getTaskState: () => perceptionTasks.status(),
   getTargetCapabilities: stereoTargetCapabilities,
   onFollowSourceChange: (source, target) => {
     if (cinema.active) throw new Error('请先停止自主运镜');
-    coordinateStereoDemand('follow', source === 'uwb' ? null : target);
+    // Selection alone must not load a detector or leave the old one running.
+    coordinateStereoDemand('follow', null);
     forceNeutralRoverControl('FOLLOW_SOURCE_CHANGE', 'follow_source_change');
     uwbAutoResume.cancel('source_changed');
     experimentLive.modes({ follow_source: source });
@@ -1186,6 +1244,7 @@ const uwbVisionService = installUwbVisionApi(app, {
     systemState.telemetry.uwbPath = null;
   },
   getInputs: (now, target) => ({
+    target, maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
     uwb: uwbRelativeObservation(sharedUwbControlTelemetry(now).uwb, {
       now, target, calibration: traditionalUwbFollowController.config,
       maxAgeMs: traditionalUwbFollowController.config.uwbTimeoutMs }),
@@ -1296,11 +1355,11 @@ function normalizeCalibrationType(value) {
 
 function calibrationAllowedError() {
   if (!systemState.isConnected) {
-    return 'FCU is offline. IMU calibration cannot start.';
+    return '飞控未连接，无法进行 IMU 校准。';
   }
 
   if (systemState.telemetry.armed) {
-    return 'Disarm the rover before running IMU calibration.';
+    return '飞控已解锁，请先上锁再校准 IMU。';
   }
 
   return '';
@@ -1887,16 +1946,96 @@ function stabilizeBeaconUwb(now, uwb) {
 // Keep vessel following and gimbal beacon tracking on the same guarded UWB
 // solution.  This prevents one path from accepting a fused target while the
 // other path still reports a stale/invalid raw sample.
+function activeSideReceiver(uwb) {
+  const receivers = (uwb.sensors || []).filter(sensor =>
+    uwb.activeReceiverIds?.includes(sensor.receiverId) && sensor.tagId != null);
+  return receivers.length === 1 ? receivers[0] : null;
+}
+
 function sharedUwbControlTelemetry(now = Date.now(), forFollow = false) {
   const telemetry = {
-    ...systemState.telemetry,
-    uwb: { ...stabilizeBeaconUwb(now, systemState.telemetry.uwb), directControl: directUwbGuidance }
+    ...(JETSON_UWB_ONLY ? uwbOnlyTelemetry(systemState.telemetry) : systemState.telemetry),
+    uwb: { ...stabilizeBeaconUwb(now, smoothedUwbOutput.controlView(systemState.telemetry.uwb)), directControl: directUwbGuidance }
   };
   if (!forFollow) return telemetry;
+  if (JETSON_UWB_ONLY && UWB_USB_ENABLED && uwbFollowMode === 'rear'
+      && uwbVisionService.followSource === 'uwb') {
+    const uwb = telemetry.uwb;
+    const connected = systemState.isConnected && uwb.source === 'USB_SERIAL'
+      && uwb.transport?.connected === true && uwb.online === true;
+    // Turning the hull moves the tag in body coordinates even when the tag is stationary.
+    telemetry.uwb = rearUsbControl.view(uwb, now, connected);
+  }
+  if (JETSON_UWB_ONLY && uwbFollowMode === 'side' && uwbVisionService.followSource === 'uwb') {
+    if (UWB_USB_ENABLED && !sidePrecision) {
+      telemetry.uwb = sideUwbFollowController.zoneMeasurement(telemetry.uwb, sidePrecisionFrames, now);
+    }
+    const motors = systemState.hardware?.motors;
+    const outputs = [motors?.left, motors?.right];
+    if (outputs.every(motor => motor && Number.isFinite(motor.outputUpdatedAt) && now >= motor.outputUpdatedAt
+        && now - motor.outputUpdatedAt <= 250 && motor.outputPwm >= 1050 && motor.outputPwm <= 1950)) {
+      const drive = outputs.map(motor => {
+        const offset = Math.abs(motor.outputPwm - PWM_CENTER);
+        return offset <= 5 ? 0 : offset;
+      });
+      const span = Math.max(1, PWM_MAX - PWM_CENTER);
+      // Both outputs contribute to surge even on installations with one
+      // servo reversed. A follow command is constrained to forward mixing.
+      telemetry.sideMotorPercent = clamp(100 * (drive[0] + drive[1]) / (2 * span), 0, 100);
+    }
+  }
+  if (sidePrecision && uwbFollowController === sideUwbFollowController
+      && uwbVisionService.followSource === 'uwb') {
+    const latest = systemState.telemetry;
+    const speed = latest.velocity;
+    const motors = systemState.hardware.motors;
+    const fresh = (at, age) => Number.isFinite(at) && now >= at && now - at <= age;
+    const receiver = activeSideReceiver(telemetry.uwb);
+    if (receiver && latest.gps?.fixType >= 3 && latest.ekf?.healthy === true
+        && [0, 3].includes(latest.pilotSteering?.type)
+        && Number.isFinite(speed?.vx) && Number.isFinite(speed?.vy)
+        && fresh(speed?.updatedAt, 400)
+        && [motors.left, motors.right].every(motor => fresh(motor.outputUpdatedAt, 350)
+          && Number.isFinite(motor.outputPwm) && motor.outputPwm >= 1050 && motor.outputPwm <= 1950)) {
+      const { neutral_pwm: neutral, span_pwm: span, left_output_sign: leftSign, right_output_sign: rightSign } = sidePrecision;
+      telemetry.sideNavigation = { x: speed.vx, y: speed.vy };
+      telemetry.sidePropulsion = {
+        left: clamp(leftSign * (motors.left.outputPwm - neutral) / span, 0, 1),
+        right: clamp(rightSign * (motors.right.outputPwm - neutral) / span, 0, 1),
+      };
+      telemetry.sideFrames = sidePrecisionFrames.filter(frame => frame.stream === telemetry.uwb.streamId
+        && frame.receiver === receiver.receiverId && frame.tag === receiver.tagId && fresh(frame.at, 300));
+    }
+  }
   return selectRelativeControlTelemetry({ telemetry, source: uwbVisionService.followSource,
     target: uwbVisionService.visionTarget, perception: perceptionService,
     fusion: uwbVisionService.guidance(now), now, maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
     calibration: uwbFollowController.config });
+}
+
+function currentFollowBearing(now = Date.now()) {
+  const u = sharedUwbControlTelemetry(now).uwb || {}, c = uwbFollowController.config;
+  const at = Number.isFinite(u.measurementUpdatedAt) ? u.measurementUpdatedAt : null;
+  const azimuth = Number.isFinite(u.azimuthDeg) ? u.azimuthDeg : null;
+  const sensors = (u.sensors || []).filter(sensor => !u.activeReceiverIds?.length || u.activeReceiverIds.includes(sensor.receiverId));
+  const valid = systemState.isConnected && u.online === true && u.fresh === true && at !== null
+    && at <= now && now - at <= c.uwbTimeoutMs && azimuth !== null
+    && !['suspect', 'quarantined', 'recovering', 'rejected'].includes(u.measurementStatus)
+    && !sensors.some(sensor => sensor.valid === false || uwbObservationQuarantined(sensor));
+  if (!valid) return { bearingDeg: null, bearingUpdatedAt: null, bearingErrorDeg: null, angleWithinTolerance: false };
+  const bearingDeg = normalizeAngleDeg(azimuth * c.bearingSign * c.bearingScale + c.bearingOffsetDeg);
+  if (!JETSON_UWB_ONLY) return { bearingDeg, bearingUpdatedAt: at };
+  const desired = uwbFollowMode === 'rear' ? 0 : sideUwbFollowController.referenceSettings().desiredBearingDeg;
+  if (desired == null) return { bearingDeg, bearingUpdatedAt: at, bearingErrorDeg: null, angleWithinTolerance: false };
+  const bearingErrorDeg = normalizeAngleDeg(bearingDeg - desired);
+  return { bearingDeg, bearingUpdatedAt: at, bearingErrorDeg,
+    angleWithinTolerance: Math.abs(bearingErrorDeg) <= sideUwbFollowController.options.angle_tolerance_deg };
+}
+
+function sideReferenceSettings() {
+  if (!JETSON_UWB_ONLY) return {};
+  const reference = sideUwbFollowController.referenceSettings();
+  return uwbFollowMode === 'rear' ? { ...reference, effectiveSide: null, desiredBearingDeg: 0 } : reference;
 }
 
 function cinemaControlTelemetry(now = Date.now()) {
@@ -1904,6 +2043,12 @@ function cinemaControlTelemetry(now = Date.now()) {
     source: cinema.visual ? 'stereo' : 'uwb', target: cinema.visionTarget,
     perception: perceptionService, now, maxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
     calibration: cinemaExecutor.config });
+}
+
+function cinemaScene(telemetry, now = Date.now()) {
+  return buildCinematographyScene({ telemetry, gimbalFeedback: gimbalState.feedback, now,
+    uwbMaxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
+    headingMaxAgeMs: cinemaExecutor.config.navigationTimeoutMs });
 }
 
 function resolveGimbalVisualModel(target) {
@@ -1927,7 +2072,7 @@ function gimbalModelState(target) {
 
 function stereoTargetCapabilities() {
   const task = perceptionTasks.status();
-  return Object.fromEntries(VISUAL_TARGETS.map(target => {
+  return Object.fromEntries(PERCEPTION_TARGETS.map(target => {
     const loaded = task.target_type === target ? task.loaded : null;
     const missing = loaded?.state === 'error' && loaded.reason === 'model_not_configured';
     const configured = missing ? false : loaded?.state === 'ready' ? true : null;
@@ -1936,14 +2081,19 @@ function stereoTargetCapabilities() {
   }));
 }
 
+function followInProgress() {
+  return uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending || Boolean(followSession);
+}
+
 function coordinateStereoDemand(owner, target) {
   if (target === null) return perceptionTasks.release(owner);
   // An explicit retry after an idle load failure gets a new generation. Running
   // controllers never reach this path because their owner guards reject changes.
-  if (!cinema.active && !uwbFollowState.active && !uwbFollowTransitionBusy && !uwbAutoResume.pending
+  const occupied = uwbFollowState.active || uwbFollowState.continuousFollow || uwbFollowTransitionBusy || uwbAutoResume.pending;
+  if (!cinema.active && !occupied
       && perceptionTasks.status().worker_state === 'error') perceptionTasks.release(owner);
   if (owner === 'cinema') {
-    if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending || isVisionActive())
+    if (occupied || isVisionActive())
       throw new Error('请先停止其他船体跟随');
     if (perceptionTasks.getTask().target_type === target) {
       perceptionTasks.request(owner, target);
@@ -1962,10 +2112,13 @@ function coordinateStereoDemand(owner, target) {
 }
 
 function cinemaAcquisitionReason() {
+  const now = Date.now();
+  const preflight = cinemaExecutor.preflight({ now, telemetry: cinemaControlTelemetry(now), connected: systemState.isConnected });
+  if (!preflight.safe && missingPosition(preflight.reason)) return preflight.reason;
   if (!cinema.visual) return null;
   const task = perceptionTasks.status();
   if (task.target_type !== cinema.visionTarget || !task.owners.includes('cinema')) return '双目目标请求已变更';
-  if (!task.position_ready) return task.reason || '等待当前目标的双目位置';
+  if (!task.position_ready) return 'stereo_unavailable';
   const model = gimbalModelState(cinema.visionTarget);
   return model.state === 'ready' ? null : '等待当前目标的云台模型';
 }
@@ -2010,8 +2163,7 @@ function slewBeaconAbsoluteCommand(result, now) {
   };
 }
 
-function computeGimbalBeaconDesiredRate(now) {
-  const guardedUwb = stabilizeBeaconUwb(now, systemState.telemetry.uwb);
+function computeGimbalBeaconDesiredRate(now, guardedUwb = stabilizeBeaconUwb(now, systemState.telemetry.uwb)) {
   const result = computeBeaconControl({
     now,
     uwb: guardedUwb,
@@ -2125,7 +2277,8 @@ function computeActiveGimbalDesiredRate(now) {
     // Independent camera tracking. Losing monocular vision holds the gimbal;
     // it must not silently switch to a beacon while boat positioning is stereo.
     cinema.gimbalSource = cinema.visual ? 'mono' : 'uwb';
-    const base = cinema.visual ? computeGimbalTrackDesiredRate(now) : computeGimbalBeaconDesiredRate(now);
+    const base = cinema.visual ? computeGimbalTrackDesiredRate(now)
+      : computeGimbalBeaconDesiredRate(now, sharedUwbControlTelemetry(now).uwb);
     return composeCinemaGimbalRate({now,base,execution:cinema.execution,feedback:gimbalState.feedback,
       axis:GIMBAL_AXIS,beacon:GIMBAL_BEACON_CONFIG,limits:{yawMinDeg:GIMBAL_YAW_MIN_DEG,yawMaxDeg:GIMBAL_YAW_MAX_DEG,
         pitchMinDeg:GIMBAL_PITCH_MIN_DEG,pitchMaxDeg:GIMBAL_PITCH_MAX_DEG}});
@@ -3618,24 +3771,32 @@ const recordingAlignment = new MediaAlignment({
 const mediaPreviewDemand = createPreviewDemand(active => experimentLive?.videoDemand(active));
 const closeMediaFrameSubscription = !SIMULATION_MODE && gimbalVideoConfig.shared_frame_alignment !== false
   ? subscribeMediaFrames(`${frameBroker}/_frame-events`, metadata => experimentLive?.mediaFrame(metadata)) : () => {};
-const gimbalRecorder = new SegmentedRecording({
-  directory: RECORDINGS_DIR, input: GIMBAL_RECORD_INPUT, binary: FFMPEG_BIN,
-  codec: GIMBAL_RECORD_CODEC, bitrate: GIMBAL_RECORD_BITRATE,
-  transport: String(gimbalVideoConfig.rtsp_transport || 'tcp'),
+const recordingOptions = {
+  directory: RECORDINGS_DIR, binary: FFMPEG_BIN,
   segmentSeconds: recordingConfig.segment_seconds ?? 120,
   startupTimeoutMs: recordingConfig.startup_timeout_ms ?? 15000,
   stallTimeoutMs: recordingConfig.stall_timeout_ms ?? 8000,
   reserveBytes: (recordingConfig.reserve_mb ?? 1024) * 1024 * 1024,
   reserveRatio: recordingConfig.reserve_ratio ?? 0.05,
-  mediaAlignment: recordingAlignment,
-  onChange: state => {
+  onChange: () => {
+    gimbalRecorder.revision++;
     const recordState = buildRecordingState();
     io.emit('gimbal_recording_state', recordState);
-    experimentLive?.recordState(recordState);
+  }
+};
+const a8Recorder = new SegmentedRecording({
+  ...recordingOptions, input: GIMBAL_RECORD_INPUT,
+  codec: GIMBAL_RECORD_CODEC, bitrate: GIMBAL_RECORD_BITRATE,
+  transport: String(gimbalVideoConfig.rtsp_transport || 'tcp'), mediaAlignment: recordingAlignment,
+  onChange: state => {
+    recordingOptions.onChange();
+    experimentLive?.recordState(buildRecordingState(state));
     if (!state.desired && state.phase === 'failed') void synchronizeTfRecording(false);
   },
   log: message => addLog('GIMBAL_REC', message)
 });
+const stereoRecorders = SIMULATION_MODE ? {} : createStereoRecorders(recordingDirectories, recordingOptions, addLog);
+const gimbalRecorder = new RecordingGroup(a8Recorder, stereoRecorders);
 const cameraRecorder = IS_SIYI ? new SiyiCamera({
   send: (command, payload) => {
     if (!gimbalStream) openGimbalPort('camera-recording');
@@ -3658,14 +3819,14 @@ async function synchronizeTfRecording(desired) {
         throw new Error('Camera TF encoding is not configured for verified 4K recording');
       }
     }
-    if (desired && !gimbalRecorder.state().desired) return;
+    if (desired && !a8Recorder.state().desired) return;
     await cameraRecorder.setRecording(desired);
   }
   catch (error) { cameraRecorder.status = { ...cameraRecorder.status, phase: 'unavailable', error: error.message }; io.emit('gimbal_recording_state', buildRecordingState()); addLog('GIMBAL_REC', error.message); }
-  finally { tfSyncBusy = false; if (desired && !gimbalRecorder.state().desired) void synchronizeTfRecording(false); }
+  finally { tfSyncBusy = false; if (desired && !a8Recorder.state().desired) void synchronizeTfRecording(false); }
 }
 const tfSyncTimer = setInterval(() => {
-  if (gimbalRecorder.state().desired) void synchronizeTfRecording(true);
+  if (a8Recorder.state().desired) void synchronizeTfRecording(true);
 }, 10000);
 tfSyncTimer.unref();
 
@@ -3687,23 +3848,19 @@ function sanitizeRecordingName(value, fallback = recordingTimestamp()) {
   return cleaned || fallback;
 }
 
-function uniqueRecordingPath(baseName) {
+function recordingForSource(source) {
+  return source === 'gimbal' ? a8Recorder : stereoRecorders[source];
+}
+
+function uniqueRecordingPath(directory, baseName) {
   const safe = sanitizeRecordingName(baseName);
-  let candidate = path.join(RECORDINGS_DIR, `${safe}.mp4`);
+  let candidate = path.join(directory, `${safe}.mp4`);
   let index = 2;
   while (fs.existsSync(candidate)) {
-    candidate = path.join(RECORDINGS_DIR, `${safe}_${index}.mp4`);
+    candidate = path.join(directory, `${safe}_${index}.mp4`);
     index += 1;
   }
   return candidate;
-}
-
-function resolveRecordingPath(fileName) {
-  const base = path.basename(String(fileName || ''));
-  if (!base || !base.toLowerCase().endsWith('.mp4')) return null;
-  const resolved = path.resolve(RECORDINGS_DIR, base);
-  if (!resolved.startsWith(RECORDINGS_DIR + path.sep)) return null;
-  return resolved;
 }
 
 function publicBaseUrl(req) {
@@ -3713,14 +3870,16 @@ function publicBaseUrl(req) {
   return host ? `${proto}://${host}` : '';
 }
 
-function recordingFileInfo(filePath, baseUrl = '') {
-  const stat = fs.statSync(filePath);
-  const name = path.basename(filePath);
-  const streamPath = `/api/gimbal/recordings/${encodeURIComponent(name)}/stream`;
-  const downloadPath = `/api/gimbal/recordings/${encodeURIComponent(name)}/download`;
+function recordingFileInfo(recording, stat, baseUrl = '') {
+  const { key, name, source } = recording;
+  const route = `/api/gimbal/recordings/${encodeURIComponent(key)}`;
+  const streamPath = `${route}/stream`;
+  const downloadPath = `${route}/download`;
+  const thumbnailPath = `${route}/thumbnail?v=${stat.mtimeMs}-${stat.size}`;
   return {
-    ...(gimbalRecorder.metadata(name) || {}),
-    name,
+    ...(recordingForSource(source)?.metadata(name) || {}),
+    source,
+    name: key,
     title: name.replace(/\.mp4$/i, ''),
     size: stat.size,
     modifiedAt: stat.mtime.toISOString(),
@@ -3728,32 +3887,34 @@ function recordingFileInfo(filePath, baseUrl = '') {
     url: `${baseUrl}${streamPath}`,
     downloadUrl: `${baseUrl}${downloadPath}`,
     relativeUrl: streamPath,
-    relativeDownloadUrl: downloadPath
+    relativeDownloadUrl: downloadPath,
+    relativeThumbnailUrl: thumbnailPath
   };
 }
 
 function listGimbalRecordings(baseUrl = '') {
-  if (!fs.existsSync(RECORDINGS_DIR)) return [];
-  return fs.readdirSync(RECORDINGS_DIR)
-    .filter((name) => name.toLowerCase().endsWith('.mp4'))
-    .map((name) => path.join(RECORDINGS_DIR, name))
-    .filter(filePath => {
-      const name = path.basename(filePath);
-      return fs.existsSync(filePath) && fs.statSync(filePath).size > 0 &&
-        !gimbalRecorder.isOpen(name) && gimbalRecorder.metadata(name)?.clip?.phase !== 'failed';
-    })
-    .map((filePath) => recordingFileInfo(filePath, baseUrl))
-    .sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)));
+  return listRecordingFiles(recordingDirectories).flatMap(recording => {
+    const { filePath, name, source } = recording;
+    const recorder = recordingForSource(source);
+    if (recorder?.isOpen(name) || recorder?.metadata(name)?.clip?.phase === 'failed') return [];
+    let stat;
+    try { stat = fs.statSync(filePath); }
+    catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    return stat.size > 0 ? [recordingFileInfo(recording, stat, baseUrl)] : [];
+  }).sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)));
 }
 
 function isGimbalRecordingActive() { return Boolean(gimbalRecorder.state().desired); }
 
-function buildRecordingState() {
-  const state = gimbalRecorder.state();
-  const phase = { stopping: 'finalizing', stopped: 'ready', recovering: 'starting', suspended: 'idle' }[state.phase] || state.phase;
+function recordingPhase(phase) {
+  return { stopping: 'finalizing', stopped: 'ready', recovering: 'starting', suspended: 'idle' }[phase] || phase;
+}
+
+function buildRecordingState(state = gimbalRecorder.state()) {
+  const phase = recordingPhase(state.phase);
   const initialReason = state.error ? { code: 'RECORD_FAILED', message: state.error } : null;
   return { ...state, phase, elapsed_ms: state.current?.elapsedMs ?? null, active: phase === 'starting' || phase === 'recording', reason: state.reason || initialReason,
-    directory: RECORDINGS_DIR, input: GIMBAL_RECORD_INPUT,
+    directory: RECORDINGS_DIR, stereoDirectory: recordingDirectories.stereo, recordingDirectories, input: GIMBAL_RECORD_INPUT,
     camera: { enabled: recordingConfig.tf_sync_enabled === true,
       ...(cameraRecorder?.status || { phase: 'unsupported' }) } };
 }
@@ -3766,8 +3927,8 @@ async function selectRecordingInput() {
     ? `${frameBroker}/_record.mjpg` : null;
 }
 
-function startGimbalRecording(options = {}) {
-  const result = gimbalRecorder.start({ name: options.name || recordingTimestamp() });
+async function startGimbalRecording(options = {}) {
+  const result = await gimbalRecorder.start({ name: options.name || recordingTimestamp() });
   void synchronizeTfRecording(true);
   return { ok: true, alreadyRunning: result.alreadyRunning, recording: buildRecordingState().current };
 }
@@ -3964,7 +4125,7 @@ function handleMotorControl(channel, pwm, sourceLabel = 'UNKNOWN') {
   }
 
   const { channel: validChannel, pwm: validPwm } = validation;
-  if ((uwbFollowState.active || uwbFollowTransitionBusy || uwbFollowState.autoResumePending) && validPwm !== PWM_CENTER) {
+  if (followInProgress() && validPwm !== PWM_CENTER) {
     stopUwbFollow('manual_override', { disarm: uwbFollowTransitionBusy });
   }
   refreshHardwareState();
@@ -4091,7 +4252,7 @@ function applyRoverControl(controlInput = {}, sourceLabel = 'WEB') {
   if (!neutralCommand && systemState.telemetry.imuCalibration?.active) {
     return { ok: false, error: 'IMU calibration is active; propulsion is locked' };
   }
-  if (!neutralCommand && (uwbFollowState.active || uwbFollowTransitionBusy || uwbFollowState.autoResumePending)) {
+  if (!neutralCommand && followInProgress()) {
     stopUwbFollow('manual_override', { disarm: uwbFollowTransitionBusy });
     return { ok: false, error: 'Automatic follow stopped; select manual mode before driving' };
   }
@@ -4230,12 +4391,33 @@ function idleUwbFollowResult(reason, status = null, preflight = {}) {
   };
 }
 
+function attachFollowGuidance(result, telemetry) {
+  result.followSource = telemetry.positionSource;
+  result.guidanceSource = telemetry.guidanceSource;
+  result.fusionReason = telemetry.fusionReason;
+  if (telemetry.guidanceSource === 'stereo') {
+    const observation = telemetry.relativeObservation;
+    result.consumedObservation = {
+      frame_id: observation.frame_id, captured_at_ms: observation.captured_at_ms,
+      source: observation.source, target_type: observation.target_type, model_id: observation.model_id,
+      distanceM: telemetry.uwb.distanceM, bearingRightDeg: telemetry.uwb.followBearingDeg
+    };
+  }
+}
+
 function publishUwbFollowState(result, active = uwbFollowState.active) {
+  if (!active && !followSession && !uwbFollowTransitionBusy && !uwbAutoResume.pending
+      && perceptionTasks.getTask().owners.includes('follow')) perceptionTasks.release('follow');
   uwbFollowState = {
     ...result,
+    consumedObservation: result.consumedObservation ?? null,
+    ...(!active ? currentFollowBearing() : {}),
     ...uwbAutoResume.snapshot(),
-    followMode: result.followMode || uwbFollowController.followMode || 'rear',
+    ...(followSession ? { continuousFollow: true, followRequested: true, followSource: followSession.source,
+      visionTarget: followSession.target } : {}),
+    followMode: uwbFollowMode,
     sideDistanceM: result.sideDistanceM ?? uwbFollowState.sideDistanceM ?? 2,
+    ...sideReferenceSettings(),
     trackingMethod: result.trackingMethod || uwbTrackingMethod,
     active,
     status: result.status || (active && result.safe ? 'tracking' : (result.reason === 'safety_distance' ? 'safety_stop' : 'stopped')),
@@ -4362,10 +4544,11 @@ function resetUwbHoldTransition() {
 }
 
 function stopUwbFollow(reason = 'manual_stop', { disarm = false } = {}) {
+  if (uwbFollowState.continuousFollow) endFollowSession();
   lastUwbPointApproach.reset();
   uwbAutoResume.cancel();
   uwbGpsDriftHold.reset();
-  const wasRunning = uwbFollowState.active || uwbFollowTransitionBusy;
+  const wasRunning = uwbFollowState.active || uwbFollowTransitionBusy || uwbFollowState.continuousFollow;
   const stoppedControlMode = uwbFollowControlMode;
   intermittentUwbFollow.reset();
   uwbFollowTransitionId += 1;
@@ -4407,7 +4590,7 @@ function selectUwbTrackingMethod(requestedMethod) {
   if (method === 'neural' && !neuralUwbFollowController) {
     return { ok: false, error: `neural_policy_unavailable:${neuralUwbFollowLoadError || 'load_failed'}` };
   }
-  if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending) {
+  if (followInProgress()) {
     return { ok: false, error: 'stop_tracking_before_switching_method' };
   }
   intermittentUwbFollow.reset();
@@ -4424,12 +4607,13 @@ function selectUwbTrackingMethod(requestedMethod) {
   return { ok: true, method };
 }
 
-function selectUwbFollowMode(requestedMode, distanceM) {
-  if (!FOLLOW_MODES.includes(requestedMode)) return { ok: false, error: 'follow_mode_must_be_rear_left_or_right' };
-  if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending)
+function selectUwbFollowMode(requestedMode, distanceM, angleDeg, angleToleranceDeg) {
+  if (!availableFollowModes.includes(requestedMode)) return { ok: false,
+    error: JETSON_UWB_ONLY ? 'follow_mode_must_be_rear_or_side' : 'follow_mode_must_be_rear_left_or_right' };
+  if (followInProgress())
     return { ok: false, error: 'stop_tracking_before_switching_mode' };
   const distance = distanceM === undefined ? sideUwbFollowController.options.distance_m : distanceM;
-  try { sideUwbFollowController.setMode(requestedMode === 'rear' ? 'left' : requestedMode, distance); }
+  try { sideUwbFollowController.setMode(requestedMode === 'rear' ? 'left' : requestedMode, distance, angleDeg, angleToleranceDeg); }
   catch (error) { return { ok: false, error: error.message }; }
   // Selecting a position never starts propulsion or changes flight mode.
   sendUwbFollowStop('follow_mode_switch');
@@ -4453,6 +4637,12 @@ function requireUwbFollowStartClearance(controlMode = uwbFollowControlMode) {
   }
   const now = Date.now();
   const telemetry = sharedUwbControlTelemetry(now, true);
+  if (uwbFollowState.continuousFollow) {
+    const fault = followSessionFault(now);
+    if (fault) return { safe: false, reason: fault, controlMode };
+    if (!followSession.accepts(telemetry, now))
+      return { safe: false, reason: followSession.missingReason, controlMode };
+  }
   if (uwbVisionService.followSource === 'stereo' && telemetry.guidanceSource === 'unavailable')
     return { safe: false, reason: 'stereo_unavailable', controlMode };
   return uwbFollowController.preflight({
@@ -4465,8 +4655,18 @@ function requireUwbFollowStartClearance(controlMode = uwbFollowControlMode) {
 
 async function waitForFollowTelemetry(description, predicate, transitionId, { timeoutMs = 5000, guardSensors = true, resumeDeadline = null } = {}) {
   const deadline = resumeDeadline ?? (Date.now() + timeoutMs);
+  let rejectedAt = null;
   while (Date.now() < deadline) {
     if (transitionId !== uwbFollowTransitionId) throw new Error('start_cancelled');
+    const reply = systemState.telemetry.armCommand;
+    if (description === 'arming' && reply?.action === 'arm' && reply.requestId === 'follow-' + transitionId
+        && reply.result !== 0 && reply.result !== 5) {
+      rejectedAt ??= Date.now();
+      // STATUSTEXT can follow the ACK. Keep checking the sensor guards while waiting.
+      if ((reply.reason && reply.reasonSource !== 'recent') || Date.now() - rejectedAt >= 1000) {
+        throw Object.assign(new Error('arming_rejected'), { armResult: reply });
+      }
+    }
     if (guardSensors) {
       const preflight = requireUwbFollowStartClearance();
       if (resumeDeadline !== null) {
@@ -4493,27 +4693,37 @@ function sendUwbRelativeDrive(result) {
     const governed=intermittentUwbFollow.governDrive({throttle:result.throttlePercent||0,steering:result.steeringDegrees||0},result);
     // Limit the FINAL normalized command, after prediction/startup/braking
     // caps. Independent yaw slew must never overpower the current surge and
-    // turn one propeller backwards. Reuse the traditional motor turn share.
+    // turn one propeller backwards. An explicit pivot may idle the inner motor.
     const requested=normalizeRoverControl(governed);
     const throttle=Math.max(0,requested.throttle);
     const throttleSpan=Math.max(Math.abs(ROVER_THROTTLE_MIN),Math.abs(ROVER_THROTTLE_MAX),1);
     const steeringSpan=Math.max(Math.abs(ROVER_STEERING_MIN),Math.abs(ROVER_STEERING_MAX),1);
+    const bearingTurn=result.planner==='bearing_turn'
+      || (result.sidePivot === true && result.reason === 'side_tracking'
+        && ['side', 'left', 'right'].includes(result.followMode) && throttle > 0);
     const sameDirectionSteeringLimit=throttle*steeringSpan/throttleSpan
-      *traditionalManualPropulsion.limiter.config.steeringShare;
+      *(bearingTurn?1:traditionalManualPropulsion.limiter.config.steeringShare);
     const steering=clamp(requested.steering,-sameDirectionSteeringLimit,sameDirectionSteeringLimit);
     const limited=result.rawControl||result.followMode?traditionalManualPropulsion.update({
       now:Date.now(),result:{...result,throttlePercent:throttle,steeringDegrees:steering},
       telemetry:systemState.telemetry,connected:systemState.isConnected
     }):{throttle,steering,safe:true};
     if(!limited.safe){forceNeutralRoverControl('UWB_IMU_RELATIVE',limited.reason);return limited;}
-    const output=sendManualRoverOutput(limited,'UWB_IMU_RELATIVE');
-    uwbFollowController.relativeImuControl?.trackApplied?.(output.throttle,output.steering);
-    uwbFollowController.trackApplied?.(output.throttle, output.steering);
+    if(bearingTurn && Math.abs(limited.steering)/steeringSpan*throttleSpan>limited.throttle){
+      // Avoid a tiny negative motor demand from round-off at exactly zero.
+      limited.steering=Math.sign(limited.steering)*limited.throttle*steeringSpan/throttleSpan*(1-Number.EPSILON);
+    }
+    const precise = limited.throttle > 0 && result.sidePrecision && sidePrecision;
+    const pilot = precise ? encodeSidePilotDeadband(limited.throttle, limited.steering, sidePrecision) : limited;
+    const output=sendManualRoverOutput(pilot,'UWB_IMU_RELATIVE');
+    const applied = precise ? limited : output;
+    uwbFollowController.relativeImuControl?.trackApplied?.(applied.throttle,applied.steering);
+    uwbFollowController.trackApplied?.(applied.throttle, applied.steering);
     lastRoverCommandAt=Date.now();
     Object.assign(result,{throttlePercent:output.throttle,steeringDegrees:output.steering});
     return {...output,safe:true,sameDirectionSteeringLimit,
       sameDirectionLimited:Math.abs(requested.steering)>sameDirectionSteeringLimit+1e-9,
-      propulsion:result.planner==='nmpc'?'optional_gps_relative_nmpc':result.gpsSpeedControlActive?'uwb_gps_speed':'relative_rate_throttle',absoluteSpeedObservable:result.gpsSpeedControlActive===true};
+      propulsion:result.planner==='nmpc'?'uwb_relative_nmpc':result.gpsSpeedControlActive?'uwb_gps_speed':'relative_rate_throttle',absoluteSpeedObservable:result.gpsSpeedControlActive===true};
   }
   if (result.controlMode === 'relative_acro') {
     const command = intermittentUwbFollow.governAcro({ ...result,
@@ -4696,6 +4906,82 @@ function maintainUwbResumeTransition(result) {
   recordUwbTestSample(uwbFollowState, 'resuming');
 }
 
+function endFollowSession() {
+  if (followSession && followSession.source !== 'uwb') perceptionTasks.release('follow');
+  followSession = null;
+}
+
+function followSessionFault(now) {
+  const t = systemState.telemetry, a = t.attitude;
+  if (!systemState.isConnected) return 'pixhawk_offline';
+  if (t.imuCalibration?.active) return 'imu_calibration_active';
+  if (!Number.isFinite(a?.yaw) || !Number.isFinite(a.updatedAt) || a.updatedAt > now
+      || now - a.updatedAt > uwbFollowController.config.navigationTimeoutMs) return 'imu_stale';
+  if (t.pilotSteering?.ready !== true || ![0, 1, 2, 3].includes(t.pilotSteering.type)) return 'pilot_steering_not_ready';
+  const task = perceptionTasks.status(now);
+  if (uwbVisionService.followSource !== followSession.source || uwbVisionService.visionTarget !== followSession.target
+      || !followSession.owns(task)) return 'follow_task_changed';
+  if (followSession.source === 'stereo' && task.worker_state === 'error') return 'stereo_worker_error';
+  if (now < followSession.since) return 'prediction_clock_reset';
+  return null;
+}
+
+function publishFollowSearch(reason) {
+  publishUwbFollowState({
+    ...idleUwbFollowResult(reason, 'searching_target'), pausePropulsion: true,
+    positionWaiting: true, guidanceSource: 'unavailable',
+    ...(followSession.source === 'stereo' ? { stereoTrackingState: 'SEARCHING' } : {})
+  }, false);
+}
+
+function enterFollowSearch(reason) {
+  const now = Date.now();
+  uwbFollowTransitionId += 1;
+  uwbFollowTransitionBusy = false;
+  sendUwbFollowStop(reason);
+  if (systemState.telemetry.armed !== false || reason === 'position_lost'
+      || systemState.telemetry.flightMode !== 'MANUAL') disarmAndReturnManual(reason);
+  if (uwbFollowState.active) finishUwbTestLog(reason, uwbFollowState);
+  uwbFollowControlMode = 'auto';
+  uwbFollowController.reset();
+  resetUwbHoldTransition();
+  followSession.wait(now);
+  publishFollowSearch(reason);
+  addLog('UWB_FOLLOW', 'Follow search: ' + reason + ', propulsion stopped');
+}
+
+function maintainFollowSearch() {
+  const now = Date.now(), t = systemState.telemetry;
+  const fault = followSessionFault(now);
+  if (fault) return stopUwbFollow(fault, { disarm: true });
+  // Do not accumulate confirmations while DISARM is in flight. A subsequent
+  // unsolicited change of mode or arm state revokes this request.
+  if (t.armed !== false || t.flightMode !== 'MANUAL') {
+    if (followSession.disarmed || now - followSession.since >= 5000)
+      stopUwbFollow('follow_disarm_failed', { disarm: true });
+    return;
+  }
+  followSession.disarmed = true;
+  const telemetry = sharedUwbControlTelemetry(now, true);
+  let reason = followSession.observe(telemetry, now);
+  if (reason === 'position_confirmed') {
+    const preflight = requireUwbFollowStartClearance('auto');
+    if (preflight.safe) {
+      const request = followSession;
+      engageUwbFollow(preflight, false).catch(error => {
+        if (followSession === request) stopUwbFollow('follow_start_failed', { disarm: true });
+        addLog('SAFETY', 'Follow startup failed: ' + error.message);
+      });
+      return;
+    }
+    if (!missingPosition(preflight.reason) && !['holding_distance', 'safety_distance'].includes(preflight.reason))
+      return stopUwbFollow(preflight.reason, { disarm: true });
+    reason = missingPosition(preflight.reason) ? 'searching_target' : 'holding_distance';
+  }
+  if (reason === 'searching_target' && followSession.locked) reason = 'position_lost';
+  if (uwbFollowState.reason !== reason) publishFollowSearch(reason);
+}
+
 function maintainUwbAutoResume() {
   const now = Date.now();
   const telemetry = sharedUwbControlTelemetry(now);
@@ -4716,10 +5002,13 @@ function maintainUwbAutoResume() {
 function updateUwbFollow() {
   if (!uwbFollowState.active) {
     if (!uwbFollowTransitionBusy) {
+      if (uwbFollowState.continuousFollow) return maintainFollowSearch();
       if (uwbAutoResume.pending) { maintainUwbAutoResume(); return; }
       const preflight = requireUwbFollowStartClearance('auto');
       const reason = preflight.safe ? 'method_selected' : preflight.reason;
-      if (uwbFollowState.reason !== reason) {
+      const measurement = currentFollowBearing();
+      if (uwbFollowState.reason !== reason || uwbFollowState.bearingUpdatedAt !== measurement.bearingUpdatedAt
+        || uwbFollowState.bearingDeg !== measurement.bearingDeg) {
         publishUwbFollowState(
           preflight.safe
             ? { ...idleUwbFollowResult('method_selected'), controlMode: preflight.controlMode, navigationAvailable: preflight.navigationAvailable }
@@ -4742,38 +5031,79 @@ function updateUwbFollow() {
   };
   // Side guidance requires live measurements and its own confirmed ground
   // track. Rear-follow prediction cannot turn stale data into a side route.
+  if (uwbFollowState.continuousFollow) {
+    const fault = followSessionFault(now);
+    if (fault || systemState.telemetry.armed !== true || systemState.telemetry.flightMode !== 'MANUAL')
+      return stopUwbFollow(fault || 'manual_required', { disarm: true });
+    if (!followSession.accepts(controlTelemetry, now)) {
+      if (followSession.source !== 'stereo') return enterFollowSearch('position_lost');
+      controlTelemetry.guidanceSource = 'unavailable';
+    }
+  }
   let result;
   if (uwbVisionService.followSource === 'stereo') {
-    // No UWB prediction, last-point approach or automatic resume in stereo mode.
-    result = controlTelemetry.guidanceSource === 'unavailable'
+    const eligible = uwbVisionService.visionTarget === 'vessel'
+      && uwbFollowControlMode === 'relative_manual' && uwbTrackingMethod === 'traditional'
+      && uwbFollowMode === 'rear';
+    const telemetry = systemState.telemetry || {};
+    const attitude = telemetry.attitude;
+    const interlockReady = eligible && systemState.isConnected && telemetry.armed === true
+      && String(telemetry.flightMode).toUpperCase() === 'MANUAL' && !telemetry.imuCalibration?.active
+      && telemetry.pilotSteering?.ready === true && [0, 1, 2, 3].includes(telemetry.pilotSteering.type)
+      && Number.isFinite(attitude?.yaw) && Number.isFinite(attitude?.updatedAt)
+      && attitude.updatedAt <= now && now - attitude.updatedAt <= uwbFollowController.config.navigationTimeoutMs;
+    const gap = eligible ? stereoFollowGap.step({
+      sessionId: uwbFollowTransitionId, now, interlockReady,
+      observation: controlTelemetry.guidanceSource === 'stereo' ? controlTelemetry.relativeObservation : null
+    }) : null;
+    if (gap?.state === 'COASTING' || gap?.state === 'RECOVERING') {
+      if (!uwbFollowState.positionWaiting) {
+        uwbFollowController.reset();
+        addLog('UWB_FOLLOW', 'Stereo position interrupted; sending neutral while awaiting fresh vessel frames');
+      }
+      sendUwbFollowStop(gap.reason);
+      const waiting = {
+        ...idleUwbFollowResult(gap.reason, 'waiting_target'), safe: true, pausePropulsion: true,
+        positionWaiting: true, followSource: 'stereo', guidanceSource: 'unavailable', fusionReason: gap.reason,
+        stereoTrackingState: gap.state, stereoGapElapsedMs: gap.elapsedMs, stereoConfirmations: gap.confirmations
+      };
+      publishUwbFollowState(waiting, true);
+      recordUwbTestSample(waiting, 'waiting_target');
+      return;
+    }
+    if (uwbFollowState.continuousFollow && (gap?.state === 'LOST' || controlTelemetry.guidanceSource === 'unavailable'))
+      return enterFollowSearch('position_lost');
+    // Pure stereo uses calibrated measurements in tracking; neutral hold is limited to this session.
+    result = controlTelemetry.guidanceSource === 'unavailable' || gap?.state === 'LOST'
       ? { safe: false, reason: 'stereo_unavailable', throttlePercent: 0, steeringDegrees: 0 }
       : uwbFollowController.update(followInput);
+    if (gap) result.stereoTrackingState = gap.state === 'LOST' ? 'SEARCHING' : gap.state;
+  } else if (JETSON_UWB_ONLY && uwbFollowController.followMode) {
+    result = uwbFollowController.update(followInput);
   } else if (controlTelemetry.guidanceSource === 'unavailable') {
-    // Visual bearing alone has no range. Do not enter rear prediction, last-point
-    // approach, or GPS drift guidance. The existing mode/arm/link checks still apply.
+    // Neither sensor has a usable position. Wait at neutral without prediction.
     const reason = controlTelemetry.uwb.rejectionReason === 'target_identity_changed' ? 'target_identity_changed' : 'uwb_stale';
     const stale = { safe: false, reason, controlMode: uwbFollowControlMode };
     result = holdForMissingUwb({ ...followInput, enabled: true, result: stale, imuTimeoutMs: uwbFollowController.config.navigationTimeoutMs });
     if (!uwbFollowState.positionWaiting) intermittentUwbFollow.reset();
     lastUwbPointApproach.reset();
   } else {
-    result = !uwbFollowController.followMode ? intermittentUwbFollow.update(followInput)
+    result = !JETSON_UWB_ONLY && !uwbFollowController.followMode ? intermittentUwbFollow.update(followInput)
       : uwbFollowController.update(followInput);
     result = lastUwbPointApproach.update({ enabled: UWB_HOLD_ON_POSITION_LOSS && !uwbFollowController.followMode, result,
       telemetry: controlTelemetry, connected: systemState.isConnected, now,
       controlMode: uwbFollowControlMode, imuTimeoutMs: uwbFollowController.config.navigationTimeoutMs,
       appliedCommand: systemState.roverControl, calibration: uwbFollowController.config });
   }
-  if (controlTelemetry.guidanceSource) {
-    result.followSource = uwbVisionService.followSource;
-    result.guidanceSource = controlTelemetry.guidanceSource;
-    result.fusionReason = controlTelemetry.fusionReason;
-  }
+  if (controlTelemetry.guidanceSource) attachFollowGuidance(result, controlTelemetry);
   if (result.positionWaiting && !uwbFollowState.positionWaiting) {
-    uwbFollowController.reset();
-    addLog('UWB_FOLLOW', 'UWB position unavailable; maintaining neutral output in the current armed session');
+    if (!JETSON_UWB_ONLY || !uwbFollowController.followMode)
+      uwbFollowController.reset({ preserveRadioTarget: controlTelemetry.positionSource === 'uwb+vision' });
+    addLog('UWB_FOLLOW', 'Target position unavailable; maintaining neutral output in the current armed session');
   } else if (!result.positionWaiting && uwbFollowState.positionWaiting && result.safe) {
-    addLog('UWB_FOLLOW', 'UWB position recovered; continuing the current armed session');
+    addLog('UWB_FOLLOW', result.followSource === 'stereo'
+      ? 'Stereo position confirmed on consecutive frames; continuing the current armed session'
+      : 'Target position recovered; continuing the current armed session');
   }
   if (result.lastPointApproach?.active && !uwbFollowState.lastPointApproach?.active) {
     uwbFollowController.reset();
@@ -4783,6 +5113,7 @@ function updateUwbFollow() {
   const previousReason = uwbFollowState.reason;
   const previousStatus = uwbFollowState.status;
   if (!result.safe) {
+    if (uwbFollowState.continuousFollow && missingPosition(result.reason)) return enterFollowSearch('position_lost');
     const waitingToResume = uwbFollowControlMode !== 'relative_acro' && (previousStatus === 'holding' || previousStatus === 'resuming');
     const expectedModeTransition = result.reason === 'manual_required' || result.reason === 'acro_required' || result.reason === 'guided_required';
     if (waitingToResume && expectedModeTransition) {
@@ -4795,6 +5126,7 @@ function updateUwbFollow() {
     uwbFollowTransitionId += 1;
     uwbFollowTransitionBusy = false;
     uwbAutoResume.stopped(result.reason);
+    if (uwbFollowState.continuousFollow) endFollowSession();
     uwbGpsDriftHold.reset();
     publishUwbFollowState(result, false);
     finishUwbTestLog(result.reason, result);
@@ -4815,6 +5147,7 @@ function updateUwbFollow() {
     recordUwbTestSample(result, 'waiting_target');
     return;
   }
+
   uwbGpsDriftHold.track(now,systemState.telemetry,result);
 
   if (result.reason === 'holding_distance') {
@@ -4885,6 +5218,7 @@ function updateTelemetry(newTelemetry = {}) {
   const nextTelemetry = {
     position: { ...previous.position },
     attitude: { ...previous.attitude },
+    imuAcceleration: previous.imuAcceleration || null,
     velocity: { ...previous.velocity },
     ekf: { ...(previous.ekf || {}) },
     battery: { ...previous.battery },
@@ -4893,6 +5227,7 @@ function updateTelemetry(newTelemetry = {}) {
     gps: { ...previous.gps },
     uwb: { ...(previous.uwb || {}) },
     uwbPath: previous.uwbPath || null,
+    armCommand: previous.armCommand,
     imuCalibration: { ...(previous.imuCalibration || createDefaultImuCalibrationState()) },
     flightMode: previous.flightMode,
     pilotSteering: newTelemetry.pilotSteering || previous.pilotSteering,
@@ -4924,6 +5259,13 @@ function updateTelemetry(newTelemetry = {}) {
       newTelemetry.attitude.yawRateDegS,
       nextTelemetry.attitude.yawRateDegS
     );
+  }
+
+  const acceleration = newTelemetry.imuAcceleration;
+  if (acceleration && [acceleration.northMps2, acceleration.eastMps2, acceleration.updatedAt].every(Number.isFinite)
+      && acceleration.updatedAt >= (nextTelemetry.imuAcceleration?.updatedAt ?? 0)) {
+    const { northMps2, eastMps2, updatedAt } = acceleration;
+    nextTelemetry.imuAcceleration = { northMps2, eastMps2, updatedAt };
   }
 
   if (newTelemetry.velocity) {
@@ -5001,8 +5343,22 @@ function updateTelemetry(newTelemetry = {}) {
     nextTelemetry.uwb = mergeUwbTelemetry(nextTelemetry.uwb, newTelemetry.uwb);
   }
 
-  if (newTelemetry.imuCalibration && typeof newTelemetry.imuCalibration === 'object') {
-    const incomingCalibration = newTelemetry.imuCalibration;
+  const incomingCalibration = newTelemetry.imuCalibration;
+  const priorCalibration = nextTelemetry.imuCalibration;
+  // The bridge can still be publishing its previous sample while a command
+  // is in flight. Neither that sample nor the HTTP response is a pose ACK.
+  const awaitingBridge = priorCalibration.status === 'STARTING' && !priorCalibration.revision;
+  if (awaitingBridge && incomingCalibration?.sessionId !== priorCalibration.sessionId
+      && Date.now() - priorCalibration.updatedAt > 12000) {
+    Object.assign(priorCalibration, { active: false, status: 'FAILED', revision: 1,
+      instructions: '飞控通信服务未确认校准请求，请检查连接。' });
+  } else if (incomingCalibration && typeof incomingCalibration === 'object'
+      && (!awaitingBridge || incomingCalibration.sessionId === priorCalibration.sessionId)
+      && (incomingCalibration.sessionId !== priorCalibration.sessionId
+          || incomingCalibration.revision > priorCalibration.revision
+          || !incomingCalibration.sessionId)) {
+    nextTelemetry.imuCalibration.sessionId = incomingCalibration.sessionId || '';
+    nextTelemetry.imuCalibration.revision = incomingCalibration.revision || 0;
 
     if (typeof incomingCalibration.active === 'boolean') {
       nextTelemetry.imuCalibration.active = incomingCalibration.active;
@@ -5147,6 +5503,11 @@ telemetrySocket.on('message', (rawMessage) => {
         && Number.isInteger(packet.payload.result)) {
       systemState.telemetry.armCommand = packet.payload;
       io.emit('arm_result', packet.payload);
+      const ack = packet.payload;
+      if (ack.action === 'arm' && ack.result !== 0 && ack.result !== 5) {
+        addLog('COMMAND', 'ARM rejected [' + (ack.requestId || 'unknown') + '] '
+          + (ack.resultName || ack.result) + ' ' + (ack.reasonSource || '') + ' ' + (ack.reason || ''));
+      }
       return;
     }
     if (packet.type === 'prearm_status' && typeof packet.payload?.reason === 'string') {
@@ -5205,6 +5566,23 @@ telemetrySocket.bind(BRIDGE_TELEMETRY_PORT, '127.0.0.1', () => {
 
 if (usbUwbSource) {
   usbUwbSource.on('packet', packet => {
+    if ((sidePrecision || JETSON_UWB_ONLY && uwbFollowMode !== 'rear') && packet.measurementStatus === 'trusted') {
+      const receiver = activeSideReceiver(packet);
+      const raw = receiver?.rawObservation;
+      if (raw && Number.isFinite(raw.at) && Number.isFinite(raw.distanceM) && raw.distanceM > 0
+          && Number.isFinite(raw.azimuthDeg)) {
+        const last = sidePrecisionFrames.at(-1);
+        if (!last || last.stream !== packet.streamId || raw.at > last.at) {
+          const { bearingSign, bearingScale, bearingOffsetDeg } = sideUwbFollowController.config;
+          sidePrecisionFrames.push({ at: raw.at, distanceM: raw.distanceM, rawAzimuthDeg: raw.azimuthDeg,
+            accepted: receiver.valid !== false && raw.tagId === receiver.tagId && raw.at === receiver.receivedMeasurementAt
+              && !(receiver.rawRejectedAt >= raw.at) && !uwbMeasurementUntrusted(packet),
+            bearingDeg: normalizeAngleDeg(raw.azimuthDeg * bearingSign * bearingScale + bearingOffsetDeg),
+            stream: packet.streamId, receiver: receiver.receiverId, tag: receiver.tagId });
+          if (sidePrecisionFrames.length > 24) sidePrecisionFrames.shift();
+        }
+      }
+    }
     acceptUwb(experimentLive,packet,traditionalUwbFollowController.config,experimentCalibration);
     systemState.telemetry = { ...systemState.telemetry,
       uwb: mergeUwbTelemetry(systemState.telemetry.uwb, packet) };
@@ -5304,17 +5682,19 @@ app.get('/api/uwb-follow/state', (_req, res) => {
     enabled: UWB_FOLLOW_ENABLED,
     trackingMethod: uwbTrackingMethod,
     followMode: uwbFollowMode,
-    followModes: FOLLOW_MODES,
-    sideFollow: { ...sideUwbFollowController.options, requiresGps: true,
+    followModes: availableFollowModes,
+    ...(JETSON_UWB_ONLY ? { requiresGps: false, gpsFollowEnabled: false, controlSource: 'uwb_imu' } : {}),
+    sideFollow: { ...sideUwbFollowController.options, requiresGps: !JETSON_UWB_ONLY,
+      ...(JETSON_UWB_ONLY ? { controlSource: 'uwb_relative', speedLimitType: 'relative_correction' } : {}),
       receiverFovHalfDeg: sideUwbFollowController.receiverFovHalfDeg },
     trackingMethods: {
-      traditional: { available: true, guidance: traditionalUwbFollowController.config.arcFollow.enabled ? 'radius_arc' : 'legacy', controllerProfile: traditionalUwbFollowController.config.controllerProfile, propulsion: UWB_ACRO ? 'acro_velocity' : UWB_RELATIVE_NMPC ? 'optional_gps_relative_nmpc' : UWB_RELATIVE_IMU ? 'uwb_imu_optional_gps_speed' : 'dual_motor', controlMode: UWB_ACRO ? 'relative_acro' : 'relative_manual', requiredFlightMode: UWB_ACRO ? 'ACRO' : 'MANUAL', outputLogicVersion: UWB_ACRO ? 'traditional_acro_v1' : UWB_RELATIVE_NMPC ? 'relative_nmpc_forward_arc_v1' : UWB_RELATIVE_IMU ? 'relative_optional_gps_v1' : 'traditional_dual_v1' },
+      traditional: { available: true, guidance: traditionalUwbFollowController.config.arcFollow.bearing_turn_enabled ? 'bearing_turn' : traditionalUwbFollowController.config.arcFollow.enabled ? 'radius_arc' : 'legacy', controllerProfile: traditionalUwbFollowController.config.controllerProfile, propulsion: UWB_ACRO ? 'acro_velocity' : UWB_RELATIVE_NMPC ? 'uwb_relative_nmpc' : UWB_RELATIVE_IMU ? 'uwb_imu_only' : 'dual_motor', controlMode: UWB_ACRO ? 'relative_acro' : 'relative_manual', requiredFlightMode: UWB_ACRO ? 'ACRO' : 'MANUAL', outputLogicVersion: UWB_ACRO ? 'traditional_acro_v1' : UWB_RELATIVE_NMPC ? 'relative_nmpc_forward_arc_v1' : UWB_RELATIVE_IMU ? 'relative_uwb_only_v2' : 'traditional_dual_v1' },
       neural: {
         available: neuralUwbFollowController !== null,
         controllerProfile: 'smart_usv_ppo',
         controlMode: UWB_ACRO ? 'relative_acro' : 'relative_manual',
         requiredFlightMode: UWB_ACRO ? 'ACRO' : 'MANUAL',
-        propulsion: UWB_ACRO ? 'acro_velocity' : UWB_RELATIVE_NMPC ? 'optional_gps_relative_nmpc' : UWB_RELATIVE_IMU ? 'uwb_imu_optional_gps_speed' : 'dual_thrust',
+        propulsion: UWB_ACRO ? 'acro_velocity' : UWB_RELATIVE_NMPC ? 'uwb_relative_nmpc' : UWB_RELATIVE_IMU ? 'uwb_imu_only' : 'dual_thrust',
         propulsionLogicVersion: UWB_ACRO ? 'neural_acro_v1' : 'dual_thrust_v4',
         model: neuralUwbFollowController ? path.basename(neuralUwbFollowController.actor.modelPath) : null,
         loadError: neuralUwbFollowLoadError,
@@ -5331,6 +5711,7 @@ app.get('/api/uwb-follow/state', (_req, res) => {
       relativeNmpc: uwbFollowController.config.relativeNmpc,
       prediction: intermittentUwbFollow.config,
       measurementFilter: config.uwb_measurement_filter || {},
+      rearStabilization: uwbFollowController.config.rearStabilization,
       followingDistanceM: uwbFollowController.config.followingDistanceM,
       controllerProfile: uwbFollowController.config.controllerProfile,
       traditionalHeadingGain: uwbFollowController.config.traditionalHeadingGain,
@@ -5370,7 +5751,7 @@ app.get('/api/uwb-follow/state', (_req, res) => {
           : uwbFollowController.config.maxSpeedMps
       )
     },
-    state: uwbFollowState,
+    state: { ...uwbFollowState, ...(!uwbFollowState.active ? currentFollowBearing() : {}) },
     testLog: uwbTestLogger.state()
   });
 });
@@ -5382,7 +5763,7 @@ app.post('/api/uwb-follow/method', (req, res) => {
 });
 
 app.post('/api/uwb-follow/mode', (req, res) => {
-  const result = selectUwbFollowMode(req.body?.mode, req.body?.distanceM);
+  const result = selectUwbFollowMode(req.body?.mode, req.body?.distanceM, req.body?.angleDeg, req.body?.angleToleranceDeg);
   if (!result.ok) return res.status(409).json({ success: false, message: result.error, state: uwbFollowState });
   return res.json({ success: true, followMode: uwbFollowMode, state: uwbFollowState });
 });
@@ -5431,13 +5812,19 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
   if (!UWB_FOLLOW_ENABLED) {
     return res.status(409).json({ success: false, message: 'UWB follow is disabled in config' });
   }
+  const expectedObservation = req.body?.expected_observation;
+  if (expectedObservation != null && (expectedObservation.source !== uwbVisionService.followSource
+      || expectedObservation.target !== uwbVisionService.visionTarget)) {
+    return res.status(409).json({ success: false, code: 'FOLLOW_SOURCE_CHANGED',
+      message: '定位来源或识别目标已变化，请重新点击启动跟随', state: uwbFollowState });
+  }
   if (uwbFollowTransitionBusy) {
     return res.status(409).json({ success: false, message: 'start_in_progress', state: uwbFollowState });
   }
   if (uwbFollowState.active) {
     return res.json({ success: true, alreadyActive: true, state: uwbFollowState });
   }
-  if (!automatic && uwbAutoResume.pending && !req.body?.trackingMethod) {
+  if (uwbFollowState.continuousFollow || (!automatic && uwbAutoResume.pending && !req.body?.trackingMethod)) {
     return res.status(202).json({ success: true, searching: true, alreadySearching: true, state: uwbFollowState });
   }
   if (!automatic) uwbAutoResume.cancel();
@@ -5451,9 +5838,37 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
   uwbFollowController.reset();
   uwbGpsDriftHold.reset();
   lastUwbPointApproach.reset();
+  // An explicit request from the live UI consents to waiting for the selected
+  // target. Legacy one-shot API calls retain their immediate admission checks.
+  const continuous = !automatic && req.body?.continuous === true;
+  if (continuous) {
+    const blocker = !expectedObservation ? 'follow_task_changed'
+      : !UWB_RELATIVE_IMU ? 'relative_manual_required'
+      : !systemState.isConnected ? 'pixhawk_offline'
+      : systemState.telemetry.imuCalibration?.active ? 'imu_calibration_active'
+      : uwbVisionService.followSource !== 'stereo' && UWB_USB_ENABLED && config.uwb_usb.vessel_control_enabled !== true
+        ? 'usb_uwb_gimbal_only' : null;
+    if (blocker) return res.status(409).json({ success: false, message: blocker, state: uwbFollowState });
+  }
+  if (systemState.telemetry.imuCalibration?.active) {
+    if (automatic) uwbAutoResume.attemptFailed('imu_calibration_active');
+    return res.status(409).json({ success: false, message: 'imu_calibration_active', state: uwbFollowState });
+  }
   if (uwbVisionService.followSource !== 'uwb') {
     try { coordinateStereoDemand('follow', uwbVisionService.visionTarget); }
     catch (error) { return res.status(409).json({ success: false, message: error.message, state: uwbFollowState }); }
+  }
+  if (continuous) {
+    const now = Date.now();
+    followSession = new FollowAcquisition({ ...expectedObservation, now, task: perceptionTasks.getTask(),
+      maxAgeMs: uwbFollowController.config.uwbTimeoutMs });
+    const fault = followSessionFault(now);
+    if (fault) {
+      endFollowSession();
+      return res.status(409).json({ success: false, message: fault, state: uwbFollowState });
+    }
+    enterFollowSearch('searching_target');
+    return res.status(202).json({ success: true, searching: true, state: uwbFollowState });
   }
   const initialPreflight = requireUwbFollowStartClearance('auto');
   if (!initialPreflight.safe) {
@@ -5470,12 +5885,20 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
       return res.status(202).json({ success: true, searching: true, state: uwbFollowState });
     }
     if (automatic) uwbAutoResume.attemptFailed(initialPreflight.reason);
+    if (uwbVisionService.followSource === 'stereo') {
+      addLog('SAFETY', `Stereo follow start rejected: ${initialPreflight.reason}`);
+    }
     sendUwbFollowStop(initialPreflight.reason);
     disarmAndReturnManual(initialPreflight.reason);
     publishUwbFollowState(initialPreflight, false);
     return res.status(409).json({ success: false, message: initialPreflight.reason, state: uwbFollowState });
   }
 
+  const outcome = await engageUwbFollow(initialPreflight, automatic);
+  return outcome.success ? res.json(outcome) : res.status(409).json(outcome);
+});
+
+async function engageUwbFollow(initialPreflight, automatic) {
   uwbFollowControlMode = initialPreflight.controlMode;
   const requiredFlightMode = initialPreflight.requiredFlightMode;
 
@@ -5500,10 +5923,12 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
       transitionId, { resumeDeadline }
     );
 
+    if (systemState.telemetry.imuCalibration?.active) throw new Error('imu_calibration_active');
+    if (transitionId !== uwbFollowTransitionId) throw new Error('start_cancelled');
     const armedPreflight = requireUwbFollowStartClearance();
     if (!armedPreflight.safe) throw new Error(armedPreflight.reason);
     publishUwbFollowState(idleUwbFollowResult('arming', 'arming', armedPreflight), false);
-    sendMavlinkCommand('ARM', { reason: 'uwb_follow_start' });
+    sendMavlinkCommand('ARM', { reason: 'uwb_follow_start', requestId: 'follow-' + transitionId });
     await waitForFollowTelemetry('arming', (telemetry) => telemetry.armed === true, transitionId, { timeoutMs: 8000, resumeDeadline });
     if (automatic) {
       uwbAutoResume.clearWindow();
@@ -5515,7 +5940,12 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
 
     uwbFollowController.reset();
     const now = Date.now();
+    if (transitionId !== uwbFollowTransitionId) throw new Error('start_cancelled');
     const controlTelemetry = sharedUwbControlTelemetry(now, true);
+    if (uwbFollowState.continuousFollow) {
+      const fault = followSessionFault(now);
+      if (fault || !followSession.accepts(controlTelemetry, now)) throw new Error(fault || followSession.missingReason);
+    }
     let result = uwbFollowController.update({
       now,
       telemetry: controlTelemetry,
@@ -5523,28 +5953,30 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
       controlMode: uwbFollowControlMode
     });
     if (!result.safe) throw new Error(result.reason);
-    if (controlTelemetry.guidanceSource) {
-      result.followSource = uwbVisionService.followSource;
-      result.guidanceSource = controlTelemetry.guidanceSource;
-      result.fusionReason = controlTelemetry.fusionReason;
-    }
-    if (uwbVisionService.followSource !== 'stereo') uwbAutoResume.started(sharedUwbControlTelemetry(now), now, automatic);
+    if (controlTelemetry.guidanceSource) attachFollowGuidance(result, controlTelemetry);
+    if (!uwbFollowState.continuousFollow && uwbVisionService.followSource !== 'stereo') uwbAutoResume.started(sharedUwbControlTelemetry(now), now, automatic);
     result = uwbAutoResume.ramp(result, now);
     // Establish an actual neutral ACRO command before publishing an active
     // session. Otherwise the watchdog may see the pre-arming stale lease before
     // the first follow timer tick and immediately disarm a successful start.
     if (result.controlMode === 'relative_acro' || result.relativeImuControl) {
-      sendUwbRelativeDrive({ ...result, forwardSpeedMps: 0, yawRateDegS: 0,
+      const neutral = sendUwbRelativeDrive({ ...result, forwardSpeedMps: 0, yawRateDegS: 0,
         throttlePercent: 0, steeringDegrees: 0 });
+      if (neutral?.safe === false) throw new Error(neutral.reason);
     }
     uwbFollowTransitionBusy = false;
     publishUwbFollowState(result, true);
     startUwbTestLog(result);
     addLog('UWB_FOLLOW', `${automatic ? 'Automatically resumed' : 'Operator started'} ${uwbTrackingMethod}/${uwbFollowControlMode} UWB target following after ${requiredFlightMode} mode and arming`);
-    return res.json({ success: true, state: uwbFollowState });
+    return { success: true, state: uwbFollowState };
   } catch (error) {
     const reason = String(error && error.message ? error.message : 'start_failed');
     if (transitionId === uwbFollowTransitionId) {
+      if (uwbFollowState.continuousFollow && missingPosition(reason)) {
+        enterFollowSearch('position_lost');
+        return { success: true, searching: true, state: uwbFollowState };
+      }
+      if (uwbFollowState.continuousFollow) endFollowSession();
       uwbFollowTransitionBusy = false;
       uwbFollowTransitionId += 1;
       uwbFollowController.reset();
@@ -5555,9 +5987,9 @@ app.post('/api/uwb-follow/start', startUwbFollowRequest = async (req, res) => {
       if (automatic) uwbAutoResume.attemptFailed(reason);
       addLog('SAFETY', `UWB follow start rejected: ${reason}`);
     }
-    return res.status(409).json({ success: false, message: reason, state: uwbFollowState });
+    return { success: false, message: reason, armResult: error.armResult, state: uwbFollowState };
   }
-});
+}
 
 app.post('/api/uwb-follow/stop', (_req, res) => {
   stopUwbFollow('manual_stop', { disarm: true });
@@ -5753,7 +6185,7 @@ app.post('/api/gimbal/recording/start', async (req, res) => {
           'recording');
         protocol = sendGimbalRecordCommand('start', 'recording');
       }
-      const result = startGimbalRecording(req.body || {});
+      const result = await startGimbalRecording(req.body || {});
       return { ...result, protocol, streamProfile };
     })().finally(() => { recordingStartPending = null; });
   }
@@ -5787,8 +6219,31 @@ app.get('/api/gimbal/recordings', (req, res) => {
   res.json({ success: true, recordings: listGimbalRecordings(publicBaseUrl(req)), recording: buildRecordingState() });
 });
 
+app.get('/api/gimbal/recordings/:name/thumbnail', async (req, res, next) => {
+  const recording = recordingFile(recordingDirectories, req.params.name);
+  const filePath = recording?.filePath;
+  if (!filePath) return res.status(404).end();
+  const { name, source } = recording;
+  const recorder = recordingForSource(source);
+  if (recorder?.isOpen(name) || recorder?.metadata(name)?.clip?.phase === 'failed') {
+    return res.status(404).end();
+  }
+  try {
+    const stat = await fs.promises.stat(filePath);
+    if (!stat.isFile() || stat.size === 0) return res.status(404).end();
+    const image = await recordingThumbnail(filePath, stat);
+    res.set('Cache-Control', 'private, no-cache').type('jpeg').send(image);
+  } catch (error) {
+    if (error.code === 'ENOENT') return res.status(404).end();
+    if (error.status === 503) return res.status(503).set('Retry-After', '1').end();
+    if (error.message === 'Recording thumbnail unavailable') return res.status(422).end();
+    next(error);
+  }
+});
+
 app.get('/api/gimbal/recordings/:name/stream', (req, res) => {
-  const filePath = resolveRecordingPath(req.params.name);
+  const recording = recordingFile(recordingDirectories, req.params.name);
+  const filePath = recording?.filePath;
   if (!filePath || !fs.existsSync(filePath)) {
     res.status(404).json({ success: false, message: 'Recording not found' });
     return;
@@ -5797,10 +6252,12 @@ app.get('/api/gimbal/recordings/:name/stream', (req, res) => {
 });
 
 app.get('/api/gimbal/recordings/:name/download', async (req, res) => {
-  const filePath = resolveRecordingPath(req.params.name);
+  const recording = recordingFile(recordingDirectories, req.params.name);
+  const filePath = recording?.filePath;
   if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'Recording not found' });
-  if (gimbalRecorder.isOpen(path.basename(filePath))) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
-  if (!gimbalRecorder.spaceAvailable(fs.statSync(filePath).size * 1.1)) return res.status(507).json({ success: false, message: 'Insufficient export space' });
+  const recorder = recordingForSource(recording.source);
+  if (recorder?.isOpen(recording.name)) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
+  if (!(recorder || a8Recorder).spaceAvailable(fs.statSync(filePath).size * 1.1)) return res.status(507).json({ success: false, message: 'Insufficient export space' });
   try {
     const exported = await exportRecording(filePath, { binary: FFMPEG_BIN });
     res.download(exported.path, path.basename(filePath), error => {
@@ -5812,16 +6269,16 @@ app.get('/api/gimbal/recordings/:name/download', async (req, res) => {
 
 app.patch('/api/gimbal/recordings/:name', async (req, res, next) => {
   try {
-    if (gimbalRecorder.isOpen(req.params.name)) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
-    const filePath = resolveRecordingPath(req.params.name);
-    if (!filePath || !fs.existsSync(filePath)) {
-      res.status(404).json({ success: false, message: 'Recording not found' });
-      return;
-    }
-    const oldName = path.basename(filePath);
-    const clip = gimbalRecorder.metadata(oldName)?.clip || await recordingAlignment.lookupFile(oldName);
+    const recording = recordingFile(recordingDirectories, req.params.name);
+    if (!recording) return res.status(404).json({ success: false, message: 'Recording not found' });
+    const { filePath, name, source, directory } = recording;
+    const recorder = recordingForSource(source);
+    if (recorder?.isOpen(name)) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
     if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'Recording not found' });
-    const targetPath = uniqueRecordingPath((req.body && req.body.name) || path.basename(filePath, '.mp4'));
+    const oldName = name;
+    const clip = source === 'gimbal' ? recorder.metadata(name)?.clip || await recordingAlignment.lookupFile(name) : null;
+    if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'Recording not found' });
+    const targetPath = uniqueRecordingPath(directory, (req.body && req.body.name) || path.basename(filePath, '.mp4'));
     const newName = path.basename(targetPath);
     fs.renameSync(filePath, targetPath);
     try {
@@ -5830,29 +6287,31 @@ app.patch('/api/gimbal/recordings/:name', async (req, res, next) => {
       if (!fs.existsSync(filePath)) fs.renameSync(targetPath, filePath);
       throw error;
     }
-    gimbalRecorder.updateMetadata(oldName, newName);
+    recorder?.updateMetadata(oldName, newName);
     if (clip) {
       experimentLive?.event('video', 'record_phase', {
         recording_id: clip.recording_id, clip_id: clip.clip_id, message: '录像段已改名'
       }, { operation: 'clip_renamed', previous_file_name: oldName, file_name: newName });
     }
-    res.json({ success: true, recording: recordingFileInfo(targetPath, publicBaseUrl(req)), recordings: listGimbalRecordings(publicBaseUrl(req)) });
+    const renamed = { ...recording, filePath: targetPath, name: newName, key: recordingKey(source, newName) };
+    res.json({ success: true, recording: recordingFileInfo(renamed, fs.statSync(targetPath), publicBaseUrl(req)),
+      recordings: listGimbalRecordings(publicBaseUrl(req)) });
   } catch (error) { next(error); }
 });
 
 app.delete('/api/gimbal/recordings/:name', async (req, res, next) => {
   try {
-    if (gimbalRecorder.isOpen(req.params.name)) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
-    const filePath = resolveRecordingPath(req.params.name);
-    if (!filePath || !fs.existsSync(filePath)) {
-      res.status(404).json({ success: false, message: 'Recording not found' });
-      return;
-    }
-    const fileName = path.basename(filePath);
-    const clip = gimbalRecorder.metadata(fileName)?.clip || await recordingAlignment.lookupFile(fileName);
+    const recording = recordingFile(recordingDirectories, req.params.name);
+    if (!recording) return res.status(404).json({ success: false, message: 'Recording not found' });
+    const { filePath, name, source } = recording;
+    const recorder = recordingForSource(source);
+    if (recorder?.isOpen(name)) return res.status(409).json({ success: false, message: 'Recording segment is still being written' });
+    if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'Recording not found' });
+    const fileName = name;
+    const clip = source === 'gimbal' ? recorder.metadata(name)?.clip || await recordingAlignment.lookupFile(name) : null;
     if (!fs.existsSync(filePath)) return res.status(404).json({ success: false, message: 'Recording not found' });
     fs.unlinkSync(filePath);
-    gimbalRecorder.updateMetadata(fileName);
+    recorder?.updateMetadata(fileName);
     if (clip) {
       await recordingAlignment.updateFile(clip.clip_id, null);
       experimentLive?.event('video', 'record_phase', {
@@ -6190,10 +6649,17 @@ app.post('/api/calibration/imu/start', (req, res) => {
     return;
   }
 
-  sendMavlinkCommand('IMU_CALIBRATION_START', { type: calibrationType });
+  const current = systemState.telemetry.imuCalibration;
+  if (current.active && !(current.status === 'STARTING' && current.revision === 0
+      && Date.now() - current.updatedAt > 15000)) {
+    return res.status(409).json({ success: false, message: '飞控仍在校准，请按当前提示继续。', imuCalibration: current });
+  }
+  const sessionId = 'imu-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+  sendMavlinkCommand('IMU_CALIBRATION_START', { type: calibrationType, sessionId });
 
   systemState.telemetry.imuCalibration = {
-    ...systemState.telemetry.imuCalibration,
+    ...createDefaultImuCalibrationState(),
+    sessionId,
     active: true,
     mode: calibrationType,
     status: 'STARTING',
@@ -6225,37 +6691,26 @@ app.post('/api/calibration/imu/confirm', (req, res) => {
     return;
   }
 
-  if (!systemState.telemetry.imuCalibration.active) {
-    res.status(409).json({ success: false, message: 'There is no active 6-point IMU calibration.' });
-    return;
-  }
-
-  const requestedStepCode = req.body && Object.prototype.hasOwnProperty.call(req.body, 'positionCode')
-    ? req.body.positionCode
-    : systemState.telemetry.imuCalibration.stepCode;
-  const positionCode = Number.parseInt(String(requestedStepCode ?? ''), 10);
+  const current = systemState.telemetry.imuCalibration;
+  const positionCode = req.body?.positionCode;
   const positionName = IMU_CALIBRATION_POSITIONS[positionCode];
-
-  if (!positionName) {
-    res.status(400).json({ success: false, message: 'There is no pose ready to confirm yet. Wait for the FCU prompt.' });
-    return;
+  const conflict = message => res.status(409).json({ success: false, message, imuCalibration: current });
+  if (!current.active || current.mode !== 'ACCEL') return conflict('飞控没有进行中的六面校准。');
+  if (current.sessionId && req.body?.sessionId !== current.sessionId) return conflict('校准会话已变化，请重新查看当前姿态。');
+  if (current.status !== 'AWAITING_POSITION') return conflict('请等待飞控发出下一姿态请求，勿重复确认。');
+  if (!Number.isInteger(positionCode) || !positionName || positionCode !== current.stepCode) {
+    return conflict(`姿态不匹配，飞控正在等待第 ${current.stepCode} 面（${current.step}）。`);
   }
-
-  sendMavlinkCommand('IMU_CALIBRATION_CONFIRM', { positionCode });
-
+  sendMavlinkCommand('IMU_CALIBRATION_CONFIRM', { positionCode, sessionId: current.sessionId });
   systemState.telemetry.imuCalibration = {
-    ...systemState.telemetry.imuCalibration,
-    active: true,
-    mode: 'ACCEL',
+    ...current,
     status: 'CONFIRMING_POSITION',
-    step: positionName,
-    stepCode: positionCode,
-    instructions: `${positionName} confirmed. Waiting for the next FCU step.`,
+    instructions: 'Waiting for FCU confirmation.',
     updatedAt: Date.now()
   };
 
   emitTelemetryUpdate();
-  addLog('COMMAND', `Confirmed IMU calibration pose: ${positionName}`);
+  addLog('COMMAND', `Sent IMU pose confirmation: ${positionName}`);
 
   res.json({
     success: true,
@@ -6384,21 +6839,30 @@ io.on('connection', (socket) => {
   socket.on('arm', (request = {}) => {
     if (!controlAccess.authorizeSocket(socket, true)) return;
     refreshHardwareState();
-    if (!systemState.isConnected || systemState.telemetry.imuCalibration?.active
-      || uwbFollowState.active || uwbFollowTransitionBusy || uwbFollowState.autoResumePending) {
-      socket.emit('error_message', { message: 'Arming unavailable: check Pixhawk link, calibration and follow mode' });
+    const requestId = typeof request?.requestId === 'string'
+      && /^[A-Za-z0-9_.:-]{1,96}$/.test(request.requestId)
+      ? request.requestId : `arm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const cal = systemState.telemetry.imuCalibration;
+    const pose = ['', '水平平放', '左侧朝下', '右侧朝下', '机头朝下', '机头朝上', '背面朝下'][cal?.stepCode];
+    const reason = !systemState.isConnected ? 'Pixhawk 飞控未连接，请检查飞控通信。'
+      : cal?.active ? (cal.status === 'AWAITING_POSITION' && pose
+        ? 'IMU 校准未完成，飞控正在等待' + pose + '。请打开 IMU 校准继续。'
+        : 'IMU 校准进行中，正在等待飞控确认。')
+      : uwbFollowState.active ? '自动跟随正在运行，请先停止跟随。'
+      : uwbFollowTransitionBusy ? '跟随模式正在切换，请等待切换结束。'
+      : uwbFollowState.continuousFollow ? '正在搜索目标，请先停止跟随。'
+      : uwbFollowState.autoResumePending ? '跟随正在等待自动恢复，请先取消跟随。' : '';
+    if (reason) {
+      socket.emit('arm_result', { action: 'arm', requestId, result: -1, resultName: 'ARM_BLOCKED', reason });
+      addLog('COMMAND', 'ARM blocked [' + requestId + '] ' + reason);
       return;
     }
     if (systemState.telemetry.armed) {
       socket.emit('aircraft_armed', { armed: true, alreadyArmed: true });
       return;
     }
-
-    const requestId = typeof request?.requestId === 'string'
-      && /^[A-Za-z0-9_.:-]{1,96}$/.test(request.requestId)
-      ? request.requestId : `arm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     sendMavlinkCommand('ARM', { requestId });
-    addLog('COMMAND', 'ARM command sent');
+    addLog('COMMAND', 'ARM command sent [' + requestId + ']');
   });
 
   socket.on('disarm', () => {
@@ -6521,6 +6985,7 @@ function shutdown() {
   stopExperimentSnapshot();
   clearInterval(experimentClock);clearInterval(experimentPush);experimentJournal.close();
   controlAccess.close();
+  dashboardStatePublisher.close();
   wifiDelivery.close();
   flushTelemetryCsv(true);
   const recordingClosed = gimbalRecorder.stop({ preserveIntent: true });

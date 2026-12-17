@@ -26,10 +26,11 @@ export class SegmentedRecording {
   constructor({ directory, input, binary = 'ffmpeg', codec = 'copy', bitrate = '12M',
     transport = 'tcp', segmentSeconds = 120, startupTimeoutMs = 15000, stallTimeoutMs = 8000,
     retryMs = 1000, stopTimeoutMs = 10000, reserveBytes = 1024 ** 3, reserveRatio = 0.05,
-    spawnProcess = spawn, diskSpace, onChange = () => {}, log = () => {}, mediaAlignment = null }) {
+    spawnProcess = spawn, diskSpace, onChange = () => {}, log = () => {}, mediaAlignment = null,
+    inputArgs = [], outputArgs = [] }) {
     Object.assign(this, { directory, input, binary, codec, bitrate, transport, segmentSeconds,
       startupTimeoutMs, stallTimeoutMs, retryMs, stopTimeoutMs, reserveBytes, reserveRatio,
-      spawnProcess, onChange, log, mediaAlignment });
+      spawnProcess, onChange, log, mediaAlignment, inputArgs, outputArgs });
     fs.mkdirSync(directory, { recursive: true });
     this.metadataDirectory = path.join(directory, '.sessions');
     fs.mkdirSync(this.metadataDirectory, { recursive: true });
@@ -158,9 +159,9 @@ export class SegmentedRecording {
       const args = ['-hide_banner', '-loglevel', 'warning', '-n', '-progress', 'pipe:1', '-nostats'];
       // Use the frame watchdog for timeout: FFmpeg 4.4's "timeout" means RTSP listen mode.
       if (this.input.startsWith('rtsp://')) args.push('-rtsp_transport', this.transport);
-      args.push('-i', this.input, '-map', '0:v:0', '-an', '-c:v', this.codec);
+      args.push(...this.inputArgs, '-i', this.input, '-map', '0:v:0', '-an', '-c:v', this.codec);
       if (this.codec !== 'copy') args.push('-b:v', this.bitrate);
-      args.push('-f', 'segment', '-segment_time', String(this.segmentSeconds), '-segment_start_number', String(startIndex),
+      args.push(...this.outputArgs, '-f', 'segment', '-segment_time', String(this.segmentSeconds), '-segment_start_number', String(startIndex),
         '-reset_timestamps', '1', '-segment_format', 'mp4', '-segment_format_options',
         'movflags=+frag_keyframe+empty_moov+default_base_moof', '-flush_packets', '1',
         path.join(this.directory, `${this.session.prefix}__%06d.mp4`));

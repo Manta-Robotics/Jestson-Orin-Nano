@@ -23,13 +23,47 @@
         return fetch(url, options);
     }
 
+    function connectionError(message, messageEn) {
+        var error = new Error(message);
+        error.messageEn = messageEn;
+        return error;
+    }
+
+    function cancelledConnection() {
+        return connectionError("连接已取消", "Connection cancelled");
+    }
+
+    function runConnectionStage(parentSignal, timeoutMs, timeoutError, action) {
+        if (parentSignal && parentSignal.aborted) return Promise.reject(cancelledConnection());
+        var controller = new AbortController();
+        var signal = controller.signal;
+        function cancel() { controller.abort(cancelledConnection()); }
+        if (parentSignal) parentSignal.addEventListener("abort", cancel, { once: true });
+        var timer = setTimeout(function () { controller.abort(timeoutError); }, timeoutMs);
+        return new Promise(function (resolve, reject) {
+            signal.addEventListener("abort", function () { reject(signal.reason); }, { once: true });
+            Promise.resolve().then(function () {
+                if (signal.aborted) throw signal.reason;
+                return action(signal);
+            }).then(resolve, reject);
+        }).finally(function () {
+            clearTimeout(timer);
+            if (parentSignal) parentSignal.removeEventListener("abort", cancel);
+        });
+    }
+
     function clamp(value, min, max) {
         return Math.max(min, Math.min(max, Number(value) || 0));
     }
 
-    function speedFromTelemetry(telemetry) {
+    function speedFromTelemetry(telemetry, now) {
         var velocity = telemetry && telemetry.velocity ? telemetry.velocity : {};
-        return Math.hypot(Number(velocity.vx) || 0, Number(velocity.vy) || 0);
+        var gps = telemetry && telemetry.gps ? telemetry.gps : {};
+        function fresh(at) { return typeof at === "number" && Number.isFinite(at) && at <= now && now - at <= 1500; }
+        if (!(Number(gps.fixType) >= 2) || !fresh(gps.updatedAt) || !fresh(velocity.updatedAt)
+            || typeof velocity.vx !== "number" || !Number.isFinite(velocity.vx)
+            || typeof velocity.vy !== "number" || !Number.isFinite(velocity.vy)) return null;
+        return Math.hypot(velocity.vx, velocity.vy);
     }
 
     function temperatureFromTelemetry(telemetry) {
@@ -47,6 +81,9 @@
                 if (!response.ok || payload.success === false || payload.ok === false) {
                     var error = new Error(payload.message || ("HTTP " + response.status));
                     error.payload = payload;
+                    if (payload.armResult) error.message = armingFailureMessage(payload.armResult);
+                    if (payload.message === "arming_timeout") error.message = "解锁超时，未收到飞控已解锁的状态确认。";
+                    if (payload.message === "imu_calibration_active") error.message = "IMU 校准尚未结束，请先完成飞控要求的校准。";
                     error.status = response.status;
                     throw error;
                 }
@@ -209,14 +246,24 @@
         return Promise.resolve({ success: true, confirmed: true });
     };
 
+    function mockFollowSettings(transport) {
+        var mode = transport.followMode || "rear", angle = transport.sideAngleDeg || 90;
+        var side = mode === "side" ? transport.demoFollowSide : mode;
+        return { followMode: mode, sideDistanceM: transport.sideDistanceM || 1,
+            sideAngleDeg: angle, sideAngleToleranceDeg: transport.sideAngleToleranceDeg || 30,
+            effectiveSide: side === "left" || side === "right" ? side : null,
+            desiredBearingDeg: mode === "rear" ? 0 : side === "left" ? angle : side === "right" ? -angle : null };
+    }
     MockTransport.prototype.startUwbFollow = function () {
-        var state = { active: true, status: "tracking", reason: "tracking", followMode: this.followMode || "rear", sideDistanceM: this.sideDistanceM || 2, trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0.6, speedLimitMps: 0.8 };
+        if (this.followMode === "side") this.demoFollowSide = "left";
+        var state = Object.assign({ active: true, status: "tracking", reason: "tracking", trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0.6, speedLimitMps: 0.8 }, mockFollowSettings(this));
         this.emit("uwbFollow", state);
         return Promise.resolve({ success: true, state: state });
     };
 
     MockTransport.prototype.stopUwbFollow = function () {
-        var state = { active: false, status: "stopped", reason: "manual_stop", followMode: this.followMode || "rear", sideDistanceM: this.sideDistanceM || 2, trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0 };
+        this.demoFollowSide = null;
+        var state = Object.assign({ active: false, status: "stopped", reason: "manual_stop", trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0 }, mockFollowSettings(this));
         this.emit("uwbFollow", state);
         return Promise.resolve({ success: true, state: state });
     };
@@ -224,16 +271,20 @@
     MockTransport.prototype.setUwbFollowMethod = function (method) {
         var selected = method === "neural" ? "neural" : "traditional";
         this.trackingMethod = selected;
-        var state = { active: false, status: "stopped", reason: "method_selected", trackingMethod: selected, followMode: this.followMode || "rear", sideDistanceM: this.sideDistanceM || 2, desiredSpeedMps: 0 };
+        var state = Object.assign({ active: false, status: "stopped", reason: "method_selected", trackingMethod: selected, desiredSpeedMps: 0 }, mockFollowSettings(this));
         this.emit("uwbFollow", state);
         return Promise.resolve({ success: true, trackingMethod: selected, state: state });
     };
 
-    MockTransport.prototype.setUwbFollowMode = function (mode, distanceM) {
-        this.followMode = mode; this.sideDistanceM = distanceM;
+    MockTransport.prototype.setUwbFollowMode = function (mode, distanceM, angleDeg, angleToleranceDeg) {
+        this.demoFollowSide = null;
+        this.followMode = mode;
+        if (distanceM !== undefined) this.sideDistanceM = distanceM;
+        if (angleDeg !== undefined) this.sideAngleDeg = angleDeg;
+        if (angleToleranceDeg !== undefined) this.sideAngleToleranceDeg = angleToleranceDeg;
         if (mode !== "rear") this.trackingMethod = "traditional";
-        var state = { active: false, status: "stopped", reason: "mode_selected", followMode: mode,
-            sideDistanceM: distanceM, trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0 };
+        var state = Object.assign({ active: false, status: "stopped", reason: "mode_selected",
+            trackingMethod: this.trackingMethod || "traditional", desiredSpeedMps: 0 }, mockFollowSettings(this));
         this.emit("uwbFollow", state);
         return Promise.resolve({ success: true, followMode: mode, state: state });
     };
@@ -341,9 +392,18 @@
         });
     };
 
-    LiveTransport.prototype.pair = function (pin) {
+    LiveTransport.prototype.pair = function (pin, signal) {
         if (!/^\d{6}$/.test(String(pin))) return Promise.reject(new Error("请输入六位配对码"));
-        return postJson("/api/auth/pair", { pin: String(pin) });
+        return runConnectionStage(signal, 8000,
+            connectionError("配对验证超时，请检查链路后重试", "Pairing verification timed out. Check the link and retry."),
+            function (stageSignal) {
+                return postJson("/api/auth/pair", { pin: String(pin) }, { signal: stageSignal }).then(function (payload) {
+                    if (!payload.controlSession || payload.controlSession.authenticated !== true) {
+                        throw connectionError("船端未返回有效配对会话，请重试", "The device did not return a valid pairing session. Retry pairing.");
+                    }
+                    return payload;
+                });
+            });
     };
 
     LiveTransport.prototype.applyControlSession = function (session) {
@@ -395,67 +455,99 @@
                 signal.removeEventListener("abort", aborted);
             }
             function connected() { cleanup(); resolve(); }
-            function failed(error) { cleanup(); reject(error); }
-            function aborted() { cleanup(); reject(new Error("连接已取消或超时")); }
+            function failed() {
+                cleanup();
+                reject(connectionError("与船端实时连接失败，请重试", "Could not open the realtime connection. Retry the connection."));
+            }
+            function aborted() { cleanup(); reject(signal.reason || cancelledConnection()); }
             socket.on("connect", connected); socket.on("connect_error", failed);
             signal.addEventListener("abort", aborted, { once: true });
             if (signal.aborted) aborted();
         });
     };
 
-    LiveTransport.prototype.connect = function (options = {}) {
+    LiveTransport.prototype.connect = async function (options = {}) {
+        var signal = options.signal || (typeof options.addEventListener === "function" ? options : null);
+        var readOnly = options.readOnly === true;
+        if (signal && signal.aborted) throw cancelledConnection();
+        if (this.connectAbort && !this.connectAbort.signal.aborted) {
+            throw connectionError("正在连接 Manta", "Manta connection is already in progress");
+        }
         var generation = ++this.connectGeneration, controller = new AbortController();
+        function cancel() { controller.abort(); }
+        if (signal) signal.addEventListener("abort", cancel, { once: true });
         // A restarted backend begins a fresh ownership revision sequence.
         this.controlRevision = -1; this.controlSession = null; this.canControl = false;
         this.authenticationRequired = false;
         this.connectAbort = controller;
-        var deadline = setTimeout(function () { controller.abort(); }, 6000);
-        var current = function () { return generation === this.connectGeneration && !controller.signal.aborted; }.bind(this);
-        return this.releasePromise.then(function () {
-            if (!current()) throw new Error("连接已取消");
-            var startedAt = performance.now();
-            return apiFetch("/api/status", { cache: "no-store", signal: controller.signal }).then(function (response) {
-                if (!response.ok) throw new Error("请先使用船端配对码登录");
-                return response.json();
-            }).then(function (payload) {
-                if (!current()) throw new Error("连接已取消");
-                if (!payload || payload.success === false) throw new Error(payload.message || "Manta 返回无效状态");
-                this.lastLatency = performance.now() - startedAt;
-                this.connected = true;
-                this.applyStatus(payload);
-                this.connectSocket();
-                return this.waitForSocket(controller.signal);
-            }.bind(this)).then(function () {
-                if (!current()) throw new Error("连接已取消");
-                if (options.readOnly) return;
-                return this.claimControl({ signal: controller.signal }).catch(function (error) {
+        var assertCurrent = function () {
+            if (generation !== this.connectGeneration || controller.signal.aborted) throw cancelledConnection();
+        }.bind(this);
+        var socket;
+
+        try {
+            var payload = await runConnectionStage(controller.signal, 7000,
+                connectionError("读取船端状态超时，请检查链路后重试", "Reading Manta status timed out. Check the link and retry."),
+                async function (stageSignal) {
+                    await this.releasePromise;
+                    if (stageSignal.aborted) throw stageSignal.reason;
+                    var startedAt = performance.now();
+                    var response = await apiFetch("/api/status", { cache: "no-store", signal: stageSignal });
+                    if (response.status === 401) throw connectionError("配对会话已失效，请重新配对", "Pairing session expired. Pair again.");
+                    if (!response.ok) throw connectionError("读取船端状态失败（HTTP " + response.status + "）", "Could not read Manta status (HTTP " + response.status + ").");
+                    var status = await response.json();
+                    if (stageSignal.aborted) throw stageSignal.reason;
+                    this.lastLatency = performance.now() - startedAt;
+                    return status;
+                }.bind(this));
+            assertCurrent();
+            if (!payload || payload.success === false) throw new Error(payload && payload.message || "Manta 返回无效状态");
+            this.connected = true;
+            this.applyStatus(payload);
+            await runConnectionStage(controller.signal, 8000,
+                connectionError("建立实时通道超时，请检查链路后重试", "Opening the realtime connection timed out. Check the link and retry."),
+                function (stageSignal) {
+                    assertCurrent();
+                    this.connectSocket();
+                    socket = this.socket;
+                    return this.waitForSocket(stageSignal);
+                }.bind(this));
+            assertCurrent();
+            if (!readOnly) {
+                try {
+                    await runConnectionStage(controller.signal, 5000,
+                        connectionError("获取控制权超时，请重试", "Requesting control timed out. Retry the connection."),
+                        function (stageSignal) { return this.claimControl({ signal: stageSignal }); }.bind(this));
+                } catch (error) {
                     if (error.status !== 409) throw error;
+                    assertCurrent();
                     this.canControl = false;
                     this.log("INFO", "LINK", "另一页面正在控制，当前为只读", "hardware");
-                }.bind(this));
-            }.bind(this)).then(function () {
-                if (!current()) throw new Error("连接已取消");
-                this.startPolling(); this.startDriveKeepalive();
-                this.log("INFO", "LINK", "已连接 Manta 真实控制服务", "hardware");
-                if (this.canControl) this.openGimbalLink().catch(function () {});
-                return { device: DEFAULT_DEVICE };
-            }.bind(this));
-        }.bind(this)).catch(function (error) {
+                }
+            }
+            assertCurrent();
+            this.startPolling(); this.startDriveKeepalive();
+            this.log("INFO", "LINK", "已连接 Manta 真实控制服务", "hardware");
+            if (this.canControl) this.openGimbalLink().catch(function () {});
+            return { device: DEFAULT_DEVICE };
+        } catch (error) {
             if (generation === this.connectGeneration) {
                 this.connected = false; this.canControl = false;
                 if (this.socket) this.socket.disconnect();
                 this.socket = null;
+            } else if (socket && socket !== this.socket) {
+                socket.disconnect();
             }
             throw error;
-        }.bind(this)).finally(function () {
-            clearTimeout(deadline);
+        } finally {
+            if (signal) signal.removeEventListener("abort", cancel);
             if (this.connectAbort === controller) this.connectAbort = null;
-        }.bind(this));
+        }
     };
 
     LiveTransport.prototype.connectSocket = function () {
         if (!window.io) return;
-        this.socket = window.io({ transports: ["websocket", "polling"], timeout: 5000, auth: { clientId: CONTROL_CLIENT_ID } });
+        this.socket = window.io({ transports: ["polling", "websocket"], tryAllTransports: true, timeout: 6500, auth: { clientId: CONTROL_CLIENT_ID } });
         this.socket.on("control_session", function (session) { this.applyControlSession(session); }.bind(this));
         var connectedSocket = this.socket;
         this.socket.on("experiment_snapshot", function (snapshot) {
@@ -658,7 +750,7 @@
     LiveTransport.prototype.applyTelemetry = function (telemetry) {
         this.emit("telemetry", {
             latency: this.lastLatency,
-            speed: speedFromTelemetry(telemetry),
+            speed: speedFromTelemetry(telemetry, this.boardNow()),
             temperature: temperatureFromTelemetry(telemetry),
             attitude: telemetry.attitude || { roll: 0, pitch: 0, yaw: 0 },
             battery: telemetry.battery || {},
@@ -751,9 +843,9 @@
         return this.disarmingPromise;
     };
 
-    LiveTransport.prototype.startUwbFollow = function () {
+    LiveTransport.prototype.startUwbFollow = function (options) {
         if (this.disarmingPromise) return Promise.reject(new Error("正在解除武装，请等待飞控确认"));
-        return postJson("/api/uwb-follow/start", {}).then(function (result) {
+        return postJson("/api/uwb-follow/start", options || {}).then(function (result) {
             if (result && result.state) this.emit("uwbFollow", result.state);
             return result;
         }.bind(this));
@@ -773,8 +865,8 @@
         }.bind(this));
     };
 
-    LiveTransport.prototype.setUwbFollowMode = function (mode, distanceM) {
-        return postJson("/api/uwb-follow/mode", { mode: mode, distanceM: distanceM }).then(function (result) {
+    LiveTransport.prototype.setUwbFollowMode = function (mode, distanceM, angleDeg, angleToleranceDeg) {
+        return postJson("/api/uwb-follow/mode", { mode: mode, distanceM: distanceM, angleDeg: angleDeg, angleToleranceDeg: angleToleranceDeg }).then(function (result) {
             if (result && result.state) this.emit("uwbFollow", result.state);
             return result;
         }.bind(this));
@@ -783,14 +875,26 @@
     function armingFailureMessage(result) {
         var reason = String(result.reason || "").trim();
         var explanations = {
+            "Accels calibrated requires reboot": "加速度计已校准，请重启 Pixhawk 飞控后再解锁",
+            "Accels inconsistent": "加速度计读数不一致",
+            "Accels not healthy": "加速度计状态异常",
+            "Compass not calibrated": "罗盘未校准",
+            "Compass not healthy": "罗盘状态异常",
             "Gyros not calibrated": "陀螺仪未校准",
             "Gyros inconsistent": "陀螺仪读数不一致",
             "Gyros not healthy": "陀螺仪状态异常",
             "Hardware safety switch": "硬件安全开关未解除",
             "3D Accel calibration needed": "需要完成加速度计校准"
         };
-        if (reason) return "飞控拒绝武装：" + (explanations[reason] ? explanations[reason] + "（" + reason + "）" : reason);
-        return "飞控拒绝武装：" + String(result.resultName || "MAV_RESULT_" + result.result);
+        if (result.resultName === "ARM_BLOCKED") return "暂时无法解锁。" + reason;
+        var code = result.resultName || "MAV_RESULT_" + result.result;
+        var outcomes = { 1: "飞控暂时拒绝解锁", 2: "飞控拒绝解锁", 3: "飞控不支持此指令",
+            4: "飞控解锁失败", 6: "飞控已取消解锁" };
+        var title = outcomes[result.result] || "飞控未解锁";
+        if (!reason) return title + "（" + code + "），飞控没有返回具体原因。";
+        var detail = Object.prototype.hasOwnProperty.call(explanations, reason)
+            ? explanations[reason] + "（" + reason + "）" : reason;
+        return title + (result.reasonSource === "recent" ? "。最近的飞控预检提示为 " : "。") + detail;
     }
 
     LiveTransport.prototype.arm = function () {
@@ -801,13 +905,16 @@
         var socket = this.socket;
         var requestId = "arm-" + Date.now() + "-" + Math.random().toString(36).slice(2);
         this.armingPromise = new Promise(function (resolve, reject) {
-            var settled = false, failureTimer = null;
+            var settled = false, failureTimer = null, accepted = false, failure = null;
             var onResult = function (result) {
                 if (!result || result.action !== "arm" || result.requestId !== requestId
-                    || !Number.isInteger(result.result) || result.result === 0 || result.result === 5) return;
+                    || !Number.isInteger(result.result)) return;
+                if (result.result === 0 || result.result === 5) { accepted = true; return; }
+                failure = result;
                 // Allow the FCU's immediately following STATUSTEXT to explain its ACK.
                 clearTimeout(failureTimer);
-                failureTimer = setTimeout(function () { finish(new Error(armingFailureMessage(result))); }, 150);
+                var delay = result.reason && result.reasonSource !== "recent" ? 0 : 1050;
+                failureTimer = setTimeout(function () { finish(new Error(armingFailureMessage(result))); }, delay);
             };
             var onArmed = function () { finish(null, { success: true, armed: true }); };
             var onTelemetry = function (sample) { if (sample && sample.armed === true) onArmed(); };
@@ -829,7 +936,11 @@
                 this.cancelArming = null;
                 if (error) reject(error); else resolve(result);
             }.bind(this);
-            var timer = setTimeout(function () { finish(new Error("飞控未在时限内确认武装")); }, 8000);
+            var timer = setTimeout(function () {
+                finish(new Error(failure ? armingFailureMessage(failure) : accepted
+                    ? "飞控已接收解锁请求，但未在时限内确认武装状态。"
+                    : "飞控未在时限内确认武装，8 秒内没有收到解锁回执。"));
+            }, 8000);
             this.cancelArming = function () { finish(new Error("武装请求已取消")); };
             removeTelemetry = this.on("telemetry", onTelemetry);
             removeSession = this.on("controlSession", onSession);
@@ -963,8 +1074,8 @@
         return postJson("/api/calibration/imu/start", { type: String(type || "ACCEL").toUpperCase() });
     };
 
-    LiveTransport.prototype.confirmImuCalibration = function (positionCode) {
-        return postJson("/api/calibration/imu/confirm", { positionCode: Number(positionCode) });
+    LiveTransport.prototype.confirmImuCalibration = function (positionCode, sessionId) {
+        return postJson("/api/calibration/imu/confirm", { positionCode: Number(positionCode), sessionId: sessionId });
     };
 
     LiveTransport.prototype.applyBeaconCalibration = function () { return postJson("/api/gimbal/beacon/calibration/apply", {}); };

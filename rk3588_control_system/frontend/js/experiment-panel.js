@@ -7,7 +7,7 @@ const LEVELS = { info: '信息', warn: '警告', error: '错误' };
 const CSV = { overview: 'state_overview.csv', events: 'events.csv', video: 'video_aligned.csv' };
 const ENUMS = {
     follow_source: { uwb: '仅 UWB', 'uwb+vision': 'UWB＋视觉融合' },
-    follow_side: { rear: '后方', left: '左侧', right: '右侧' },
+    follow_side: { rear: '后向跟随', side: '侧向跟随（自动选侧）', left: '左侧', right: '右侧' },
     follow_method: { traditional: '传统', neural: '神经网络' },
     control_owner: { uwb: 'UWB', manual: '手动', joystick: '摇杆' },
     vision_state: { detected: '本帧检测到目标', no_target: '本帧未检测到目标', predicted: '预测中', not_run: '本帧未推理', error: '推理错误' },

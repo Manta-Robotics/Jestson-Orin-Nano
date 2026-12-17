@@ -157,3 +157,76 @@ test('scene state keeps at most 60 distinct measured relative positions and repo
   assert.equal(scene.trail.at(-1).at_ms, sampleAt);
   assert.ok(scene.age_ms >= 0 && scene.age_ms < 1000);
 });
+
+
+function controlledSession(t) {
+  let now = 1000, seq = 0, stale = null, callbacks, nextFrame;
+  const frames = [], drive = [], pauses = [];
+  const s = new CinematographySession({
+    clock: () => now, leaseMs: 350, defaultVisionEnabled: false, blocker: () => null,
+    acquiring: () => stale, camera: () => true, releaseCamera() {}, reset() {}, event() {},
+    neutral: reason => drive.push(reason), pauseDrive: () => pauses.push(now),
+    frame: async () => nextFrame ?? { id: 'a/' + ++seq, epoch: 'a', sequence: seq, timeMs: now, jpeg: 'image' },
+    openPolicy(cb) { callbacks = cb; return { send: f => frames.push(f), close() {} }; },
+    execute(d, age) { drive.push([d.intentId, age]); return { safe: true }; }
+  });
+  s.start(); callbacks.ready('test'); t.after(() => s.stop());
+  const tick = async (at, missing = null, frame = null) => {
+    now = at; stale = missing; nextFrame = frame; s.tick(); await Promise.resolve();
+  };
+  const reply = (f, id, extra = {}) => callbacks.sample({ frameId: f.frameId, timeMs: f.timeMs,
+    decision: id == null ? null : { mode: 'move', intentId: id, observationFrameId: f.frameId,
+      observationTimeMs: f.timeMs }, ...extra });
+  return { s, frames, drive, pauses, tick, reply };
+}
+
+for (const missing of ['uwb_stale', 'stereo_unavailable']) {
+  test('cinema discards buffered images and policy responses on recovery from ' + missing, async t => {
+    const { s, frames, drive, pauses, tick, reply } = controlledSession(t);
+    await tick(1000); reply(frames[0], 4); await tick(1050);
+    await tick(1200); const retired = frames.at(-1);
+    await tick(1250, missing); await tick(2200, missing);
+    assert.deepEqual(pauses, [1250]); assert.equal(drive.at(-1), missing);
+    await tick(2250, null, { id: 'a/3', epoch: 'a', sequence: 3, timeMs: 2249, jpeg: 'cached' });
+    assert.equal(frames.length, 2);
+    await tick(2450); const fresh = frames.at(-1);
+    assert.equal(fresh.resetWindow, true); assert.equal(fresh.timeMs, 2450);
+    reply(retired, 5); await tick(2500);
+    assert.equal(s.phase, 'starting'); assert.equal(drive.at(-1), missing);
+    reply(fresh, 6); await tick(2550);
+    assert.deepEqual(drive.at(-1), [6, 100]);
+    await tick(2650); assert.equal(frames.at(-1).resetWindow, undefined);
+    await tick(2700, missing); await tick(3000);
+    assert.equal(frames.at(-1).resetWindow, true);
+    assert.equal(drive.at(-1), missing);
+  });
+}
+
+test('slot is released without a future frame and deadlines use the original capture clock', async t => {
+  const { s, frames, tick, reply, drive } = controlledSession(t);
+  await tick(1000); reply(frames[0], 0); await tick(1050);
+  await tick(1200); reply(frames.at(-1), null, { nextDecisionMs: 1500 });
+  await tick(1400); const f = frames.at(-1);
+  reply(f, null, { nextDecisionMs: 1500 });
+  await tick(1499); assert.equal(frames.length, 3);
+  await tick(1500);
+  assert.deepEqual(frames.at(-1), { type: 'decide', frameId: f.frameId, timeMs: 1400, throughMs: 1500 });
+  reply(f, 99); assert.equal(s.decision.intentId, 0);
+  reply(f, 1, { flushed: true }); await tick(1550);
+  assert.deepEqual(drive.at(-1), [1, 150]);
+  await tick(1600); assert.equal(frames.at(-1).type, 'frame');
+  for (const at of [1850, 2100, 2350, 2401]) await tick(at);
+  assert.equal(s.phase, 'fault'); assert.match(drive.at(-1), /策略或画面超时/);
+});
+
+test('a JPEG read in flight at loss cannot clear the post-recovery request', async t => {
+  const { s, frames, tick, reply } = controlledSession(t);
+  let resolve;
+  const old = new Promise(done => { resolve = done; });
+  await tick(1000, null, old); await tick(1050, 'uwb_stale');
+  await tick(2050); assert.equal(frames.length, 1);
+  resolve({ id:'a/10', epoch:'a', sequence:10, timeMs:1000, jpeg:'discard' });
+  await new Promise(done => setImmediate(done));
+  assert.equal(frames.length, 1); assert.equal(s.pending.sequence, frames[0].frameId);
+  reply(frames[0], 1); assert.equal(s.phase, 'running');
+});

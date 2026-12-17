@@ -112,6 +112,41 @@ test('production controller recovers rear targets with same-direction differenti
   }
 });
 
+test('Jetson bearing turns keep the vessel speed, braking and stand-off guards without an arc cap', () => {
+  const jetson = { ...config, jetson_uwb_only: true, relative_throttle_limit_percent: 90,
+    relative_nmpc: { enabled: false, model_cruise_speed_mps: 1.78, surge_map_exponent: 0.5 },
+    relative_min_effective_throttle_percent: 35, relative_throttle_accel_percent_s: 30,
+    relative_throttle_decel_percent_s: 45, steering_slew_deg_s: 9 };
+  for (const sign of [-1, 1]) {
+    const controller = new UwbFollowController(jetson);
+    assert.equal(controller.config.arcFollow.rear_speed_limit_enabled, false);
+    const step = (now, bearing, distance) => controller.update({
+      now, telemetry: telemetry(now, sign * bearing, distance), connected: true
+    });
+    let arc;
+    for (let now = 1000; now <= 5000; now += 100) arc = step(now, 165, 14);
+    assert.equal(arc.planner, 'bearing_turn');
+    assert.equal(arc.arcFollow, undefined);
+    assert.equal(arc.bearingTurn.speedReferenceMps, 2);
+    assert.ok(arc.throttlePercent > 35 && arc.throttlePercent <= 90);
+    assert.ok(Math.abs(arc.yawRateDegS) <= 14);
+    assert.equal(arc.steeringDegrees, sign * 18);
+    assert.equal(arc.throttlePercent, 40);
+
+    const near = step(5100, 165, 2.8);
+    assert.ok(near.bearingTurn.speedReferenceMps > 0 && near.bearingTurn.speedReferenceMps < 0.3);
+    assert.equal(near.brakingActive, true);
+    assert.ok(near.throttlePercent < arc.throttlePercent);
+    const hold = step(5200, 165, 2.5);
+    assert.equal(hold.reason, 'holding_distance');
+    assert.equal(hold.throttlePercent, 0);
+    assert.equal(hold.steeringDegrees, 0);
+    const front = step(5300, 44, 14);
+    assert.equal(front.arcFollow, undefined);
+    assert.equal(front.bearingTurn, undefined);
+  }
+});
+
 test('range hold, stale UWB, invalid IMU, disarm and wrong mode retain their existing stops', () => {
   const c = new UwbFollowController(config);
   let r;

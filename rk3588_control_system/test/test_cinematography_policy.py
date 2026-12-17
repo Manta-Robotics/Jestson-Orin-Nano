@@ -92,3 +92,51 @@ class CinemaPolicyTests(unittest.TestCase):
         self.assertEqual(after["event"], "reselect")
         self.assertEqual((after["observationFrameId"], after["observationTimeMs"]), (600, 121000))
         self.assertTrue(np.isfinite(after["pitchDps"]))
+
+
+    def test_target_resume_discards_recurrent_state_without_reusing_intent_ids(self):
+        actor = CinemaActor()
+        session = FrameSession(actor)
+        first = session.receive(self.message(1, 0))["decision"]
+        session.receive(self.message(2, 200))
+        session.pending[0][:] = np.nan
+        after = session.receive(dict(self.message(3, 1260), resetWindow=True))["decision"]
+        self.assertEqual(after["event"], "reselect")
+        self.assertGreater(after["intentId"], first["intentId"])
+        self.assertEqual(after["observationFrameId"], 3)
+        self.assertTrue(np.isfinite(after["pitchDps"]))
+        for at in (1200, 1260):
+            with self.assertRaisesRegex(ValueError, "discontinuity"):
+                session.receive(dict(self.message(4, at), resetWindow=True))
+        with self.assertRaisesRegex(ValueError, "did not advance"):
+            session.receive(dict(self.message(3, 2000), resetWindow=True))
+        with self.assertRaisesRegex(ValueError, "discontinuity"):
+            session.receive(self.message(4, 2000))
+        with self.assertRaisesRegex(ValueError, "reset"):
+            session.receive(dict(self.message(4, 2000), resetWindow=1))
+
+    def test_slot_flush_is_causal_single_use_and_matches_frame_driven_inference(self):
+        def replay(flush):
+            actor = CinemaActor()
+            torch.manual_seed(2026)
+            session = FrameSession(actor)
+            first = session.receive(self.message(1, 0))["decision"]
+            for i in (2, 3):
+                result = session.receive(self.message(i, (i - 1) * 200))
+            if flush:
+                self.assertEqual(result["nextDecisionMs"], 500)
+                msg = dict(type="decide", frameId=3, timeMs=400, throughMs=500)
+                for wrong in (dict(throughMs=499), dict(frameId=1), dict(timeMs=200)):
+                    with self.assertRaisesRegex(ValueError, "deadline"):
+                        session.receive(dict(msg, **wrong))
+                second = session.receive(msg)["decision"]
+                self.assertEqual(session.last_ms, 400)
+                with self.assertRaisesRegex(ValueError, "deadline"):
+                    session.receive(msg)
+                self.assertIsNone(session.receive(self.message(4, 600))["decision"])
+            else:
+                second = session.receive(self.message(4, 600))["decision"]
+            session.receive(self.message(5, 800))
+            third = session.receive(self.message(6, 1000))["decision"]
+            return first, second, third
+        self.assertEqual(replay(True), replay(False))

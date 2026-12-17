@@ -25,6 +25,11 @@ export class TraditionalManualPropulsion {
     if (reason || result.reason === 'holding_distance') {
       return { ...this.reset(now), safe: !reason, reason: reason || 'neutral' };
     }
+    const sideFollow = ['side', 'left', 'right'].includes(result.followMode);
+    if (throttle === 0 && result.slewToNeutral === true && sideFollow) {
+      this.limiter.setTarget({ throttle: 0, steering: 0 });
+      return { ...this.limiter.step(now), safe: true, reason: 'decelerating' };
+    }
     if (throttle === 0) {
       // The outer loop also passes through zero when reversing. Clear thrust
       // immediately but retain the shared limiter's direction and neutral dwell.
@@ -37,7 +42,10 @@ export class TraditionalManualPropulsion {
       return { ...output, safe: true, reason: 'neutral' };
     }
     // Distance recovery remains straight reverse with both motors.
-    this.limiter.setTarget({ throttle, steering: throttle < 0 ? 0 : steering });
+    this.limiter.setTarget({ throttle, steering: throttle < 0 ? 0 : steering,
+      allowInnerStop: result.planner === 'bearing_turn'
+        || (result.sidePivot === true && result.reason === 'side_tracking'
+          && sideFollow && throttle > 0) });
     return { ...this.limiter.step(now), safe: true, reason: 'tracking' };
   }
 }

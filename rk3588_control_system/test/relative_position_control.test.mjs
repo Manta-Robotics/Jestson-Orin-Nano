@@ -133,7 +133,7 @@ test('UWB plus stereo fuses FRD positions, keeps image provenance and never refr
   assert.equal(control.uwb.fusedSafetyDistanceM, 5);
 });
 
-test('fusion gates target type, confidence, time, bearing and range; UWB loss never becomes stereo fallback', () => {
+test('fusion gates target, confidence, time, bearing and range, then uses live stereo on UWB loss', () => {
   const u = { ...packet(), source: 'uwb', position: { ...packet().position, forward_m: 5, right_m: 0 } };
   const cases = [
     [null, 'stereo_unavailable'],
@@ -149,9 +149,15 @@ test('fusion gates target type, confidence, time, bearing and range; UWB loss ne
     assert.equal(state.observation.safety_range, undefined);
   }
   const missingUwb = evaluateUwbStereo({ uwb: { ...u, status: 'no_target', position: null }, stereo: packet(), now, enabled: true });
-  assert.equal(missingUwb.reason, 'uwb_unavailable'); assert.equal(missingUwb.result, null);
-  const control = selectRelativeControlTelemetry({ telemetry: boat(), source: 'uwb+vision', fusion: missingUwb, now });
-  assert.equal(control.guidanceSource, 'unavailable'); assert.equal(control.uwb.distanceM, null);
+  assert.equal(missingUwb.status, 'stereo_only'); assert.equal(missingUwb.result.source, 'stereo');
+  assert.equal(missingUwb.visionContribution, 1);
+  const control = selectRelativeControlTelemetry({ telemetry: boat(), source: 'uwb+vision', target: 'swim_cap', fusion: missingUwb, now });
+  assert.equal(control.positionSource, 'uwb+vision'); assert.equal(control.guidanceSource, 'stereo');
+  assert.equal(control.uwb.distanceM, Math.hypot(6, 1));
+  assert.equal(control.uwb.followBearingDeg, Math.atan2(1, 6) * 180 / Math.PI);
+  assert.equal(control.uwb.sensors.length, 0);
+  assert.equal(control.uwb.fusedSafetyDistanceM, 0.1);
+  assert.equal(new UwbFollowController(config).preflight({ now, telemetry: control, connected: true }).reason, 'holding_distance');
 });
 
 test('source HTTP transaction leaves independent gimbal workers untouched, neutralizes switches and rejects active owners', () => {
@@ -213,9 +219,40 @@ test('actual follow tick stops stale stereo without invoking UWB prediction or a
     uwbAutoResume: { stopped: reason => effects.push(['resume-stopped', reason]) }, uwbGpsDriftHold: { reset() {} },
     sendUwbFollowStop: reason => effects.push(['neutral', reason]), disarmAndReturnManual: reason => effects.push(['disarm', reason]),
     publishUwbFollowState: (result, active) => Object.assign(state, result, { active }), finishUwbTestLog() {}, addLog() {} };
+  context.attachFollowGuidance = serverFunction('attachFollowGuidance', context);
   serverFunction('updateUwbFollow', context)();
   assert.equal(state.active, false); assert.equal(state.reason, 'stereo_unavailable');
+  assert.equal(state.consumedObservation, undefined);
   assert.deepEqual(effects, [['neutral', 'stereo_unavailable'], ['disarm', 'stereo_unavailable'], ['resume-stopped', 'stereo_unavailable']]);
+});
+
+test('follow status records the measured frame used for this output even if perception advances', () => {
+  const p = new PerceptionService();
+  p.ingest(packet(), now);
+  const controller = new UwbFollowController(config);
+  const writes = [];
+  let published;
+  const context = {
+    uwbFollowState: { active: true }, uwbVisionService: { followSource: 'stereo' },
+    Date: { now: () => now }, sharedUwbControlTelemetry: () => selected(p),
+    uwbFollowController: controller, systemState: { isConnected: true }, uwbFollowControlMode: 'relative_manual',
+    uwbAutoResume: { ramp: r => r }, uwbGpsDriftHold: { track() {} },
+    uwbHoldingEnteredAt: 0, uwbResumeStartedAt: 0, addLog() {}, recordUwbTestSample() {},
+    sendUwbRelativeDrive(r) {
+      writes.push(r.consumedObservation.frame_id);
+      p.ingest(packet({ sequence: 2, frame_id: 'boot/f2', captured_at_ms: now + 1 }), now + 1);
+      return { throttle: 10, steering: 1, leftPwm: 1530, rightPwm: 1520 };
+    },
+    publishUwbFollowState(r) { published = r; }
+  };
+  context.attachFollowGuidance = serverFunction('attachFollowGuidance', context);
+  serverFunction('updateUwbFollow', context)();
+  assert.deepEqual(writes, ['boot/f1']);
+  assert.equal(published.consumedObservation.frame_id, 'boot/f1');
+  assert.equal(published.consumedObservation.captured_at_ms, now);
+  assert.equal(published.consumedObservation.distanceM, Math.hypot(6, 1));
+  assert.ok(Math.abs(published.consumedObservation.bearingRightDeg - Math.atan2(1, 6) * 180 / Math.PI) < 1e-9);
+  assert.deepEqual([published.leftPwm, published.rightPwm], [1530, 1520]);
 });
 
 test('actual cinema output sends the selected stereo command to the same motor writer and faults neutral on loss', () => {
@@ -227,7 +264,7 @@ test('actual cinema output sends the selected stereo command to the same motor w
   const execute = vm.runInNewContext('(' + server.slice(start, end).trim().replace(/^execute/, 'function') + ')', {
     Date: { now: () => at }, cinemaControlTelemetry: () => selected(p, at), cinemaExecutor: executor,
     systemState: { isConnected: true }, gimbalState: { feedback: { yawDeg: 0 } },
-    buildCinematographyScene: () => null, sendManualRoverOutput: (out, owner) => { writes.push({ ...out, owner }); return out; }, lastRoverCommandAt: 0 });
+    cinemaScene: () => null, sendManualRoverOutput: (out, owner) => { writes.push({ ...out, owner }); return out; }, lastRoverCommandAt: 0 });
   execute(decision, 0);
   at += 100;
   p.ingest(packet({ sequence: 2, captured_at_ms: at, position: { ...packet().position, forward_m: 6.5, right_m: 0 } }), at);

@@ -1,4 +1,4 @@
-export const perceptionTargetNames = Object.freeze({ swimmer: '泳者', swim_cap: '泳帽', vessel: '船体' });
+export const perceptionTargetNames = Object.freeze({ swimmer: '泳者', swim_cap: '泳帽', vessel: '船体', face: '人脸' });
 export const perceptionTargetName = target => perceptionTargetNames[target] || '目标';
 
 // A selection is a request, never evidence that a sensor loaded a model.

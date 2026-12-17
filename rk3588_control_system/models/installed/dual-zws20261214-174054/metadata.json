@@ -1,0 +1,20 @@
+{
+  "description": "MANTA YOLO11n 20261215",
+  "names": {
+    "0": "vessel"
+  },
+  "version": "8.4.183",
+  "stride": 32,
+  "args": {
+    "nms": false,
+    "dynamic": false,
+    "half": false
+  },
+  "task": "detect",
+  "batch": 1,
+  "imgsz": [
+    640,
+    640
+  ],
+  "channels": 3
+}

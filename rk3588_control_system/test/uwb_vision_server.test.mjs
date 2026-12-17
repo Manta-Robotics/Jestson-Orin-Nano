@@ -48,6 +48,18 @@ test('device fusion API requires ownership; saving/enabling never starts propuls
     await Promise.all([owner.ready, viewer.ready]);
     const ownerApi = api(base, ownerCookie, ownerId), viewerApi = api(base, viewerCookie, viewerId);
     assert.equal((await ownerApi('/api/control/claim', {})).status, 200);
+    const manual='/api/stereo/points/manual', id='a'.repeat(32);
+    assert.equal((await viewerApi(manual,{action:'start',id})).status,403);
+    const getPoints=async()=> (await viewerApi('/api/stereo/points')).json();
+    assert.equal((await getPoints()).mode,'off');
+    assert.equal((await ownerApi(manual,{action:'start',id})).status,200);
+    assert.equal((await getPoints()).mode,'manual');
+    const task=(await (await viewerApi('/api/perception/state')).json()).data.task;
+    assert.equal(task.target_type,null);
+    assert.ok(task.manual_points_since_ms>0);
+    assert.deepEqual(task.owners,[]);
+    assert.equal((await ownerApi(manual,{action:'stop',id})).status,200);
+    assert.equal((await getPoints()).mode,'off');
     const initial = await (await viewerApi('/api/uwb-vision/state')).json();
     assert.equal(initial.config.calibrated, false); assert.equal(initial.state.enabled, false);
     assert.equal((await viewerApi('/api/uwb-vision/enabled', { enabled: true })).status, 403);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { resolveVisualModel, validVisualClasses } from '../backend/visual_model_registry.js';
+import { resolveVisualModel, resolveStereoVisualModel, validVisualClasses } from '../backend/visual_model_registry.js';
 import { validateEngineSpec, downloadEngine, verifyEngineFile } from '../scripts/install_visual_engine.mjs';
 
 test('installed verified engine is selected without loading a model and absent vessel remains explicit', t => {
@@ -40,6 +40,10 @@ test('engine download verifies content and never activates corrupt or incomplete
   const spec = { target_type: 'vessel', model_id: 'vessel', url: 'https://example.invalid/vessel.engine', bytes: bytes.length,
     sha256: createHash('sha256').update(bytes).digest('hex'), input_size: [640, 640], class_names: ['vessel'],
     runtime: { architecture: 'aarch64', tensorrt: 'test-version', cuda: 'test-cuda', compute_capability: [8, 7] } };
+  const mixed = { ...spec, precision: 'fp16', build_precision: 'fp16', input_dtype: 'fp32', output_dtype: 'fp32' };
+  assert.equal(validateEngineSpec(mixed).input_dtype, 'fp32');
+  for (const changes of [{ precision: 'fp32' }, { output_dtype: undefined }, { input_dtype: 'int8' }])
+    assert.throws(() => validateEngineSpec({ ...mixed, ...changes }), /binding types/);
   const destination = path.join(root, 'test.engine');
   await downloadEngine(spec, destination, async () => new Response(bytes));
   assert.deepEqual(fs.readFileSync(destination), bytes);
@@ -72,6 +76,7 @@ test('swimmer engine must match the new two-class source, precision, preprocessi
   write(engine);
   assert.equal(resolveVisualModel('swimmer', { projectRoot: root }).format, 'engine');
   for (const changes of [{ source_sha256: 'b'.repeat(64) }, { precision: 'fp16' }, { model_id: 'swimmer' },
+    { input_dtype: 'fp16', output_dtype: 'fp32' }, { build_precision: 'fp16' },
     { class_names: ['head', 'swimmer'] }, { input_size: [640, 640] }, { runtime: { ultralytics: '8.3.52' } },
     { preprocessing: 'rect' }, { path: 'models/installed/swimmer.pt' }]) {
     write({ ...engine, ...changes });
@@ -80,6 +85,37 @@ test('swimmer engine must match the new two-class source, precision, preprocessi
   assert.equal(validVisualClasses('swimmer', ['swimmer', 'head']), true);
   assert.equal(validVisualClasses('swimmer', ['swimmer']), false);
   assert.equal(validVisualClasses('vessel', ['swimmer', 'head']), false);
+});
+
+test('stereo UltraFace keeps verified ONNX until installation and rejects a corrupt registered engine', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manta-face-registry-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'scripts/models'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'models/installed'), { recursive: true });
+  const source = path.join(root, 'scripts/models/version-slim-320.onnx');
+  fs.copyFileSync(new URL('../scripts/models/version-slim-320.onnx', import.meta.url), source);
+  const resolve = () => resolveStereoVisualModel('face', { projectRoot: root });
+  assert.equal(resolve().format, 'onnx');
+  const engine = { path: 'face.engine', model_id: 'ultraface_slim_320', class_names: ['face'], input_size: [240, 320],
+    source_sha256: createHash('sha256').update(fs.readFileSync(source)).digest('hex'),
+    precision: 'fp32', build_precision: 'fp32', input_dtype: 'fp32', output_dtype: 'fp32',
+    sha256: createHash('sha256').update('engine').digest('hex'), bytes: 6, verified: true };
+  const write = face => fs.writeFileSync(path.join(root, 'models/installed/registry.json'), JSON.stringify({ models: { face } }));
+  fs.writeFileSync(path.join(root, engine.path), 'engine');
+  write(engine);
+  assert.equal(resolve().format, 'engine');
+  assert.equal(resolve().inputDtype, 'fp32');
+  for (const changes of [{ source_sha256: 'b'.repeat(64) }, { verified: false }, { output_dtype: 'fp16' },
+    { model_id: 'wrong' }, { input_size: [320,240] }, { class_names: ['vessel'] }, { path: '../escape.engine' }]) {
+    write({ ...engine, ...changes });
+    assert.equal(resolve().available, false, JSON.stringify(changes));
+  }
+  write(engine);
+  fs.writeFileSync(path.join(root, engine.path), 'broken');
+  assert.equal(resolve().available, false);
+  fs.writeFileSync(path.join(root, engine.path), 'engine');
+  fs.writeFileSync(source, 'wrong');
+  assert.equal(resolve().available, false);
 });
 
 test('delivered swimmer source checkpoint matches its build-only manifest', () => {

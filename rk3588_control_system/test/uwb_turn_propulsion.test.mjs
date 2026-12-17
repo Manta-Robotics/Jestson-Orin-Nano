@@ -98,6 +98,127 @@ test('rear arcs use the configured effective thrust instead of stalling at the o
   }
 });
 
+const jetson = { jetson_uwb_only: true, commissioning_speed_mps: 2, relative_throttle_limit_percent: 90,
+  steering_slew_deg_s: 9, relative_nmpc: { enabled: false, model_cruise_speed_mps: 1.78 } };
+
+test('Jetson applies all three bearing bands on either side through both production output paths', () => {
+  for (const rawControl of [true, false]) for (const sign of [-1, 1]) {
+    for (const [angle, inner, outer] of [[45,12,62],[67.5,11,66],[90,10,70],[120,5,75],
+      [150,0,80],[165,0,85],[179.7,0,89.9]]) {
+      const c = new UwbFollowController({ ...config, ...jetson, relative_steering_limit_deg: 20.25 });
+      const wire = sender(c);
+      for (let now = 1000; now <= 5000; now += 100) {
+        const t = telemetry(now, sign * angle, 8);
+        const r = c.update({ now, telemetry: t, connected: true });
+        assert.equal(r.planner, 'bearing_turn');
+        assert.equal(r.bearingTurn.side, sign === 1 ? 'right' : 'left');
+        wire.drive({ ...r, rawControl }, t, now);
+        const { throttle, steering } = wire.calls.at(-1).params;
+        const turn = sign * steering / 45 * 100;
+        assert.ok(throttle - Math.abs(turn) >= 0);
+        if (now === 5000) {
+          assert.ok(Math.abs(throttle - turn - inner) < 1e-8);
+          assert.ok(Math.abs(throttle + turn - outer) < 1e-8);
+        }
+      }
+    }
+  }
+});
+
+test('Jetson turns towards a target inside the former circle, and locks only around the stern', () => {
+  for (const sign of [-1, 1]) {
+    const { c, result, output } = settle(sign * 91, 1.43, jetson);
+    assert.equal(result.planner, 'bearing_turn');
+    assert.equal(Math.sign(output.steering), sign);
+    assert.equal(result.arcFollow, undefined);
+    assert.equal(result.bearingTurn.limitedInnerPercent, 0);
+    assert.equal(Math.min(output.leftPwm, output.rightPwm), 1500);
+    assert.ok(result.bearingTurn.limitedOuterPercent > 50);
+    let now = 5000;
+    for (const angle of [179, -179, 178, -180, -172, -155]) {
+      now += 100;
+      const r = c.update({ now, telemetry: telemetry(now, sign * angle, 3), connected: true });
+      assert.equal(r.bearingTurn.side, sign * (angle === -155 ? -1 : 1) > 0 ? 'right' : 'left');
+    }
+    const { output: bounded } = settle(sign * 170, 8, jetson);
+    assert.equal(bounded.throttle, 40);
+    assert.equal(bounded.steering, sign * 18);
+    assert.equal(Math.min(bounded.leftPwm, bounded.rightPwm), 1500);
+    assert.equal(Math.max(bounded.leftPwm, bounded.rightPwm), 1900);
+  }
+});
+
+test('Jetson ramps each motor, brakes on closure and resets the turn on stale data', () => {
+  for (const sign of [-1, 1]) {
+    const c = new UwbFollowController({ ...config, ...jetson });
+    let last = [0, 0], steering = 0;
+    for (let i = 0; i < 75; i++) {
+      const now = 1000 + i * 100;
+      const angle = i < 30 ? 175 : i < 40 ? 70 : -120;
+      const r = c.update({ now, telemetry: telemetry(now, angle * sign, 6), connected: true });
+      const turn = r.steeringDegrees / 45 * 100;
+      const motors = [r.throttlePercent + turn, r.throttlePercent - turn];
+      for (const [side, pct] of motors.entries()) {
+        assert.ok(pct >= 0 && pct <= 90);
+        assert.ok(pct - last[side] <= 3 + 1e-9 && last[side] - pct <= 4.5 + 1e-9);
+      }
+      assert.ok(Math.abs(r.steeringDegrees - steering) <= 0.9 + 1e-9);
+      last = motors;
+      steering = r.steeringDegrees;
+    }
+    const stop = c.update({ now: 8500, telemetry: telemetry(8500, 91, 1), connected: true });
+    assert.equal(stop.brakingActive, true);
+    assert.ok(stop.throttlePercent < (last[0] + last[1]) / 2);
+    const stale = c.update({ now: 9600, telemetry: telemetry(8500, 91, 1), connected: true });
+    assert.equal(stale.safe, false);
+    assert.equal(stale.throttlePercent, 0);
+    assert.equal(stale.steeringDegrees, 0);
+    assert.equal(c.relativeImuControl.arcControl.turnSide, 0);
+  }
+});
+
+test('Jetson follows the original controller below 45 degrees and when arc_follow is off', () => {
+  for (const angle of [-44.99, 0, 44.99]) {
+    const current = new UwbFollowController({ ...config, ...jetson });
+    const original = new UwbFollowController({ ...config, ...jetson });
+    original.config.arcFollow.bearing_turn_enabled = false;
+    for (let now = 1000; now <= 4000; now += 100) {
+      const input = { now, telemetry: telemetry(now, angle, 4), connected: true };
+      const result = current.update(input);
+      assert.equal(result.bearingTurn, undefined);
+      assert.deepEqual(result, original.update(input));
+    }
+  }
+  assert.equal(settle(120, 4, { ...jetson, arc_follow: { enabled: false } }).result.bearingTurn, undefined);
+});
+
+test('Jetson rear recovery keeps both motor demands nonnegative through handover and braking', () => {
+  const controller = new UwbFollowController({ ...config, jetson_uwb_only: true,
+    commissioning_speed_mps: 2, relative_throttle_limit_percent: 90,
+    relative_nmpc: { enabled: false, model_cruise_speed_mps: 1.78 } });
+  const wire = sender(controller);
+  let now = 1000;
+  for (const sign of [-1, 1]) {
+    for (const [bearing, distance, ticks] of [[44, 6, 8], [45, 6, 4], [85, 6, 8], [165, 9, 40], [95, 3, 4],
+      [90, 1.2, 4], [120, 0.5, 3]]) {
+      for (let tick = 0; tick < ticks; tick++) {
+        const t = telemetry(now, sign * bearing, distance);
+        const result = controller.update({ now, telemetry: t, connected: true });
+        const out = wire.drive(result, t, now);
+        const { throttle, steering } = wire.calls.at(-1).params;
+        const differential = steering / 45 * 100;
+        assert.ok(throttle + differential >= 0 && throttle - differential >= 0);
+        assert.ok(out.leftPwm >= 1500 && out.rightPwm >= 1500);
+        if (distance === 0.5) {
+          assert.equal(throttle, 0);
+          assert.equal(steering, 0);
+        }
+        now += 100;
+      }
+    }
+  }
+});
+
 test('the deployed smoothed direct-control path also delivers effective thrust in front and rear', () => {
   for (const bearing of [-140, -80.7, 80.7, 140]) {
     const { result: r, output } = settle(bearing, 3.3, {}, null, 'position_kalman');

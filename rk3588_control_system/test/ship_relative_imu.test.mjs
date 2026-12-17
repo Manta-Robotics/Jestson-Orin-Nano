@@ -113,7 +113,7 @@ test('production server resumes GPS-free throttle control without velocity-unit 
  const source=fs.readFileSync(new URL('../backend/server.js',import.meta.url),'utf8');
  const loop=source.slice(source.indexOf('function updateUwbFollow('),source.indexOf('function updateTelemetry('));
  const c=new UwbFollowController(config),p=new IntermittentUwbFollow(config.prediction,config),logs=[];
- const box={now:1000,Date:{now:()=>box.now},uwbGpsDriftHold:new UwbGpsDriftHold(),uwbAutoResume:new UwbAutoResume(),uwbFollowState:{active:true,status:'tracking',reason:'starting'},
+ const box={JETSON_UWB_ONLY:false,uwbVisionService:{followSource:'uwb'},now:1000,Date:{now:()=>box.now},uwbGpsDriftHold:new UwbGpsDriftHold(),uwbAutoResume:new UwbAutoResume(),uwbFollowState:{active:true,status:'tracking',reason:'starting'},
   uwbFollowController:c,intermittentUwbFollow:p,uwbFollowControlMode:'auto',uwbFollowTransitionBusy:false,
   systemState:{isConnected:true,telemetry:packet(1000)},uwbHoldingEnteredAt:0,uwbResumeStartedAt:0,
   sharedUwbControlTelemetry:()=>box.systemState.telemetry,

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { validVisualClasses } from '../backend/visual_model_registry.js';
+import { validVisualClasses, validEnginePrecision } from '../backend/visual_model_registry.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export function validateEngineSpec(spec, { requireUrl = true } = {}) {
@@ -19,6 +19,7 @@ export function validateEngineSpec(spec, { requireUrl = true } = {}) {
       || typeof r.cuda !== 'string' || !r.cuda || !Array.isArray(r.compute_capability)
       || r.compute_capability.length !== 2 || !r.compute_capability.every(Number.isInteger))
     throw new Error('Engine manifest requires model, class, input, bytes, SHA-256 and target runtime metadata');
+  if (!validEnginePrecision(spec)) throw new Error('Invalid or inconsistent engine build and binding types');
   if (requireUrl || spec.url != null) {
     const url = new URL(spec.url);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Engine URL must use HTTPS without embedded credentials');
@@ -72,7 +73,7 @@ export async function main(args = process.argv.slice(2)) {
       || JSON.stringify(config.input_size) !== JSON.stringify(spec.input_size)) throw new Error('Release does not match configured model contract');
   if (config.source_sha256 && spec.source_sha256 !== config.source_sha256)
     throw new Error('Engine source checkpoint does not match the delivered model');
-  if (config.engine_precision && spec.precision !== config.engine_precision)
+  if (config.engine_precision && (spec.build_precision ?? spec.precision) !== config.engine_precision)
     throw new Error('Engine precision differs from the configured model contract');
   if (config.preprocessing && spec.preprocessing !== config.preprocessing)
     throw new Error('Engine preprocessing differs from the configured model contract');
@@ -82,15 +83,22 @@ export async function main(args = process.argv.slice(2)) {
   fs.mkdirSync(directory, { recursive: true });
   const lock = path.join(directory, '.install-lock'), handle = fs.openSync(lock, 'wx');
   const staging = path.join(directory, `${options.target}-${randomUUID()}.engine`), specFile = staging + '.json';
+  const report = staging + '.verified.json';
   try {
     if (options['local-engine']) {
       fs.copyFileSync(options['local-engine'], staging, fs.constants.COPYFILE_EXCL);
       verifyEngineFile(spec, staging);
     } else await downloadEngine(spec, staging);
     fs.writeFileSync(specFile, JSON.stringify(spec));
-    const checked = spawnSync(options.python, [path.join(ROOT, 'scripts/verify_visual_engine.py'), staging, '--spec', specFile],
+    const checked = spawnSync(options.python, [path.join(ROOT, 'scripts/verify_visual_engine.py'), staging, '--spec', specFile, '--report', report],
       { cwd: ROOT, stdio: 'inherit', timeout: 180000, env: { ...process.env, YOLO_OFFLINE: 'true', YOLO_AUTOINSTALL: 'false' } });
     if (checked.error || checked.status !== 0) throw new Error('Engine validation failed; active registry was not changed');
+    const measured = JSON.parse(fs.readFileSync(report, 'utf8'));
+    const keys = ['precision', 'build_precision', 'input_dtype', 'output_dtype'];
+    if (!keys.every(key => measured[key] != null && (spec[key] === undefined || measured[key] === spec[key]))
+        || !validEnginePrecision({ ...spec, ...measured }, config))
+      throw new Error('Verified engine types differ from the configured model contract');
+    for (const key of keys) spec[key] = measured[key];
     const destination = path.join(directory, `${options.target}-${spec.sha256}.engine`);
     if (fs.existsSync(destination)) {
       const existingHash = createHash('sha256').update(fs.readFileSync(destination)).digest('hex');
@@ -105,6 +113,7 @@ export async function main(args = process.argv.slice(2)) {
     console.log(`Installed ${spec.target_type} engine; restart only the affected visual worker to use it.`);
   } finally {
     fs.rmSync(staging, { force: true }); fs.rmSync(specFile, { force: true });
+    fs.rmSync(report, { force: true });
     fs.closeSync(handle); fs.rmSync(lock, { force: true });
   }
 }
