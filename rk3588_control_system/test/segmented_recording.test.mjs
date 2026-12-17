@@ -145,3 +145,25 @@ test('real FFmpeg segments play, a killed writer resumes, and export produces or
   const probe = JSON.parse(execFileSync('ffprobe', ['-v','error','-show_streams','-of','json',exported.path]));
   assert.equal(probe.streams[0].codec_name, 'h264'); exported.cleanup();
 });
+
+test('live recording never scans the archive per frame and still discovers the next segment', async t => {
+  const r = fixture(t); r.recorder.start(); r.frame();
+  const recorder = r.recorder, run = recorder.run, first = recorder.session.segments[0];
+  let scans = 0;
+  const scan = recorder.scan.bind(recorder);
+  recorder.scan = (...args) => { scans++; return scan(...args); };
+  for (let frame = 2; frame <= 50; frame++) r.children[0].stdout.write('frame=' + frame + '\n');
+  fs.appendFileSync(path.join(r.directory, first.name), Buffer.alloc(512));
+  await recorder.refreshLive(run);
+  assert.equal(recorder.state().current.bytes, 2560); assert.equal(scans, 0);
+  const next = recorder.session.prefix + '__000002.mp4';
+  fs.copyFileSync(path.join(r.directory, first.name), path.join(r.directory, next));
+  await recorder.refreshLive(run);
+  assert.equal(scans, 1);
+  assert.equal(recorder.isOpen(first.name), false);
+  assert.equal(recorder.isOpen(next), true);
+  const late = recorder.refreshLive(run);
+  await recorder.stop(); await late;
+  assert.equal(recorder.state().current.segmentCount, 2);
+  assert.equal(recorder.state().desired, false);
+});

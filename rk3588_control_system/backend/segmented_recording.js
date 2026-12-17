@@ -149,6 +149,20 @@ export class SegmentedRecording {
     this.liveParts = known;
   }
 
+  async refreshLive(run) {
+    // FFmpeg numbers segments consecutively. Probe only the open file and its
+    // successor between rotations, never the entire recording library per frame.
+    const part = this.session.segments.at(-1);
+    if (!part || part.finalized || part.index < run.startIndex) return;
+    const next = this.session.prefix + '__' + String(part.index + 1).padStart(6, '0') + '.mp4';
+    const stat = name => fs.promises.stat(path.join(this.directory, name))
+      .catch(error => { if (error.code !== 'ENOENT') throw error; return null; });
+    const [current, successor] = await Promise.all([stat(part.name), stat(next)]);
+    if (this.run !== run || run.stopping || part.finalized) return;
+    if (successor) this.scan();
+    else if (current) part.size = current.size;
+  }
+
   launch() {
     clearTimeout(this.retryTimer); this.retryTimer = null;
     if (!this.session?.desired || this.suspended || this.run) return;
@@ -188,9 +202,9 @@ export class SegmentedRecording {
           const frames = Number(line.slice(6));
           if (frames <= run.frames) continue;
           run.frames = frames; run.lastFrame = Date.now();
+          if (run.stopping || this.phase === 'recording') continue;
           this.scan();
-          if (!run.stopping && this.phase !== 'recording'
-            && this.session.segments.some(p => p.index >= startIndex && p.size > 0)) {
+          if (this.session.segments.some(p => p.index >= startIndex && p.size > 0)) {
             this.phase = 'recording'; this.error = null; this.attempt = 0; this.publish();
           }
         }
@@ -238,8 +252,13 @@ export class SegmentedRecording {
       run.monitor = setInterval(() => {
         if (this.run !== run || this.session?.id !== run.sessionId) return;
         try {
-          this.scan();
           if (!this.spaceAvailable()) { this.failSpace(); return; }
+          if (this.phase === 'recording' && !run.stopping && !run.refresh) {
+            run.refresh = this.refreshLive(run).catch(error => {
+              if (this.run !== run || run.stopping) return;
+              this.error = error.message; this.session.desired = false; this.publish(); this.interrupt(run);
+            }).finally(() => { run.refresh = null; });
+          }
           const timeout = run.frames ? this.stallTimeoutMs : this.startupTimeoutMs;
           if (!run.stopping && Date.now() - run.lastFrame > timeout) {
             this.error = 'Video frames timed out'; this.phase = 'recovering'; this.publish(); this.interrupt(run);

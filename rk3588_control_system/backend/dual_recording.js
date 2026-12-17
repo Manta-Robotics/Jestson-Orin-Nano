@@ -17,7 +17,9 @@ export function createStereoRecorders(directories, options, log, env = process.e
     recorders[source] = new SegmentedRecording({
       ...options, directory: directories[source], segmentSeconds: 300,
       input: 'http://127.0.0.1:' + port + '/record.mjpg', codec: 'libx264', bitrate: '8M',
-      inputArgs: ['-use_wallclock_as_timestamps', '1'],
+      // Bound MJPEG decoding and pixel conversion per stereo stream. The
+      // encoder's existing thread limit only applies after the input.
+      inputArgs: ['-threads', '1', '-filter_threads', '1', '-use_wallclock_as_timestamps', '1'],
       outputArgs: ['-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-vsync', 'vfr', '-g', '60', '-threads', '2'],
       log: message => log('STEREO_REC', camera.label + ' ' + message)
     });

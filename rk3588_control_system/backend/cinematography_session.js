@@ -131,7 +131,7 @@ export class CinematographySession {
   clearObservation() {
     this.waitingReason = null;
     this.resumeAt = null;
-    this.due = null;
+    this.due = this.pendingDecision = null;
     this.history = new Map();
     this.latest = null;
     this.lastExecution = null;
@@ -222,16 +222,18 @@ export class CinematographySession {
     }
   }
   receive(sample, generation) {
-    const request = this.pending;
+    const flushed = sample.flushed === true;
+    const request = flushed ? this.pendingDecision : this.pending;
     if (generation !== this.generation || !request || sample.frameId !== request.sequence || sample.timeMs !== request.timeMs) return;
-    if (Boolean(request.flush) !== (sample.flushed === true)) return;
-    this.pending = null;
+    if (flushed) this.pendingDecision = null;
+    else this.pending = null;
     if (this.clock() - request.timeMs > DECISION_MAX_AGE_MS) return;
     this.targetState = request.targetState;
-    // Only the worker knows whether the current observation batch is nonempty.
-    // A slot can mature between camera polls. Release it without a future JPEG.
-    this.due = Number.isFinite(sample.nextDecisionMs) && sample.nextDecisionMs > request.timeMs
-      ? { request, at: sample.nextDecisionMs } : null;
+    if (!flushed) {
+      // Only the worker knows whether the observation batch is nonempty.
+      this.due = Number.isFinite(sample.nextDecisionMs) && sample.nextDecisionMs > request.timeMs
+        ? { request, at: sample.nextDecisionMs } : null;
+    }
     if (!sample.decision) return;
     const observation = this.history.get(sample.decision.observationFrameId);
     if (!observation || observation.timeMs !== sample.decision.observationTimeMs ||
@@ -254,7 +256,7 @@ export class CinematographySession {
       this.pending = this.latest = this.execution = this.lastExecution = this.decision = null;
       this.decisionTime = -Infinity;
       this.decisionFrameId = null;
-      this.due = null;
+      this.due = this.pendingDecision = null;
       this.lastDriveTick = null;
       this.phase = 'starting';
       this.targetState = 'searching';
@@ -287,12 +289,15 @@ export class CinematographySession {
       }
       if (this.phase === 'running' && now - this.decisionTime > DECISION_MAX_AGE_MS) return this.stop('策略或画面超时');
       if (this.ready && !this.pending && !this.inflight) {
-        if (this.due && now >= this.due.at && now - this.due.request.timeMs <= 600) {
+        // The worker consumes stdin in order. A due decision need not stall
+        // the next 5 Hz camera poll while its reply is in transit.
+        if (this.due && !this.pendingDecision && now >= this.due.at && now - this.due.request.timeMs <= 600) {
           const { request } = this.due;
           this.due = null;
-          this.pending = { ...request, flush: true };
+          this.pendingDecision = request;
           this.policy.send({ type: 'decide', frameId: request.sequence, timeMs: request.timeMs, throughMs: now });
-        } else if (now >= this.nextFrameAt) {
+        }
+        if (now >= this.nextFrameAt) {
           this.nextFrameAt = now + 190;
           void this.pollFrame(this.generation);
         }

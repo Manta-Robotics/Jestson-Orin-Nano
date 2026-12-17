@@ -230,3 +230,20 @@ test('a JPEG read in flight at loss cannot clear the post-recovery request', asy
   assert.equal(frames.length, 1); assert.equal(s.pending.sequence, frames[0].frameId);
   reply(frames[0], 1); assert.equal(s.phase, 'running');
 });
+
+test('delayed decision reply never blocks, clears or replaces the subsequent camera request', async t => {
+  const { s, frames, tick, reply, drive } = controlledSession(t);
+  await tick(1000); reply(frames[0], 1);
+  await tick(1200); reply(frames[1], null, { nextDecisionMs: 1500 });
+  await tick(1400); reply(frames[2], null, { nextDecisionMs: 1500 });
+  await tick(1600);
+  assert.equal(frames[3].type, 'decide'); assert.equal(frames[4].timeMs, 1600);
+  reply(frames[3], 2, { flushed: true });
+  assert.equal(s.pending.sequence, frames[4].frameId);
+  reply(frames[4], null, { nextDecisionMs: 2000 });
+  await tick(1650); assert.deepEqual(drive.at(-1), [2, 250]);
+  await tick(1800); reply(frames.at(-1), null, { nextDecisionMs: 2000 });
+  await tick(2000); const late = frames.at(-2);
+  await tick(2050, 'uwb_stale'); reply(late, 3, { flushed: true });
+  assert.equal(s.decision, null); assert.equal(drive.at(-1), 'uwb_stale');
+});
