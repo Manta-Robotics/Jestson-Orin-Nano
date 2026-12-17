@@ -13,10 +13,12 @@ MODEL = HERE.parent
 sys.path.insert(0,str(MODEL))
 SCRIPTS = MODEL.parents[2]/'scripts'
 sys.path.insert(0,str(SCRIPTS))
+from capture_clock import wall_stamp
 from stereo_preview_continuity import PreviewContinuity
 from stereo_worker_overlay import worker_overlay
 from stereo_ranges import PreviewRanges
 from stereo_points import packet
+from vessel_measurements import snapshot
 from stereo_recording_source import StereoRecordingSource
 cv2.setNumThreads(1)
 latest = None
@@ -123,10 +125,11 @@ def auxiliary(recording=None):
                 stamp=time.time_ns()-int(max(0,lag)*1e6 if ts>0 else 0)
                 ok,pair=cap.retrieve()
                 if not ok or pair.shape[:2]!=(720,2560): raise RuntimeError('aux frame format')
-                latest=(stamp,pair) if preview_enabled(1, current_task) else None
+                stamp=wall_stamp(round(ts*1e6))
+                latest=(stamp,pair) if stamp and preview_enabled(1, current_task) else None
                 if saving:
-                    recording.publish(pair)
-                if main_tap is not None and faster():main_tap.publish(stamp,pair)
+                    recording.publish(pair,round(ts*1e6))
+                if stamp and main_tap is not None and faster():main_tap.publish(stamp,pair)
                 last_error=''
             last_error=''
         except Exception as exc:
@@ -183,7 +186,11 @@ def third_camera(recording=None):
                 if not ok or pair.shape != (720,2560,3):
                     raise RuntimeError('invalid third pair')
                 if saving:
-                    recording.publish(pair)
+                    recording.publish(pair,round(ms*1e6))
+                stamp=wall_stamp(round(ms*1e6))
+                if stamp is None:
+                    third_latest=None
+                    continue
                 # Recording alone must not start the preview-only fast path,
                 # the training tap or additional inference.
                 error = None
@@ -297,15 +304,21 @@ class ThirdReview:
         return max(filter(None, options), key=lambda x:x['confidence'], default=None)
 
 
+# Keep brief task transitions warm, but free the display engine before
+# sharing the GPU with a different target. The control worker owns its model.
+PREVIEW_IDLE_SECONDS = 15.0
+
+
 def detect():
     global model_state
+    detector = idle_since = None
     try:
         from three_stereo import ThreeStereo
         from stereo_vessel_tracker import VesselTracker
         from fast_preview import PreviewDetector
         path=MODEL/'vessel.engine'
         assert hashlib.sha256(path.read_bytes()).hexdigest()==json.loads((MODEL/'engine_check.json').read_text())['engine_sha256']
-        detector=mux=third_mux=review=None
+        mux=third_mux=review=None
         trackers=[VesselTracker() for _ in CHANNELS]
         epoch=None
         filters=[PreviewContinuity() for _ in CHANNELS]
@@ -324,11 +337,25 @@ def detect():
                 epoch=current_task
                 for i in CHANNELS:
                     reset(i)
+                    seen[i]=0
+                    # ManualPreview restarts producer counters at 1. A warm engine
+                    # must not compare them with the previous vessel task's sequence.
+                    if mux is not None:
+                        (third_mux if i==2 else mux).last[i]=-1
             if not preview_enabled(1,epoch):
                 model_state='paused'
+                if detector is not None:
+                    now = time.monotonic()
+                    if idle_since is None:
+                        idle_since = now
+                    if epoch[0] not in (None, 'unknown') or now - idle_since >= PREVIEW_IDLE_SECONDS:
+                        detector.close()
+                        detector = mux = third_mux = review = engine = None
                 time.sleep(.05)
                 continue
+            idle_since = None
             if detector is None:
+                model_state='loading'
                 detector=PreviewDetector(path)
                 detector.validate()
                 mux=ThreeStereo(detector,'L')
@@ -336,6 +363,8 @@ def detect():
                 third_mux=ThreeStereo(review,'L')
             model_state='ready'
             for k in CHANNELS:
+                if epoch != current_task:
+                    break
                 sample=queue[k]
                 if sample is None or not preview_enabled(k,epoch) or sample[0] < epoch[2]:
                     if seen[k]:
@@ -359,6 +388,9 @@ def detect():
                 right=pair[:,pair.shape[1]//2:]
                 if right.shape[:2]!=(720,1280):right=cv2.resize(right,(1280,720))
                 engine=third_mux if k==2 else mux
+                if seq<=engine.last[k]:
+                    # Drop a repeated queue item without terminating all three channels.
+                    continue
                 result=engine.process(k,seq,[eye,right],captured_ns=time.monotonic_ns()-age)
                 # ThreeStereo 保留原始框用于下一帧局部复核，平滑后的副本只交给显示层。
                 raw=result['L']
@@ -378,13 +410,16 @@ def detect():
                         review.reset()
                 if epoch==current_task and preview_enabled(k,epoch):
                     if shown and raw and shown.get('tracking_state')=='observed' and 'display_eye' not in shown:
-                        shown=dict(shown, measured_box=tuple(raw['xyxy']))
+                        shown=dict(shown, measured_box=tuple(map(float,raw['xyxy'])), instant_score=float(raw['confidence']))
                     results[k]=(stamp,status,shown,epoch)
             time.sleep(.004)
     except Exception:
         import traceback
         traceback.print_exc()
         model_state='error'
+    finally:
+        if detector is not None:
+            detector.close()
 
 def front():
     try:
@@ -448,13 +483,17 @@ def view_meta(k,frame,stamp,task,header,hit):
 def main():
     global full_front, main_tap
     from main_vessel_range import MainVesselRange
+    from preview_rescue import PreviewRescue
     main_range=MainVesselRange()
+    rescue=PreviewRescue(HERE/'main-optics.json',SCRIPTS.parent/'data/calibration/stereo-usb-1280x720.npz')
     ranges=PreviewRanges(SCRIPTS.parent/'data/calibration')
     try:
         main_tap=triple.Tap(1)
         full_front=triple.FullFront(lambda:preview_enabled(0, current_task))
     except OSError as err:
         print("Full frame input unavailable",err,flush=True)
+    from manta_preview_manual import ManualPreview
+    manual_preview=ManualPreview(sys.modules[__name__])
     main_rec = recording_source('MANTA_STEREO_MAIN_RECORDING_PORT', 18092)
     right_rec = recording_source('MANTA_STEREO_RIGHT_RECORDING_PORT', 18093)
     threading.Thread(target=auxiliary,args=(main_rec,),daemon=True).start()
@@ -470,6 +509,7 @@ def main():
             for k in CHANNELS:
                 queue[k] = None
                 seen[k] = 0
+            manual_preview.reset(task)
             last_task = task
         if not preview_enabled(1, task):
             # Reading the points endpoint never starts a camera or a model.
@@ -484,6 +524,9 @@ def main():
             # FullFront uses the 01 recorder. A missing 03 must not block 01.
             triple.HEART.touch()
             heartbeat = start + .45
+        if task[0]=='manual':
+            manual_preview.step(start)
+            continue
         first=full_front.get() if faster() else None
         data=[first[:2] if first else None,latest,third_latest]
         for k,sample in enumerate(data):
@@ -504,6 +547,7 @@ def main():
             time.sleep(.002)
         if task!=current_task:continue
         info=[]
+        measured=[None]*3
         for k,item in enumerate(data):
             if item is None:
                 info.append(None);continue
@@ -516,10 +560,20 @@ def main():
                 main_range.annotate(img,stamp,meta,box)
             elif k!=1 and preview_enabled(k,task):
                 ranges.annotate(k,stamp,meta,box.get('measured_box') if box else None)
+            if box and preview_enabled(k,task):
+                measured[k]=box.get('measured_box')
+                meta['instant_score']=box.get('instant_score',0.)
             if task[1] is not None:
                 meta['task_generation']=task[1][1]
             info.append(meta)
         ranges.finish(info)
+        # Secondary matches are local to this display tick and exact source pair.
+        if task!=current_task:continue
+        rescue_until=time.monotonic()+.055
+        for k in (1,2,0):
+            if not measured[k] or not data[k] or time.monotonic()>=rescue_until:continue
+            stamp,img=data[k]
+            rescue.annotate(k,stamp,img,info[k],measured[k],task)
         if task[0] == 'vessel' and 0 in ranges.views:
             info[0] = worker_meta(worker_sample, task, ranges.views[0].probe.baseline)
         if task!=current_task:continue
@@ -529,6 +583,13 @@ def main():
             put(OUT,json.dumps(points,separators=(',',':'),allow_nan=False).encode())
         except (OSError,ValueError) as err:
             print('coordinate output',err,flush=True)
+        if task[0]=='vessel' and task==current_task:
+            try:
+                feed=snapshot(task,info,measured,data,rescue,ranges,time.time_ns)
+                if feed and task==current_task:
+                    put(RUN/'vessel-tracks.json',json.dumps(feed,separators=(',',':'),allow_nan=False).encode())
+            except Exception as err:
+                if start-last_status>=.5:print('vessel measurements',err,flush=True)
         if start-last_status>=.5:
             last_status=start
             try:put(RUN/'views.json',json.dumps(dict(at_ms=time.time_ns()//1000000,model=model_state,preview_target='vessel' if preview_enabled(1,task) else None,filter='AdaptiveTargetFilter',tracker='ByteTrack',task=task[0],views=info)).encode())

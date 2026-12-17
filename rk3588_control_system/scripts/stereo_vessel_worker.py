@@ -318,7 +318,7 @@ class LatestStereoFrame:
                 if not ok or pair.shape[:2] != (EYE_SIZE[1], EYE_SIZE[0] * 2):
                     raise RuntimeError('Expected a 2560×720 stereo frame')
                 if self.recording_source is not None:
-                    self.recording_source.publish(pair)
+                    self.recording_source.publish(pair, round(timing[1]*1e6))
                 self.publish((pair, *timing))
         except Exception as error:
             self.publish(error)

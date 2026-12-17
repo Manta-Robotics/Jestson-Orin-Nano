@@ -849,7 +849,8 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
                   <defs><clipPath id="uwbRouteClip"><circle cx="120" cy="110" r="84"/></clipPath></defs>
                   <g clip-path="url(#uwbRouteClip)"><polyline id="uwbObservedPath" class="uwb-observed-path" visibility="hidden"/><polyline id="uwbOptimizedPath" class="uwb-optimized-path" visibility="hidden"/><circle id="uwbPathLookaheadPoint" class="uwb-lookahead" r="3" visibility="hidden"/></g>
                   <line visibility="hidden" class="relative-vector" id="relativeTargetVector" x1="120" y1="110" x2="120" y2="110"/>
-                  <circle visibility="hidden" class="relative-target" id="relativeTargetPoint" cx="120" cy="110" r="4"/>
+                  <path id="virtualBoatTrail" fill="none" stroke-width="1.8" opacity=".55" stroke-linejoin="round" stroke-linecap="round"/>
+                  <circle visibility="hidden" class="relative-target" id="relativeTargetPoint"  cx="120" cy="110" r="4"/>
                   <path class="relative-offscale" id="relativeTargetOffscale" visibility="hidden" d="M0 -6 L-4 4 L0 1 L4 4 Z"/>
                   <text class="relative-point-label" id="relativeTargetDistanceLabel" visibility="hidden"/>
                   <path class="relative-boat" d="M120 101 L126 116 L120 113 L114 116 Z"/>
@@ -2182,7 +2183,7 @@ function renderRelativePosition(){
   var follow=state.uwbFollow||{},estimate=follow.targetEstimate||{};
   var predicted=Boolean(!perception&&follow.active&&estimate.usable&&estimate.source==="predicted");
   if(predicted){distance=Math.hypot(estimate.relativeBodyM.x,estimate.relativeBodyM.y);azimuth=Math.atan2(-estimate.relativeBodyM.y,estimate.relativeBodyM.x)*180/Math.PI}
-  var valid=Boolean((selectedPosition?.source==="stereo"||uwbDisplayConnected(uwb))&&(perception?perceptionResult:predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
+  var valid=Boolean((selectedPosition?.tracker||selectedPosition?.source==="stereo"||uwbDisplayConnected(uwb))&&(perception?perceptionResult:predicted||display.valid)&&Number.isFinite(distance)&&Number.isFinite(azimuth));
   rawPoint.setAttribute("visibility",raw.valid?"visible":"hidden");rawVector.setAttribute("visibility",raw.valid?"visible":"hidden");
   point.style.opacity=predicted?"0.55":"1";vector.setAttribute("stroke-dasharray",predicted?"3 2":"none");
   panel.dataset.state=valid?"online":raw.valid?"raw-only":"offline";
@@ -2290,11 +2291,35 @@ function renderRelativePosition(){
     $("#relativeRangeValue").textContent=valid?distance.toFixed(2)+" m / "+azimuth.toFixed(1)+"°":"-- m / --°";
     $("#relativeDecision").textContent=valid?(perceptionResult.source==="uwb"?localize("视觉暂不可用，使用有效 UWB","Vision unavailable; valid UWB position"):localize("板端当前相对位置","Current board relative position")):selectedPosition.status||localize("等待有效相对位置；旧位置已隐藏","Waiting for valid relative position; old point hidden");
   }
+  var vt=selectedPosition?.tracker;
+  var color=({tracking:"#39e794",bearing_range:"#ffcd56",uwb_only:"#ff9956",predicting:"#6daaff",lost:"#ff707d"})[vt]||"";
+  point.style.fill=color;vector.style.stroke=color;
+  var trail=$("#virtualBoatTrail"),path="",connected=false;
+  if(trail){
+    (selectedPosition?.targetBoat?.history||[]).forEach(function(h){
+      var pt=radar.project(h.y,-h.x,scale);
+      if(!pt||pt.outside){connected=false;return;}
+      path+=(connected?"L":"M")+pt.x.toFixed(2)+" "+pt.y.toFixed(2)+" ";
+      connected=true;
+    });
+    trail.setAttribute("stroke",color||"none");trail.setAttribute("d",path);
+  }
+  if(vt){
+    var coast=vt==="predicting";
+    point.style.opacity=coast?"0.7":"1";
+    vector.setAttribute("stroke-dasharray",coast?"3 2":"none");
+    $("#relativeFusionMode").textContent=selectedPosition.status;
+    $("#relativeJudgedLabel").textContent=selectedPosition.status;
+    $("#relativePositionTitle").textContent=coast?"目标预测位置":"目标相对位置";
+    $("#relativePositionValue").textContent=valid?(left<0?"右 ":"左 ")+Math.abs(left).toFixed(2)+" m · "+(forward<0?"后 ":"前 ")+Math.abs(forward).toFixed(2)+" m":"等待船体坐标";
+    $("#relativeDecision").textContent=valid?selectedPosition.status+" · 实测距今 "+selectedPosition.ageMs+" ms":"无有效坐标，等待重新确认";
+  }
   if(judgedOutside)$("#relativeDecision").textContent=localize("目标超出当前量程，请调大量程；","Target outside radar range; increase range; ")+$("#relativeDecision").textContent;
   $("#relativeDecision").title=$("#relativeDecision").textContent;
   $("#relativePositionValue").title=$("#relativePositionValue").textContent;
 }
 window.addEventListener("manta-follow-position-change",renderUwbFollow);
+window.addEventListener("manta-vessel-radar",renderRelativePosition);
 window.addEventListener("manta-stereo-position-change",renderRelativePosition);
 
 var relativeRadarHome=null;
@@ -3746,7 +3771,7 @@ installEvents();installJoystick();installArmControl();seedLogs();renderTransport
 else if(state.transportMode==="live")restoreRecordingSession();
 })()
 </script>
-<script type="module" src="js/uwb-vision-panel.js?v=continuous-20261217"></script>
+<script type="module" src="js/uwb-vision-panel.js?v=vessel-20261217b"></script>
 <template id="stereoDepthTemplate">
   <div class="stereo-depth-heading" role="status" aria-atomic="true"><b>双目测距</b><span data-depth-reference>等待定位来源</span><span data-depth-status>等待双目数据</span></div>
   <div class="stereo-depth-values">

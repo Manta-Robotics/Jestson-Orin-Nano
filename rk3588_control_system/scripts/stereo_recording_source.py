@@ -1,3 +1,4 @@
+from capture_clock import capture_headers
 """Serve synchronized full-resolution stereo frames to the local recorder."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ class StereoRecordingSource:
     def __init__(self, port):
         self.ready = Condition()
         self.sequence = 0
+        self.mono_ns = None
         self.readers = 0
         self.pair = None
         self.closed = False
@@ -49,9 +51,10 @@ class StereoRecordingSource:
         with self.ready:
             return self.readers > 0 and not self.closed
 
-    def publish(self, pair):
+    def publish(self, pair, mono_ns=None):
         with self.ready:
             self.pair = pair
+            self.mono_ns = mono_ns
             self.sequence += 1
             self.ready.notify_all()
 
@@ -62,10 +65,10 @@ class StereoRecordingSource:
                     available = self.ready.wait_for(lambda: self.closed or self.sequence > sequence, timeout=4)
                     if self.closed or not available:
                         return
-                    sequence, pair = self.sequence, self.pair
+                    sequence, pair, mono_ns = self.sequence, self.pair, self.mono_ns
                 ok, jpeg = cv2.imencode('.jpg', pair, [cv2.IMWRITE_JPEG_QUALITY, 88])
                 if ok:
-                    header = f'--stereo\r\nContent-Type: image/jpeg\r\nContent-Length: {jpeg.nbytes}\r\n\r\n'
+                    header = f'--stereo\r\nContent-Type: image/jpeg\r\n{capture_headers(mono_ns)}Content-Length: {jpeg.nbytes}\r\n\r\n'
                     output.write(header.encode('ascii'))
                     output.write(jpeg)
                     output.write(b'\r\n')
