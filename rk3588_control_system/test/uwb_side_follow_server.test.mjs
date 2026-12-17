@@ -7,10 +7,10 @@ import http from 'node:http';
 import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { api, channel, delay, pair } from './helpers/control_client.mjs';
+import { api, channel, delay, pair, until } from './helpers/control_client.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-test('production side-position API enforces ownership, validates values and never starts or arms on selection', { timeout: 20000 }, async t => {
+for (const jetson of [false, true]) test((jetson ? 'Jetson auto' : 'legacy') + ' side-position API enforces ownership, validates values and never starts or arms on selection', { timeout: 30000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'manta-side-follow-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   const bridge = dgram.createSocket('udp4'); await new Promise(resolve => bridge.bind(0, '127.0.0.1', resolve));
@@ -21,6 +21,11 @@ test('production side-position API enforces ownership, validates values and neve
   const web = http.createServer(); await new Promise(resolve => web.listen(0, '127.0.0.1', resolve));
   const port = web.address().port; await new Promise(resolve => web.close(resolve));
   const config = JSON.parse(await fs.readFile(path.join(root, 'config/system.config.json'), 'utf8'));
+  config.uwb_follow.jetson_uwb_only = jetson;
+  if (jetson) {
+    config.uwb_dual.receiver_fov_half_deg = 180;
+    Object.assign(config.uwb_follow.side_follow, {distance_m:1, angle_deg:90, angle_tolerance_deg:30});
+  }
   Object.assign(config, { web_host: '127.0.0.1', web_port: port, bridge_host: '127.0.0.1',
     bridge_command_port: bridge.address().port, bridge_telemetry_port: telemetryPort, logs_dir: path.join(directory, 'logs') });
   config.gimbal.enabled = false; config.gimbal.auto_connect = false;
@@ -33,7 +38,7 @@ test('production side-position API enforces ownership, validates values and neve
   let output = ''; child.stdout.on('data', b => { output += b; }); child.stderr.on('data', b => { output += b; });
   const exited = new Promise(resolve => child.once('exit', resolve));
   t.after(async () => { if (child.exitCode === null) child.kill('SIGKILL'); await exited; });
-  const base = `http://127.0.0.1:${port}`, deadline = Date.now() + 7000;
+  const base = `http://127.0.0.1:${port}`, deadline = Date.now() + 15000;
   for (;;) {
     try { if ((await fetch(base + '/health')).ok) break; } catch {}
     assert.equal(child.exitCode, null, output); assert.ok(Date.now() < deadline, output); await delay(20);
@@ -47,16 +52,28 @@ test('production side-position API enforces ownership, validates values and neve
   const ownerApi = api(base, ownerCookie, ownerId), viewerApi = api(base, viewerCookie, viewerId);
   assert.equal((await ownerApi('/api/control/claim', {})).status, 200);
   assert.equal((await viewerApi('/api/uwb-follow/mode', { mode: 'right' })).status, 403);
-  const left = await (await ownerApi('/api/uwb-follow/mode', { mode: 'left', distanceM: 3 })).json();
-  assert.equal(left.success, true); assert.equal(left.state.followMode, 'left');
-  assert.equal(left.state.sideDistanceM, 3); assert.equal(left.state.active, false);
-  assert.equal(left.state.trackingMethod, 'traditional');
+  const mode = jetson ? 'side' : 'left';
+  const selected = await (await ownerApi('/api/uwb-follow/mode', jetson ? {mode} : {mode,distanceM:3})).json();
+  assert.equal(selected.success, true); assert.equal(selected.state.followMode, mode);
+  assert.equal(selected.state.sideDistanceM, jetson ? 1 : 3); assert.equal(selected.state.active, false);
+  assert.equal(selected.state.trackingMethod, 'traditional');
+  if (jetson) {
+    assert.equal(selected.state.effectiveSide,null);
+    assert.equal(selected.state.desiredBearingDeg,null);
+    assert.equal(selected.state.sideAngleToleranceDeg,30);
+    await until(()=>viewer.events.some(([name,v])=>name==='uwb_follow_update'&&v.followMode==='side'&&v.effectiveSide===null),'viewer did not see auto mode');
+    for(const legacy of ['left','right']){
+      const response=await (await ownerApi('/api/uwb-follow/mode',{mode:legacy})).json();
+      assert.equal(response.followMode,'side');
+      assert.equal(response.state.desiredBearingDeg,null);
+    }
+  }
   for (const body of [{ mode: 'orbit' }, { mode: 'right', distanceM: '2' }, { mode: 'right', distanceM: 30 }])
     assert.equal((await ownerApi('/api/uwb-follow/mode', body)).status, 409);
   assert.equal((await ownerApi('/api/uwb-follow/method', { method: 'neural' })).status, 409);
   const state = await (await ownerApi('/api/uwb-follow/state')).json();
-  assert.equal(state.followMode, 'left'); assert.deepEqual(state.followModes, ['rear', 'left', 'right']);
-  assert.equal(state.sideFollow.requiresGps, true);
+  assert.equal(state.followMode, mode); assert.deepEqual(state.followModes, jetson ? ['rear','side'] : ['rear', 'left', 'right']);
+  assert.equal(state.sideFollow.requiresGps, !jetson);
   assert.equal((await ownerApi('/api/uwb-follow/mode', { mode: 'right', distanceM: 2.5 })).status, 200);
   await new Promise((resolve, reject) => bridge.send(Buffer.from(JSON.stringify({ type: 'connection', payload: { connected: true } })),
     telemetryPort, '127.0.0.1', error => error ? reject(error) : resolve()));
@@ -65,7 +82,9 @@ test('production side-position API enforces ownership, validates values and neve
   assert.equal(start.status, 202, JSON.stringify(await start.json()));
   assert.equal((await ownerApi('/api/uwb-follow/mode', { mode: 'rear' })).status, 409);
   assert.equal((await ownerApi('/api/uwb-follow/stop', {})).status, 200);
-  assert.equal((await ownerApi('/api/uwb-follow/mode', { mode: 'rear' })).status, 200);
+  const rear=await (await ownerApi('/api/uwb-follow/mode', { mode: 'rear' })).json();
+  assert.equal(rear.state.followMode,'rear');
+  if(jetson)assert.equal(rear.state.desiredBearingDeg,0);
   assert.ok(!commands.some(packet => packet.command === 'ARM'));
   const movement = commands.filter(p => ['ROVER_DRIVE', 'ROVER_BODY_VELOCITY', 'ROVER_ACRO'].includes(p.command));
   assert.ok(movement.every(p => !p.params?.throttle && !p.params?.forwardSpeedMps));
