@@ -109,7 +109,27 @@ function mountFusionPanel(host) {
         try { await setSource('uwb'); }
         finally { busy = false; render(); clearTimeout(timer); poll(); }
     }
+    const vesselLabels = {tracking:'视觉测距', bearing_range:'视觉方位＋UWB 距离',
+        uwb_only:'UWB 接替', predicting:'短时预测 · 仅显示', lost:'等待重新定位'};
+    function vesselLabel(t) { return (t.camera ? '0'+t.camera+' · ' : '') + vesselLabels[t.mode]; }
     function position() {
+        if (selectedSource === 'uwb+vision' && !isDemo() && payload?.visionTarget === 'vessel') {
+            const t = payload?.state?.tracker;
+            const elapsed = Date.now() - receivedAt;
+            const valid = available && elapsed >= 0 && elapsed < Math.min(300,t?.ttlMs) && t?.display;
+            const current = valid ? t : {mode:'lost',camera:null,ageMs:null};
+            const display = valid ? {...t.display} : null;
+            if (display) {
+                const dt = Math.min(100,elapsed)/1000;
+                display.xM += t.velocity[1]*dt;
+                display.yM -= t.velocity[0]*dt;
+                display.distanceM = Math.hypot(display.xM,display.yM);
+                display.bearingDeg = Math.atan2(display.yM,display.xM)*180/Math.PI;
+            }
+            return {source:selectedSource, result:display, status:vesselLabel(current), tracker:current.mode,
+                targetBoat:valid ? payload.state.targetBoat : null,
+                ageMs: valid ? Math.round(current.ageMs+elapsed) : null};
+        }
         if (selectedSource === 'stereo' && !isDemo() && payload?.visionTarget === 'vessel') {
             const reading = window.MantaStereoPosition?.read();
             return {
@@ -251,7 +271,22 @@ function mountFusionPanel(host) {
         text('model', '模型：' + (payload.model || '等待接入'));
         text('clock', Number.isFinite(state.evaluatedAt) ? new Date(state.evaluatedAt).toLocaleTimeString('zh-CN') + (demoMode ? ' · 模拟' : ' · 设备更新') : '等待设备采样');
         text('route', stereo ? '船体定位：双目视觉 → 相对位置 → 跟随控制' : selectedSource === 'uwb+vision' ? '船体定位：UWB＋双目相对位置融合 · 云台独立控制' : '船体定位：UWB 距离与方位');
-        text('source-note', stereo ? '双目深度无效或过期时停止船体输出；二维框不会转换成距离。' : 'UWB 信标与双目必须对应同一目标。融合时一路失效就使用另一路，两路均无有效位置时暂停推进。');
+        if (state.tracker) {
+            const label = vesselLabel(state.tracker);
+            const boat=state.targetBoat;
+            const ground=Number.isFinite(boat?.speedMps);
+            const speed=ground?boat.speedMps:boat?.relativeSpeedMps;
+            const course=ground?boat.courseDeg:boat?.relativeCourseDeg;
+            text('route', '目标船 · '+ label + (Number.isFinite(speed) ?
+                (ground?' · 对地 ':' · 相对 ')+speed.toFixed(2)+' m/s'+(Number.isFinite(course)?' · 运动方向 '+Math.round(course)+'°':'')
+                :' · 视觉优先，UWB 接替'));
+            text('weight', state.tracker.mode === 'bearing_range' ? '仅方位' : state.tracker.mode === 'tracking' ? '100%' : '--');
+            text('reason', label + (state.tracker.ageMs == null ? '' : ' · 实测距今 ' + Math.round(state.tracker.ageMs) + ' ms'));
+            if (!idle && available) text('status', label);
+        }
+        const weight = form.elements.namedItem('visionWeight');
+        if (weight) weight.closest('label').hidden = Boolean(state.tracker);
+        text('source-note', state.tracker ? '两路都失效时暂停推进。蓝色预测点仅供查看，最长显示到最后一次实测后 0.4 秒。' : stereo ? '双目深度无效或过期时停止船体输出；二维框不会转换成距离。' : 'UWB 信标与双目必须对应同一目标。融合时一路失效就使用另一路，两路均无有效位置时暂停推进。');
         source.value = selectedSource === 'uwb+vision' ? 'fusion' : selectedSource;
         source.disabled = busy || !available || !canControl() || bridge().followRequested();
         source.title = bridge().followRequested() ? '停止船体跟随后可切换定位' : '';
@@ -347,7 +382,7 @@ function mountFusionPanel(host) {
             readError = '设备数据读取失败：' + error.message;
             render(); message(readError);
         } finally {
-            if (!disposed && generation === pollGeneration) { clearTimeout(timer); timer = setTimeout(poll, selectedSource === 'stereo' && !host.hidden ? 150 : host.hidden || !details.open ? 900 : 250); }
+            if (!disposed && generation === pollGeneration) { clearTimeout(timer); timer = setTimeout(poll, payload?.state?.tracker && !document.hidden ? 90 : selectedSource === 'stereo' && !host.hidden ? 150 : host.hidden || !details.open ? 900 : 250); }
         }
     }
     async function action(work) {
@@ -380,6 +415,10 @@ function mountFusionPanel(host) {
     }); });
     find('scenario').addEventListener('change', () => { clearTimeout(timer); poll(); });
     window.addEventListener('resize', () => { if (details.open && !host.hidden && host.offsetWidth && payload) drawRadar(payload.state); });
+    setInterval(() => {
+        if (!disposed && !document.hidden && payload?.state?.tracker)
+            window.dispatchEvent(new Event('manta-vessel-radar'));
+    }, 50);
     window.addEventListener('pagehide', () => { disposed = true; pollGeneration++; clearTimeout(timer); clearTimeout(frameExpiry); });
     window.addEventListener('pageshow', event => { if (event.persisted) { disposed = false; poll(); } });
     poll();

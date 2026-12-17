@@ -1243,13 +1243,15 @@ const uwbVisionService = installUwbVisionApi(app, {
     uwbPathPlanner.planner.reset();
     systemState.telemetry.uwbPath = null;
   },
-  getInputs: (now, target) => ({
-    target, maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
-    uwb: uwbRelativeObservation(sharedUwbControlTelemetry(now).uwb, {
+  getInputs: (now, target) => {
+    const radio = sharedUwbControlTelemetry(now).uwb;
+    return { target, radio, attitude: systemState.telemetry.attitude, nav: systemState.telemetry,
+    maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
+    uwb: uwbRelativeObservation(radio, {
       now, target, calibration: traditionalUwbFollowController.config,
       maxAgeMs: traditionalUwbFollowController.config.uwbTimeoutMs }),
-    stereo: perceptionService.latest('stereo', target, now)
-  })
+    stereo: perceptionService.latest('stereo', target, now) };
+  }
 });
 
 experimentLive.modes({ follow_source: uwbVisionService.followSource });

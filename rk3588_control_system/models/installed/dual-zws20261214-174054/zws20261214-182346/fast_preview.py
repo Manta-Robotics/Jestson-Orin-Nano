@@ -7,10 +7,18 @@ import cv2,numpy as np
 D=Path(__file__).resolve().parent.parent
 class PreviewDetector:
     def __init__(self,path):
+        self.stream = c.c_void_p()
+        self.ptrs = []
+        try:
+            self._load(path)
+        except Exception:
+            self.close()
+            raise
+
+    def _load(self, path):
         import tensorrt as trt
         self.cuda=c.CDLL('libcudart.so.12')
         self.call('cudaSetDevice',0)
-        self.stream=c.c_void_p()
         self.call('cudaStreamCreate',c.byref(self.stream))
         self.log=trt.Logger(trt.Logger.WARNING)
         self.runtime=trt.Runtime(self.log)
@@ -20,7 +28,6 @@ class PreviewDetector:
         assert json.loads(blob[4:n+4])['names']=={'0':'vessel'}
         self.engine=self.runtime.deserialize_cuda_engine(blob[n+4:])
         self.ctx=self.engine.create_execution_context()
-        self.ptrs=[]
         assert self.engine.num_io_tensors==2
         for i in range(2):
             name=self.engine.get_tensor_name(i)
@@ -40,6 +47,34 @@ class PreviewDetector:
                 assert shape==(1,5,8400)
                 self.dest=ptr
                 self.out=np.empty(shape,dtype=dtype)
+
+    def close(self):
+        """Release only this detector's allocations, on its inference thread."""
+        errors = []
+
+        def release(name, arg):
+            try:
+                self.call(name, arg)
+            except RuntimeError as error:
+                errors.append(str(error))
+
+        # Drain pending work before dropping TensorRT's bindings. During a
+        # failed load only a subset of the stream and buffers may exist.
+        if self.stream:
+            release('cudaStreamSynchronize', self.stream)
+        self.ctx = None
+        while self.ptrs:
+            release('cudaFree', self.ptrs.pop())
+        self.source = self.dest = self.out = None
+        if self.stream:
+            release('cudaStreamDestroy', self.stream)
+            self.stream = None
+        self.engine = None
+        self.runtime = None
+        self.log = None
+        if errors:
+            raise RuntimeError(', '.join(errors))
+
     def call(self,name,*args):
         code=getattr(self.cuda,name)(*args)
         if code:raise RuntimeError(f'{name} {code}')

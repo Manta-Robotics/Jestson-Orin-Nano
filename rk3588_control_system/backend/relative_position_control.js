@@ -68,6 +68,8 @@ export function selectRelativeControlTelemetry({ telemetry = {}, source = 'uwb',
   if (source === 'uwb') return { ...telemetry, relativeObservation: observation, positionSource: source };
   const valid = validRelativeObservation(observation, now, maxAgeMs);
   const p = observation?.position;
+  // Both follow controllers enter here after the same admission and freshness checks.
+  const boat = !stereo && valid && fusion?.targetBoat?.state==='measured' ? fusion.targetBoat : null;
   // A stereo loss must never inherit the distance, receiver identity, raw safety
   // samples, extrapolation or freshness of an unrelated live UWB beacon.
   const stereoFallback = source === 'uwb+vision' && valid && observation.source === 'stereo';
@@ -77,6 +79,8 @@ export function selectRelativeControlTelemetry({ telemetry = {}, source = 'uwb',
   const fusionSafety = stereoFallback ? fallbackSafetyRange(observation, telemetry.uwb, now, maxAgeMs)
     : valid && observation.source === 'uwb+vision' ? observation.safety_range : null;
   return { ...telemetry, relativeObservation: observation ?? null, positionSource: source,
+    ...(boat ? {targetBoat:{id:boat.id,position:boat.position,measuredAt:boat.measuredAt,
+        relativeVelocityMps:boat.relativeVelocityMps,courseDeg:boat.courseDeg}} : {}),
     guidanceSource: valid ? observation.source : 'unavailable',
     fusionReason: stereo ? (valid ? 'stereo_ready' : 'stereo_unavailable') : fusion?.reason,
     uwb: { ...legacy, online: valid, fresh: valid,

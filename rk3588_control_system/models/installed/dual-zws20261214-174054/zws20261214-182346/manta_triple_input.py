@@ -1,3 +1,4 @@
+from capture_clock import read_part, wall_stamp
 """仅在第三路预览在线时使用高速输入。原尺寸帧只驻留在内存中，按需从本地套接字读取。"""
 from pathlib import Path
 import http.client, os, socket, struct, threading, time
@@ -63,7 +64,7 @@ class Tap:
                 if not self.stopped:time.sleep(.02)
 
 class FullFront:
-    """已有左侧双目录像源不带曝光时间，使用板端收到完整 JPEG 的时间。仅供预览与数据采集。"""
+    """沿用驱动时间。丢失采集时间的帧不用于同步。"""
     def __init__(self,permitted):
         self.permitted=permitted
         self.frame=None
@@ -82,14 +83,11 @@ class FullFront:
                 r=conn.getresponse()
                 if r.status!=200:raise OSError('recording source offline')
                 while active() and self.permitted():
-                    line=r.readline(256)
-                    if not line:break
-                    if not line.lower().startswith(b'content-length:'):continue
-                    n=int(line.split()[1])
-                    if not 1000<n<5000000 or r.readline(16).strip():break
-                    jpg=r.read(n)
-                    stamp=time.time_ns()
-                    if len(jpg)!=n:break
+                    parsed=read_part(r)
+                    if parsed is None:break
+                    mono,jpg=parsed
+                    stamp=wall_stamp(mono)
+                    if stamp is None:continue
                     pair=cv2.imdecode(np.frombuffer(jpg,np.uint8),cv2.IMREAD_COLOR)
                     if pair is None or pair.shape!=(720,2560,3):continue
                     self.frame=(stamp,pair,b'')
