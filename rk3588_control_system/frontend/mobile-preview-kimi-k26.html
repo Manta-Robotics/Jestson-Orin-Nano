@@ -36,11 +36,6 @@ body[data-theme="light"] .quad,body[data-theme="light"] .control-toolbar,body[da
 body[data-theme="light"] .attitude-orb{background:#071019;border-color:rgba(55,151,188,.32)}
 body[data-theme="light"] .map-canvas{filter:brightness(1.34) saturate(.78)}
 body[data-theme="light"] select{color-scheme:light}
-.orientation-gate{position:fixed;inset:0;z-index:99999;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px}
-@media screen and (orientation:portrait) and (any-pointer:coarse) and (any-hover:none){.orientation-gate{display:flex}#appShell{display:none!important}}
-.orientation-gate svg{width:64px;height:64px;color:var(--ice);opacity:.6}
-.orientation-gate strong{font-size:20px;font-weight:600}
-.orientation-gate p{font-size:14px;color:var(--t2)}
 #appShell{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--bg)}
 .app-header{height:52px;min-height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 12px;background:rgba(10,14,20,.92);backdrop-filter:blur(24px);border-bottom:1px solid var(--border);z-index:100}
 .brand{display:flex;align-items:center;gap:8px;background:none;border:none;color:var(--t1);cursor:pointer;padding:6px 8px;border-radius:8px;transition:background var(--fast)}
@@ -514,12 +509,11 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 .stereo-depth-values{margin-top:3px}
 </style>
 <link rel="stylesheet" href="css/experiment-console.css?v=6">
-<link rel="stylesheet" href="css/uwb-vision.css?v=20261217-search">
-<link rel="stylesheet" href="css/responsive-k26.css?v=20261201-follow">
+<link rel="stylesheet" href="css/uwb-vision.css?v=follow-1217d">
+<link rel="stylesheet" href="css/responsive-k26.css?v=console-1217c">
 <link rel="stylesheet" href="css/console-refinements.css?v=20261130">
 <link rel="stylesheet" href="css/stereo-console.css?v=tracking-1215b">
-<link rel="stylesheet" href="css/tablet-console.css?v=20261209-ipad">
-<style>@media screen and (orientation:portrait) and (any-pointer:fine){.app-header,.control-toolbar{height:auto;flex-wrap:wrap;gap:6px}.landing-view{display:grid;grid-template-rows:minmax(150px,260px) auto;align-content:start;overflow-y:auto}.landing-panel{width:100%;max-width:none}.control-view{overflow-y:auto}#quadrantGrid{display:flex;flex:0 0 auto;flex-direction:column}}</style>
+<link rel="stylesheet" href="css/tablet-console.css?v=console-1217c">
 <style>
 .control-toolbar{gap:8px;justify-content:flex-start;flex-wrap:wrap}
 .control-identity,.control-toolbar .control-mode{margin-right:auto}
@@ -593,7 +587,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 @media(orientation:landscape) and (min-width:900px) and (min-height:580px){
  .quad-stereo{container-type:size}
 }
-@container (min-width:431px) and (max-height:256px){
+@container (min-width:431px) and (max-height:280px){
  .stereo-console{grid-template-columns:minmax(0,1fr) minmax(136px,25%);padding:5px 8px;gap:8px}
  #stereoPoints{grid-template-columns:minmax(0,1fr) minmax(192px,1.3fr);gap:8px}
  .point-map{min-height:100px}
@@ -603,12 +597,15 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
  .point-data td{font-size:14px}
  .point-guide{font-size:10px;line-height:1.25;margin-top:4px}
  .quad-stereo .stereo-attitude{min-height:0;padding-left:6px;gap:3px}
- .quad-stereo .stereo-attitude .attitude-orb{width:clamp(22px,100cqh - 190px,52px)}
  .quad-stereo .stereo-attitude .imu-readouts{row-gap:3px}
  .quad-stereo .stereo-attitude .imu-readout{line-height:1.15}
  .quad-stereo .stereo-attitude .uwb-values{grid-template-columns:1fr;gap:0;line-height:1.1}
  .quad-stereo .stereo-attitude .uwb-values strong{font-size:10px}
  .quad-stereo .stereo-attitude .uwb-dial{flex-basis:31px}
+ .quad-stereo .stereo-attitude .attitude-orb{width:clamp(28px,100cqh - 205px,52px)}
+ .quad-stereo .stereo-attitude{grid-auto-rows:max-content;align-content:safe center}
+ .quad-stereo .stereo-attitude .imu-readouts{grid-auto-rows:max-content}
+ .quad-stereo .stereo-attitude .uwb-values strong{line-height:1.25}
 }
 @container (min-width:431px) and (max-height:205px){
  .point-data th,.point-data td{padding:2px 1px}
@@ -621,10 +618,6 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 </style>
 </head>
 <body data-theme="dark" data-language="zh">
-<div class="orientation-gate">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h16v16H4z"/><path d="M12 8v8M8 12l4-4 4 4"/></svg>
-  <strong>请旋转设备</strong><p>Manta 仅提供横屏控制体验</p>
-</div>
 <div id="appShell" data-connection="idle" data-layout="standard">
 <header class="app-header">
   <button class="brand" id="brandBtn" type="button" data-nav="device" aria-label="返回设备主页">
@@ -647,7 +640,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
   <div class="status-bar">
     <div class="status-item"><div class="status-dot" id="connDot"></div><span>连接</span><strong id="connectionMetric">未连接</strong></div>
     <div class="status-item"><span>Pixhawk</span><strong id="pixhawkMetric">OFF</strong></div>
-    <div class="status-item"><span>云台</span><strong id="gimbalMetric">OFF</strong></div>
+    <div class="status-item"><span>云台控制</span><strong id="gimbalMetric">OFF</strong></div>
     <div class="status-item"><span>延迟</span><strong id="latencyMetric">-- ms</strong></div>
     <div class="status-item"><span>速度</span><strong id="speedMetric">0.0 m/s</strong></div>
     <div class="status-item"><span>飞控温度</span><strong id="temperatureMetric">-- °C</strong><div class="temp-bar" id="tempBar"><b></b></div></div>
@@ -695,6 +688,14 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
         <button class="disconnect-btn" id="shutdownBoardButton" type="button">关闭板子</button>
         <button class="disconnect-btn" id="disconnectButton" type="button">断开</button>
       </div>
+      <nav class="panel-jumps" aria-label="面板导航">
+        <button type="button" data-panel=".control-toolbar">顶部</button>
+        <button type="button" data-panel=".quad-video">画面</button>
+        <button type="button" data-panel=".quad-drive">操控</button>
+        <button type="button" data-panel="#relativePositionPanel">雷达</button>
+        <button type="button" data-panel=".quad-stereo">双目</button>
+        <button type="button" data-panel=".quad-logs">日志</button>
+      </nav>
       <div class="quadrant-grid" id="quadrantGrid">
         <div class="quad quad-imu quad-stereo" data-area="imu">
           <div class="quad-header">
@@ -776,6 +777,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
                 <span class="video-specs" id="liveVideoSpecs"></span>
                 <span id="recordTimer" class="record-timer" hidden><i></i>REC 00:00</span>
               </div>
+              <div class="video-retry-hint" data-i18n-dynamic></div>
               <div class="tracking-reticle" id="trackingReticle" hidden><span id="trackingLabel" data-i18n-dynamic>SWIMMER</span></div>
             </div>
             <div class="video-alert" id="videoAlert" role="button" tabindex="0" aria-label="影像信号中断，点击刷新" hidden>
@@ -885,7 +887,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
                 <div class="side-angle-status" id="sideFollowAngleStatus">等待有效角度</div>
                 </div>
               </div>
-              <div class="arm-control">
+              <div class="arm-control" id="propulsionControls">
                 <div class="arm-control-head"><span>推进状态</span><strong id="armStateLabel">已解除武装</strong></div>
                 <div class="arm-slider" id="armSlider" role="slider" tabindex="0" aria-label="滑动武装推进电机" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
                   <span class="arm-slider-fill"></span><span class="arm-slider-label" id="armSwitchText">滑动武装</span><span class="arm-slider-thumb">››</span>
@@ -1328,7 +1330,7 @@ var STATIC_EN={
 "间距 / 米":"Distance / m","目标角 / °":"Target / °","允许 ± / °":"Tolerance ± / °",
 "期望角":"Desired","当前角":"Measured","角度偏差":"Error","左侧":"Left side","右侧":"Right side","后方":"Rear",
 
-"请旋转设备":"Rotate your device","Manta 仅提供横屏控制体验":"Manta is designed for landscape control",
+"顶部":"Top","画面":"Video","操控":"Drive","雷达":"Radar","双目":"Stereo","日志":"Logs",
 "连接":"LINK","延迟":"LATENCY","速度":"SPEED","飞控温度":"FCU TEMP","未连接":"Offline",
 "工具":"Tools","演示":"Demo","已开启":"Enabled","第1位":"Digit 1","第2位":"Digit 2","第3位":"Digit 3","第4位":"Digit 4","第5位":"Digit 5","第6位":"Digit 6",
 "设备":"Device","地图":"Map","录像":"Media","附近设备":"Nearby device",
@@ -1338,7 +1340,7 @@ var STATIC_EN={
 "安全连接已就绪":"Secure connection ready","BLE 5.0 发现":"BLE 5.0 discovery","互联网连接保持在线":"Internet stays online",
 "连接 Manta":"Connect Manta","首次连接需要输入 Manta 显示的 6 位配对码":"First connection requires the 6-digit code shown by Manta",
 "手动驾驶":"Manual drive","自主跟随":"Autonomous follow","即将推出":"Coming soon","断开":"Disconnect",
-"飞控姿态":"Flight attitude","IMU 校准":"IMU calibration","横滚 ROLL":"ROLL","俯仰 PITCH":"PITCH","航向 YAW":"YAW","校准状态":"Calibration","良好":"Good","IMU 未连接":"IMU offline","等待 Pixhawk 遥测":"Waiting for Pixhawk telemetry","在线":"Online","离线":"Offline",
+"云台控制":"Gimbal control","飞控姿态":"Flight attitude","IMU 校准":"IMU calibration","横滚 ROLL":"ROLL","俯仰 PITCH":"PITCH","航向 YAW":"YAW","校准状态":"Calibration","良好":"Good","IMU 未连接":"IMU offline","等待 Pixhawk 遥测":"Waiting for Pixhawk telemetry","在线":"Online","离线":"Offline",
 "移动控制":"Drive control","前进":"FORWARD","后退":"REVERSE","左推进":"Left thrust","右推进":"Right thrust","紧急停止":"Emergency stop","滑动立即停止":"Slide to stop now",
 "推进状态":"Propulsion","已解除武装":"Disarmed","已武装":"Armed","滑动武装":"Slide to arm","解除武装":"DISARM",
 "滑动武装推进电机":"Slide to arm propulsion","推进已武装":"Propulsion armed","推进已解除武装，电机输出已归零":"Propulsion disarmed. Motor output is zero.","请先武装推进电机":"Arm propulsion first",
@@ -1667,6 +1669,13 @@ function renderDriveMode(){
   $("#manualFollowButton").setAttribute("aria-pressed",String(!automatic));
   $("#autoFollowButton").classList.toggle("active",automatic);
   $("#autoFollowButton").setAttribute("aria-pressed",String(automatic));
+  // Keep disarm reachable while the operator inspects fusion details.
+  // Reuse the live controls and their listeners; only move on a mode change.
+  var armControl=$("#propulsionControls");
+  if(armControl){
+    var parent=automatic?followControl.parentElement:methodControl.parentElement;
+    if(armControl.parentElement!==parent)parent.insertBefore(armControl,automatic?followControl:methodControl.nextSibling);
+  }
   joystick.hidden=automatic;
   followControl.hidden=!automatic;
   methodControl.hidden=!automatic;
@@ -1674,7 +1683,7 @@ function renderDriveMode(){
   $("#driveSectionTitle").textContent=automatic?localize("自主跟随","Autonomous follow"):localize("移动控制","Drive control");
   $("#driveModeLabel").textContent=automatic?localize("船体","Vessel"):localize("双桨推进","DUAL THRUST");
   if(!automatic)$("#driveOutput").textContent="X "+Number(state.vector.x||0).toFixed(2)+" · Y "+Number(state.vector.y||0).toFixed(2);
-  var joystickDisabled=Boolean(automatic||state.driveModeSwitching||!state.connected||!state.controlLink||!state.armed||state.calibrating||state.emergency||state.disarmPending);
+  var joystickDisabled=Boolean(!pageCanControl()||automatic||state.driveModeSwitching||!state.connected||!state.controlLink||!state.armed||state.calibrating||state.emergency||state.disarmPending);
   joystick.setAttribute("aria-disabled",String(joystickDisabled));
   joystick.setAttribute("aria-description",joystickAvailabilityHint());
 }
@@ -1691,6 +1700,7 @@ function setDriveMode(mode,viewOnly){
   if(window.resetMantaJoystick)window.resetMantaJoystick();
   if(activeTransport&&activeTransport.setDriveEnabled)activeTransport.setDriveEnabled(false,{sendNeutral:!viewOnly});
   state.driveMode=nextMode;state.driveModeSwitching=false;
+  $(".follow-workspace").scrollTop=0;
   function renderMode(){renderDriveMode();renderUwbFollow();renderArmControl();}
   async function enableManual(){
     if(generation!==driveModeGeneration||state.driveMode!=="manual")return;
@@ -2304,6 +2314,7 @@ function renderRelativePosition(){
     });
     trail.setAttribute("stroke",color||"none");trail.setAttribute("d",path);
   }
+  $("#relativeFusionMode").toggleAttribute("data-repeated",Boolean(vt));
   if(vt){
     var coast=vt==="predicting";
     point.style.opacity=coast?"0.7":"1";
@@ -2441,7 +2452,13 @@ function setGimbalVideoState(status,transport){
   };
   gimbalVideoStatus=status;gimbalVideoTransport=transport||"";
   if(chip)chip.className="live-badge is-"+status;
-  $(".video-feed").classList.toggle("video-interrupted",status==="warning");
+  var feed=$(".video-feed");
+  feed.classList.toggle("video-interrupted",status==="warning");
+  feed.classList.toggle("has-frame",status==="live");
+  if(status==="warning")feed.querySelector(".video-retry-hint").textContent=localize(
+    "未收到云台画面，正在重连。请检查云台供电和网线，或轻点画面刷新。",
+    "No gimbal video. Reconnecting. Check power and Ethernet, or tap to refresh.");
+  if(status!=="live")$("#liveVideoSpecs").textContent="";
   setVideoTransportBadge(labels[status]||labels.offline);
   if(button){var busy=status==="refreshing";button.disabled=busy;button.setAttribute("aria-busy",String(busy));}
   var alert=$("#videoAlert");
@@ -2500,7 +2517,7 @@ function startLiveGimbalStream(){
   var img=$("#liveGimbalFeed"),video=$("#liveGimbalWebrtc"),generation=++gimbalStreamGeneration;
   gimbalPreviewPath="webrtc";
   gimbalLastFrameCount=0;
-  setGimbalVideoState("loading");
+  setGimbalVideoState(gimbalWebrtcFallbackLogged?"warning":"loading");
   transport?.setExperimentPreview?.(true);
   img.hidden=true;img.removeAttribute("src");video.hidden=false;
   if(typeof MediaMTXWebRTCReader!=="function"||!location.hostname){startMjpegFallback("reader-unavailable");return;}
@@ -2533,6 +2550,7 @@ function startLiveGimbalStream(){
 
 
 function updateVideoSpecs(media){
+  if(media.hidden||!state.connected||(media.id==="gimbalVideo"&&state.transportMode==="live"))return;
   var height=Number(media.videoHeight||media.naturalHeight)||0;
   $("#liveVideoSpecs").textContent=height?height+"P":"";
 }
@@ -2805,7 +2823,7 @@ function installJoystick(){
     var rect=root.getBoundingClientRect(),thumb=stick.getBoundingClientRect();
     origin={x:rect.left+rect.width/2,y:rect.top+rect.height/2,
       radius:Math.max(1,(Math.min(rect.width,rect.height)-Math.max(thumb.width,thumb.height))/2)};
-    activePointer=e.pointerId;root.setPointerCapture(activePointer);root.classList.add("dragging");update(e.clientX,e.clientY);
+    root.setPointerCapture(e.pointerId);activePointer=e.pointerId;root.classList.add("dragging");update(e.clientX,e.clientY);
   },{passive:false});
   root.addEventListener("pointermove",function(e){
     if(e.pointerId!==activePointer)return;
@@ -2817,6 +2835,7 @@ function installJoystick(){
   root.addEventListener("lostpointercapture",finish);
   root.addEventListener("dragstart",function(e){e.preventDefault();});
   window.addEventListener("blur",reset);
+  window.addEventListener("pagehide",reset);
   window.addEventListener("resize",reset);
   document.addEventListener("visibilitychange",function(){if(document.hidden)reset();});
   window.resetMantaJoystick=reset;
@@ -2862,9 +2881,13 @@ function setMotorOutput(leftPwm,rightPwm){
   // Actual motor PWM is rendered only from Pixhawk SERVO_OUTPUT_RAW telemetry.
 }
 
-function setArmSliderProgress(slider,progress,animate){
+function armSliderTravel(slider){
+  return Math.max(0,slider.clientWidth-slider.querySelector(".arm-slider-thumb").offsetWidth-6);
+}
+
+function setArmSliderProgress(slider,progress,animate,travel){
   progress=clamp(progress,0,100);
-  var thumb=$(".arm-slider-thumb",slider),max=Math.max(0,slider.clientWidth-(thumb?thumb.offsetWidth:26)-6);
+  var max=progress>0?(travel??armSliderTravel(slider)):0;
   slider.classList.toggle("dragging",animate===false);
   slider.style.setProperty("--arm-x",Math.round(max*progress/100)+"px");
   slider.setAttribute("aria-valuenow",String(Math.round(progress)));
@@ -2875,7 +2898,7 @@ function renderArmControl(){
   var slider=$("#armSlider"),button=$("#disarmButton"),hint=$("#armControlHint");
   if(!slider||!button)return;
   slider.hidden=state.armed||state.driveMode==="auto";
-  slider.setAttribute("aria-disabled",String(!state.connected||!state.controlLink||state.calibrating||state.driveModeSwitching||armRequestPending||state.disarmPending));
+  slider.setAttribute("aria-disabled",String(!pageCanControl()||!state.connected||!state.controlLink||state.calibrating||state.driveModeSwitching||armRequestPending||state.disarmPending));
   if(!slider.classList.contains("dragging"))setArmSliderProgress(slider,0,true);
   button.hidden=!state.armed;
 
@@ -2915,8 +2938,8 @@ function armPropulsion(){
 }
 
 function installArmControl(){
-  var slider=$("#armSlider"),activePointer=null,startX=0,progress=0;
-  function enabled(){return slider.getAttribute("aria-disabled")!=="true"&&!state.armed}
+  var slider=$("#armSlider"),activePointer=null,startX=0,progress=0,travel=0;
+  function enabled(){return !slider.hidden&&slider.getAttribute("aria-disabled")!=="true"&&!state.armed&&state.driveMode==="manual"&&pageCanControl()}
   function finish(pointerId,commit){
     if(activePointer===null||pointerId!==activePointer)return;
     var pointer=activePointer;activePointer=null;
@@ -2927,20 +2950,53 @@ function installArmControl(){
   }
   slider.addEventListener("pointerdown",function(e){
     if(!enabled()||activePointer!==null||(e.pointerType==="mouse"&&e.button!==0))return;
-    activePointer=e.pointerId;startX=e.clientX;progress=0;slider.setPointerCapture(activePointer);slider.classList.add("dragging");setArmSliderProgress(slider,0,false);e.preventDefault();
+    // Measure once before the drag. Pointer moves only update the visual position.
+    travel=armSliderTravel(slider);
+    if(!travel)return;
+    slider.setPointerCapture(e.pointerId);
+    activePointer=e.pointerId;startX=e.clientX;progress=0;
+    setArmSliderProgress(slider,0,false);
+    if(e.cancelable)e.preventDefault();
   });
   slider.addEventListener("pointermove",function(e){
     if(e.pointerId!==activePointer)return;
-    var thumb=$(".arm-slider-thumb",slider),distance=Math.max(1,slider.clientWidth-(thumb?thumb.offsetWidth:26)-6);
-    progress=clamp((e.clientX-startX)/distance*100,0,100);setArmSliderProgress(slider,progress,false);
+    if(!enabled()){finish(activePointer,false);return;}
+    progress=clamp((e.clientX-startX)/travel*100,0,100);
+    setArmSliderProgress(slider,progress,false,travel);
   });
-  slider.addEventListener("pointerup",function(e){finish(e.pointerId,true)});
+  slider.addEventListener("pointerup",function(e){finish(e.pointerId,e.clientX-startX>=travel*0.92)});
   slider.addEventListener("pointercancel",function(e){finish(e.pointerId,false)});
   slider.addEventListener("lostpointercapture",function(e){finish(e.pointerId,false)});
-  window.addEventListener("blur",function(){finish(activePointer,false)});
+  function cancelSlide(){finish(activePointer,false)}
+  window.addEventListener("blur",cancelSlide);
+  window.addEventListener("resize",cancelSlide);
+  window.addEventListener("pagehide",cancelSlide);
   document.addEventListener("visibilitychange",function(){if(document.hidden)finish(activePointer,false)});
   slider.addEventListener("keydown",function(e){if(!enabled())return;if(e.key==="End"){e.preventDefault();setArmSliderProgress(slider,100,true);armPropulsion()}else if(e.key==="Home"){e.preventDefault();setArmSliderProgress(slider,0,true)}});
-  $("#disarmButton").addEventListener("click",function(){setEmergency(true)});
+  // A quick tap following a joystick drag can get pointerup but no synthetic click.
+  // Only accept a completed tap on the same button. Keep keyboard and mouse activation.
+  var disarm=$("#disarmButton"),tap=null,lastTouchUp=-Infinity;
+  function requestDisarm(){
+    if(!disarm.hidden&&state.armed&&!state.disarmPending)setEmergency(true);
+  }
+  disarm.addEventListener("pointerdown",function(e){
+    if(e.pointerType==="touch")tap={id:e.pointerId,x:e.clientX,y:e.clientY};
+  });
+  disarm.addEventListener("pointercancel",function(){tap=null;});
+  // Suppress the compatibility click after the disarm button has been replaced.
+  disarm.addEventListener("touchend",function(e){
+    if(e.cancelable&&performance.now()-lastTouchUp<650)e.preventDefault();
+  },{passive:false});
+  disarm.addEventListener("pointerup",function(e){
+    if(!tap||e.pointerId!==tap.id)return;
+    var start=tap;tap=null;lastTouchUp=performance.now();
+    if(Math.hypot(e.clientX-start.x,e.clientY-start.y)>10)return;
+    if(document.elementFromPoint(e.clientX,e.clientY)===disarm)requestDisarm();
+  });
+  disarm.addEventListener("click",function(e){
+    if(e.detail&&performance.now()-lastTouchUp<650)return;
+    requestDisarm();
+  });
 }
 
 function setEmergency(active){
@@ -3537,6 +3593,15 @@ function installEvents(){
   });
   $("#shutdownBoardButton").addEventListener("click",shutdownBoard);
   $("#disconnectButton").addEventListener("click",disconnect);
+  $(".panel-jumps").addEventListener("click",function(event){
+    var button=event.target.closest("button[data-panel]");
+    if(!button||$("#joystick").classList.contains("dragging")||$("#armSlider").classList.contains("dragging"))return;
+    var view=$("#deviceView"),panel=$(button.dataset.panel,view);
+    if(!panel)return;
+    if(panel.classList.contains("control-toolbar")){view.scrollTop=0;return;}
+    var offset=panel.getBoundingClientRect().top-view.getBoundingClientRect().top;
+    view.scrollTop+=offset-event.currentTarget.offsetHeight-6;
+  });
   $("#manualFollowButton").addEventListener("click",function(){setDriveMode("manual")});
   $("#autoFollowButton").addEventListener("click",function(){setDriveMode("auto")});
   $$("#pinInputs input").forEach(function(input,index,inputs){

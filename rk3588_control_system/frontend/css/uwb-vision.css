@@ -39,8 +39,13 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--t4) transparent;
 }
-.follow-workspace:has(#followFusionOptions[open]) > .drive-body {
+.follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body {
+  display: grid;
+  align-items: start;
+  align-content: start;
   flex: 0 0 auto;
   overflow: visible;
 }
@@ -87,7 +92,8 @@ body[data-theme="light"] .uv-task[data-phase="error"] { color: #9b4b13; }
 [data-theme="light"] #uwbVisionModule select { color-scheme: light; }
 #uwbVisionModule summary { padding: 5px 0; cursor: pointer; font-weight: 600; }
 #followFusionOptions > summary { color: var(--t2); }
-.uv-content { display: grid; gap: 8px; padding: 5px 0; }
+#followFusionOptions:not([open]) > .uv-content { display: none; }
+.uv-content { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 5px 0; }
 .uv-content p { margin: 0; }
 .uv-foot, .uv-note, .uv-legend, .uv-section-head { color: var(--t2); font-size: 11px; }
 .uv-section-head { justify-content: space-between; }
@@ -119,9 +125,264 @@ body[data-theme="light"] .uv-task[data-phase="error"] { color: #9b4b13; }
 .fusion-camera-active #gimbalBeaconCalibration { display: none !important; }
 @media (max-height: 600px) {
   #uwbVisionModule { padding: 3px 7px; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body { padding-block: 3px; }
   #uwbVisionModule summary { padding: 2px 0; }
 }
 @media (pointer: coarse) {
   #uwbVisionModule :is(select, .uv-btn, .uv-fields input), #uwbVisionModule summary { min-height: 44px; }
   #uwbVisionModule summary { align-content: center; }
+}
+
+/* Let the workspace scroll as one unit. Keep the actions in the header outside it. */
+.quad-drive > .quad-header { flex: none; }
+.follow-workspace > .drive-body { min-width: 0; }
+.follow-workspace .drive-side { min-width: 0; }
+#uwbVisionModule { overflow-wrap: anywhere; }
+#uwbVisionModule .uv-fields input { min-width: 0; width: 100%; }
+#followSelectors { min-width: 0; }
+#followSelectors :is(label,select) { flex-shrink: 0; }
+.drive-body #relativeFusionMode[data-repeated] { display: none; }
+.drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionValue {
+  font-family: system-ui,sans-serif; font-variant-numeric: tabular-nums; text-wrap: balance;
+}
+
+/* Autonomous mode keeps both actions outside the scrolling diagnostics.
+   The same propulsion controls return to the joystick in manual mode. */
+.quad-drive > .quad-header:has(#propulsionControls) {
+  display: flex; align-items: center; gap: 12px; padding: 4px 9px;
+}
+.quad-header > #propulsionControls {
+  flex: 0 1 auto; flex-direction: row; align-items: center;
+  width: auto; max-width: none; min-width: 0; margin: 0 0 0 auto; gap: 10px;
+}
+.quad-header > #propulsionControls .arm-control-head {
+  flex-direction: column; gap: 0; line-height: 1.4; white-space: nowrap;
+}
+.quad-header > #propulsionControls .arm-control-head :is(span,strong) { font-size: 11px; }
+.quad-header > #propulsionControls #disarmButton {
+  flex: none; width: clamp(86px, 8vw, 124px); font-size: 13px; height: 36px; min-height: 36px;
+}
+.quad-drive > .quad-header #propulsionControls + #driveFollowControl { margin-left: 0; }
+.quad-header #driveFollowSwitch { min-height: 36px; }
+@media (any-pointer: coarse) {
+  .quad-header > #propulsionControls #disarmButton, .quad-header #driveFollowSwitch { min-height: 48px; }
+}
+@media (max-width: 540px) {
+  .quad-drive > .quad-header:has(#propulsionControls) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.7fr);
+    gap: 2px 9px; padding: 5px 7px;
+  }
+  .quad-header > #propulsionControls { display: contents; }
+  .quad-header > #propulsionControls .arm-control-head { grid-area: 2 / 1; align-items: start; }
+  .quad-header > #propulsionControls .arm-control-head span { display: none; }
+  .quad-header > #propulsionControls #disarmButton { grid-area: 1 / 2 / 3; width: 82px; }
+  .quad-header > #propulsionControls + #driveFollowControl { grid-area: 1 / 3 / 3; min-width: 0; }
+  .quad-header #driveFollowSwitch { flex-direction: column; width: 100%; gap: 2px; padding: 3px; justify-content: center; }
+  .quad-header #driveFollowSwitch small { max-width: 100%; }
+  .quad-header #driveSectionTitle { font-size: 12px; }
+}
+
+/* Allow the plot to use the available height and keep the status cards
+   together as a single row below the two follow profiles. */
+@media (orientation: landscape) and (min-width: 900px) and (min-height: 580px) {
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) { flex: 1 1 0px; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .relative-position-plot { contain: size; }
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body {
+    flex: 1 1 0px; min-height: 0; grid-template-rows: minmax(0, 1fr); align-content: stretch; gap: 8px; padding: 5px 7px;
+  }
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden]) #followFusionOptions[open]) > .drive-body { flex: none; min-height: 230px; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionPanel { align-self: stretch; }
+  .quad-drive .drive-body > .drive-side:has(#trackingMethodControl:not([hidden])) {
+    display: grid; align-items: center; grid-template-columns: minmax(55px, .5fr) minmax(0,2.5fr);
+    align-self: stretch; align-content: space-evenly; gap: 5px; min-height: min-content;
+  }
+  .drive-side:has(> #trackingMethodControl:not([hidden])) > #trackingMethodControl { grid-column: 1 / -1; }
+  .drive-side:has(#trackingMethodControl:not([hidden])) > .drive-speed-readout {
+    grid-area: 2 / 1; gap: 4px; border: 0; padding: 0; flex-direction: column; align-items: center;
+  }
+  .drive-side:has(> #trackingMethodControl:not([hidden])) .drive-speed-readout strong { font-size: 13px; }
+  .quad-drive .drive-side:has(#trackingMethodControl:not([hidden])) > .motor-status-row {
+    grid-area: 2 / 2; gap: 5px;
+  }
+  .drive-side:has(#trackingMethodControl:not([hidden])) .motor-status-card {
+    display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+    padding: 2px 4px; gap: 3px;
+  }
+  .drive-side:has(#trackingMethodControl:not([hidden])) .motor-status-card header {
+    width: 100%; gap: 3px; line-height: 1.2;
+  }
+  .drive-side:has(#trackingMethodControl:not([hidden])) .motor-status-card :is(small,strong) { margin: 0; }
+  .drive-side:has(#trackingMethodControl:not([hidden])) .motor-status-card strong { font-size: 12px; }
+  #trackingMethodControl { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; }
+  #sideFollowOptions { grid-column: 1 / -1; }
+  #trackingMethodControl .tracking-method-btn { padding-block: 4px; }
+  #trackingMethodControl .tracking-method-btn small { display: none; }
+  #sideFollowOptions { gap: 3px; }
+  #trackingMethodControl .tracking-method-btn { text-align: center; }
+  #trackingMethodControl .tracking-method-head { color: var(--t2); }
+  #trackingMethodControl #sideFollowReference { color: var(--t2); font-size: 10px; }
+  #sideFollowOptions .follow-bearing-feedback { padding: 3px 5px; }
+  #sideFollowOptions .follow-bearing-feedback span { display: flex; flex-wrap: wrap; align-items: center; }
+  #sideFollowOptions .side-angle-status { line-height: 1.3; }
+}
+
+@media (orientation: landscape) and (min-width: 1367px) and (pointer: fine) {
+  #uwbVisionModule {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; padding: 3px 10px;
+  }
+  #uwbVisionModule > .uv-controls { flex: 1 0 calc(100% - 137px); }
+  #uwbVisionModule > p { margin: 0; font-size: 11px; order: 1; line-height: 1.3; }
+  #followFusionOptions { margin-left: auto; font-size: 11px; }
+  #followFusionOptions[open], .uv-message { flex: 1 0 100%; }
+  #uwbVisionModule summary { padding-block: 1px; }
+  #followFusionOptions[open] { order: 2; }
+  #followFusionOptions:not([open]) { padding-left: 6px; }
+  .drive-body .relative-range-select { height: 26px; font-size: 11px; }
+  .drive-body .relative-head-controls b { font-size: 9px; color: var(--t2); }
+
+  .drive-body .relative-radar-expand { grid-column: 3; grid-row: 1; width: 26px; height: 26px; font-size: 16px; }
+  .drive-body .tracking-method-control, .drive-body .drive-side { gap: 5px; }
+  .tracking-method-btn strong { font-size: 12px; }
+  .drive-body :is(.tracking-method-head,.side-angle-status,.follow-bearing-feedback span) { font-size: 10px; }
+  .drive-body .follow-bearing-feedback strong { font-size: 12px; }
+  .drive-body .arm-control { max-width: none; }
+  .drive-body .drive-speed-readout strong { font-size: 16px; }
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body {
+    grid-template-columns: minmax(0,.91fr) minmax(0,1.09fr);
+  }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionPanel {
+    display: grid; grid-template-columns: minmax(0,1.45fr) minmax(120px,1fr);
+    grid-template-rows: repeat(4,auto); min-height: 139px; align-items: center; column-gap: 5px;
+    padding: 4px 6px;
+  }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionPanel .relative-position-plot {
+    grid-column: 1; grid-row: 1 / -1; height: auto; align-self: stretch; min-height: 0; min-width: 0;
+  }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .relative-position-head { flex-wrap: wrap; gap: 2px; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .relative-head-controls { gap: 3px; order: 3; flex-basis: 100%; }
+  #sideFollowOptions { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 3px 7px; }
+  #sideFollowOptions .tracking-method-head { gap: 5px; }
+  #sideFollowOptions :is(.follow-bearing-feedback, .side-angle-status) { grid-column: 1 / -1; }
+  #trackingMethodControl { gap: 4px; }
+  #sideFollowOptions .side-follow-hint { font-size: 10px; }
+}
+@media (orientation: landscape) and (min-width: 1367px) and (pointer: fine) and (max-height: 760px) {
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body { padding-block: 3px; }
+  .quad-drive .drive-body > .drive-side:has(#trackingMethodControl:not([hidden])) { gap: 3px; }
+  #sideFollowOptions { gap: 2px 6px; }
+  #trackingMethodControl { gap: 3px; }
+}
+
+/* With live guidance, the diagnostic route and raw frame remain available
+   under "定位详情与融合配置". Do not displace the actual control source. */
+@media (max-height: 840px), (max-width: 1366px) {
+  #uwbVisionModule:has(#followFusionOptions:not([open])):has(.uv-guidance:not([hidden])) > .uv-route,
+  #uwbVisionModule:has(#followFusionOptions:not([open])) + .drive-body #consumedStereoFrame { display: none; }
+}
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1366px) and (min-height: 580px),
+       (orientation: landscape) and (pointer: coarse) and (min-width: 1367px) and (max-width: 1600px) and (min-height: 580px) {
+  .quad-drive .drive-body > .drive-side:has(#trackingMethodControl:not([hidden])) {
+    grid-template-columns: minmax(0,1fr); gap: 3px;
+  }
+  .quad-drive .drive-side:has(#trackingMethodControl:not([hidden])) > .drive-speed-readout {
+    grid-area: 2 / 1; flex-direction: row; align-items: baseline; justify-content: space-between;
+  }
+  .quad-drive .drive-side:has(#trackingMethodControl:not([hidden])) > .motor-status-row { grid-area: 3 / 1; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionPanel { min-height: 197px; gap: 1px; padding-block: 2px; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) #relativePositionPanel .relative-position-plot {
+    min-height: 100px;
+  }
+  #uwbVisionModule .uv-message { grid-column: 1 / -1; }
+  #trackingMethodControl .tracking-method-btn { padding-inline: 4px; }
+  #trackingMethodControl .tracking-method-btn strong { font-size: 11px; }
+  #trackingMethodControl { gap: 4px; }
+  #uwbVisionModule:has(#followFusionOptions:not([open])) {
+    display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 5px; padding: 3px 7px;
+    align-items: center;
+  }
+  #uwbVisionModule:has(#followFusionOptions:not([open])) > .uv-controls { display: contents; }
+  #uwbVisionModule #followFusionOptions:not([open]) { grid-area: 1 / 2; }
+  #uwbVisionModule #followFusionOptions summary { padding-block: 1px; font-size: 11px; }
+  #uwbVisionModule #followSelectors { flex-wrap: wrap; gap: 2px 5px; }
+  #uwbVisionModule #followSelectors select { padding-inline: 4px; }
+  #uwbVisionModule #followSelectors .uv-target-control { gap: 4px; }
+  #uwbVisionModule > p { font-size: 11px; margin: 0; }
+  #uwbVisionModule .uv-pill { grid-area: 2 / 2; }
+  #uwbVisionModule .uv-route { grid-area: 2 / 1; }
+  #uwbVisionModule .uv-guidance { grid-column: 1 / -1; }
+}
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1099px) {
+  .quad-header #driveModeLabel { display: none; }
+  .quad-header #driveFollowSwitch { inline-size: 144px; }
+  .quad-header > #propulsionControls { gap: 6px; }
+  #uwbVisionModule #followSelectors { font-size: 11px; }
+}
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1000px) and (min-height: 580px) {
+  /* WebKit's native selects need more room for the dropdown indicator. */
+  #uwbVisionModule #followFusionOptions:not([open]) { max-width: 86px; }
+  #uwbVisionModule #followFusionOptions summary { text-wrap: balance; }
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body { padding-block: 2px; }
+  .quad-drive .drive-body > .drive-side:has(#trackingMethodControl:not([hidden])) { gap: 2px; }
+}
+
+@media (max-width: 700px) {
+  #uwbVisionModule:has(#followFusionOptions:not([open])) {
+    display: grid; gap: 2px 6px; padding: 5px 7px; align-items: center;
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  #uwbVisionModule:has(#followFusionOptions:not([open])) > .uv-controls { display: contents; }
+  #uwbVisionModule #followSelectors { grid-column: 1 / -1; gap: 3px 6px; font-size: 11px; }
+  #uwbVisionModule #followSelectors select { padding-inline: 4px; }
+  #uwbVisionModule .uv-target-control { gap: 3px; }
+  #uwbVisionModule > p { margin: 0; font-size: 11px; grid-column: 1 / -1; }
+  #uwbVisionModule #followFusionOptions:not([open]) { grid-area: 2 / 2 / 4; }
+  #uwbVisionModule .uv-pill { margin: 0; grid-area: 2 / 1; }
+  #uwbVisionModule .uv-task { grid-area: 3 / 1; }
+  #uwbVisionModule summary { padding: 1px 0; font-size: 11px; }
+  #trackingMethodControl { display: grid; align-items: center; grid-template-columns: auto minmax(0,1fr); gap: 5px; }
+  #trackingMethodControl .tracking-method-btn { padding: 4px; text-align: center; }
+  #trackingMethodControl .tracking-method-btn small { display: none; }
+  #trackingMethodControl .tracking-method-btn strong { font-size: 12px; }
+  #sideFollowOptions { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr; gap: 3px 6px; }
+  #sideFollowOptions .tracking-method-head { gap: 4px; }
+  #sideFollowOptions :is(.follow-bearing-feedback,.side-angle-status) { grid-column: 1 / -1; }
+  #sideFollowOptions .follow-bearing-feedback span { display: flex; align-items: center; flex-wrap: wrap; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .drive-side { gap: 4px; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .drive-speed-readout { border: 0; padding: 0; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) .motor-status-card { padding-block: 3px; }
+}
+
+/* One header row on short landscape phones, with space for the target and
+   follow profiles immediately below the panel shortcuts. */
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 1000px) and (max-height: 579px) {
+  #appShell:has(#deviceView:not([hidden]) #driveFollowControl:not([hidden])) .app-header {
+    grid-template-columns: auto minmax(0,1fr) auto auto; gap: 4px;
+  }
+  #appShell:has(#deviceView:not([hidden]) #driveFollowControl:not([hidden])) .nav-tabs {
+    grid-area: 1 / 2;
+  }
+  #appShell:has(#deviceView:not([hidden]) #driveFollowControl:not([hidden])) .status-bar { grid-column: 3; }
+  #appShell:has(#deviceView:not([hidden]) #driveFollowControl:not([hidden])) .header-actions { grid-column: 4; }
+}
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 899px),
+       (orientation: landscape) and (min-width: 900px) and (max-width: 1000px) and (max-height: 579px),
+       (orientation: portrait) and (min-width: 701px) {
+  #uwbVisionModule:has(#followFusionOptions:not([open])) {
+    display: flex; align-items: center; flex-flow: row wrap; gap: 2px 8px; padding: 4px 8px;
+  }
+  #uwbVisionModule:has(#followFusionOptions:not([open])) > .uv-controls { display: flex; flex: 1 0 calc(100% - 135px); }
+  #uwbVisionModule > p { order: 1; margin: 0; font-size: 11px; }
+  #uwbVisionModule summary { padding-block: 0; font-size: 11px; }
+  #uwbVisionModule .uv-pill { margin-left: auto; }
+  #trackingMethodControl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px; align-items: center; }
+  #trackingMethodControl .tracking-method-btn { padding-block: 4px; text-align: center; }
+  #trackingMethodControl .tracking-method-btn small { display: none; }
+  #sideFollowOptions { grid-column: 1 / -1; gap: 3px; }
+}
+@media (orientation: landscape) and (min-width: 621px) and (max-width: 700px) {
+  .quad-drive .follow-workspace:has(#uwbVisionModule:not([hidden])) > .drive-body {
+    grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) > #relativePositionPanel { grid-area: 1 / 1; }
+  .quad-drive .drive-body > .drive-side:has(#trackingMethodControl:not([hidden])) { grid-area: 1 / 2; }
 }

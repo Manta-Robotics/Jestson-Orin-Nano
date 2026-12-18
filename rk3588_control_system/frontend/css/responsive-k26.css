@@ -46,8 +46,10 @@
   }
   /* Follow diagnostics scroll inside steering; expanding them must not stretch
      the adjacent camera and turn its letterboxing into a full-screen gap. */
-  #appShell:not([data-workspace="cinematography"]) #quadrantGrid:has(#uwbVisionModule:not([hidden])) {
-    grid-template-rows: clamp(520px, calc(100dvh - 154px), 720px) auto;
+  @media (max-height: 579px) {
+    #appShell:not([data-workspace="cinematography"]) #quadrantGrid:has(#uwbVisionModule:not([hidden])) {
+      grid-template-rows: 520px auto;
+    }
   }
   .quadrant-grid .quad-video { grid-column: 1; grid-row: 1; min-height: 520px; }
   .quad-drive { grid-column: 2; grid-row: 1; }
@@ -95,8 +97,8 @@
   .media-grid { flex: 0 0 auto; overflow: visible; }
 }
 
-/* iPhone landscape has one readable column instead of four clipped cells. */
-@media (orientation: landscape) and (max-width: 1000px) {
+/* Stack compact screens and portrait tablets. The device view owns page scrolling. */
+@media (max-width: 1000px), (orientation: portrait) {
   #appShell { height: 100dvh; bottom: auto; }
   .app-header {
     display: grid;
@@ -110,9 +112,9 @@
              max(10px, env(safe-area-inset-left));
   }
   .brand { grid-column: 1; grid-row: 1; min-height: 44px; }
-  .brand div { display: none; }
+  .brand div, .brand span { display: none; }
   .status-bar { grid-column: 2; grid-row: 1; justify-content: center; min-width: 0; }
-  .status-item:not(:first-child) { display: none; }
+  .status-item:not(:first-child), .status-item span { display: none; }
   .status-item strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .header-actions { grid-column: 3; grid-row: 1; }
   #layoutToggle { display: none; }
@@ -160,8 +162,11 @@
   .quad-video { order: 0; height: 310px; }
   #cinematographyPanel { order: 1; min-height: 320px; }
   .quad-drive { order: 2; }
+  .quad-drive .follow-workspace { flex: none; }
+  .quad-drive .drive-side { min-width: 0; }
+  .drive-body > #joystick { height: auto; aspect-ratio: 1; }
   .quad-imu { order: 3; }
-  .quad-logs { order: 4; min-height: 250px; }
+  .quad-logs { order: 4; height: clamp(260px, 45dvh, 500px); }
   .imu-body { flex: 0 0 auto; min-height: 220px; }
   .drive-body {
     flex: 0 0 auto;
@@ -229,12 +234,13 @@
   #toast { max-width: calc(100% - 24px); bottom: max(16px, env(safe-area-inset-bottom)); white-space: normal; }
 }
 
-@media (orientation: landscape) and (max-width: 700px) {
+@media (max-width: 700px) {
   .brand { padding-inline: 4px; }
   .nav-tab { padding-inline: 7px; font-size: 11px; }
   .nav-tab svg { display: none; }
-  .drive-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .drive-body > .drive-side { grid-column: 1 / -1; grid-row: 2; }
+  .drive-body { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); }
+  .drive-body > .drive-side { grid-column: 2; grid-row: 1; min-width: 0; }
+  .drive-body > .relative-position-panel { grid-column: 1 / -1; grid-row: 2; }
   .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel {
     grid-column: 1 / -1;
     grid-row: 1;
@@ -312,4 +318,97 @@
 
 @media (orientation: landscape) and (min-width: 621px) and (max-width: 700px) {
   [data-workspace="cinematography"] .cinema-plot { height: 153px; }
+}
+
+@media (orientation: portrait) {
+  .landing-view { display: grid; grid-template-rows: minmax(130px, 30dvh) auto; align-content: start; }
+  .landing-panel { width: min(100%, 520px); max-width: none; margin-inline: auto; }
+  .control-toolbar { padding: 6px 8px; }
+  .quad-video { height: clamp(238px, 45vw, 395px); }
+  .drive-body > #joystick { width: min(100%, 174px); }
+  .drive-body > .relative-position-panel { width: 100%; height: auto; min-height: 260px; }
+  .drive-body .relative-position-head {
+    height: auto; grid-template-columns: minmax(0,1fr) 44px; grid-template-rows: auto auto;
+  }
+  .drive-body .relative-position-head > span { font-size: 12px; line-height: 22px; }
+  .drive-body .relative-head-controls { height: 44px; gap: 6px; }
+  .drive-body .relative-range-select, .drive-body .relative-radar-expand { height: 44px; min-width: 44px; font-size: 14px; }
+  .drive-body .relative-radar-expand { grid-row: 1 / 3; grid-column: 2; align-self: center; }
+  .drive-body .relative-head-controls { grid-column: 1; }
+  .drive-body .relative-position-plot { flex: none; height: 158px; }
+  .drive-body > .relative-position-panel { display: flex; flex-direction: column; gap: 4px; }
+  .drive-body .relative-sample-row { display: flex; flex-wrap: wrap; line-height: 1.4; }
+  .drive-body :is(.relative-head-controls b, .relative-sample-row, .relative-position-foot strong, .uwb-quality-row, .relative-decision) {
+    font-size: 11px; line-height: 1.4; white-space: normal;
+  }
+  .quad-stereo .stereo-console { flex: none; }
+  .quad-stereo .stereo-attitude { min-height: auto; }
+  .control-view, .landing-view { min-height: 0; }
+}
+@media (max-width: 700px) {
+  .nav-tab svg { display: none; }
+  .nav-tabs .nav-tab { font-size: 12px; padding-inline: 5px; }
+  .control-identity, .control-mode { min-width: 0; }
+  .control-identity b, #controlSessionLabel { font-size: 11px; }
+  .control-toolbar .disconnect-btn { padding-inline: 8px; }
+  .quad-drive > .quad-header { padding: 6px 8px; gap: 4px; flex-wrap: wrap; }
+  #driveModeLabel { display: none; }
+  .drive-body { padding: 8px; gap: 8px; }
+  .drive-body .motor-status-row { grid-template-columns: minmax(0, 1fr); }
+  .quad-drive .drive-side { gap: 6px; }
+  .quad-drive .drive-body .drive-side:has(#trackingMethodControl:not([hidden])) { grid-row: 1; }
+  .quad-drive .drive-body:has(#trackingMethodControl:not([hidden])) > .relative-position-panel { grid-row: 2; }
+  .quad-drive .arm-control { margin: 0; max-width: none; }
+  .quad-drive .arm-slider-label { font-size: 10px; }
+  .quad-drive .drive-speed-readout strong { font-size: 16px; }
+  .quad-drive .motor-status-card { padding: 6px; }
+  .quad-drive .motor-status-card strong { margin-top: 3px; }
+  .quad-stereo .quad-header { padding-inline: 7px; }
+  .quad-stereo .quad-header-left { gap: 4px; }
+  .quad-stereo .quad-header-left b { font-size: 12px; }
+  .quad-stereo .point-toggle { font-size: 11px; gap: 4px; }
+  .quad-stereo .stereo-console { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
+  .quad-stereo .stereo-attitude {
+    border: 0; border-top: 1px solid var(--border); padding: 8px 0 0; min-height: auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center;
+  }
+  .stereo-attitude-title { grid-column: 1 / -1; }
+  .quad-stereo .stereo-attitude .attitude-orb { display: block; width: min(88px, 100%); }
+  .quad-stereo .stereo-attitude .uwb-dial { flex-basis: 31px; }
+  .quad-logs .quad-header-left small { display: none; }
+  .quad-logs > .quad-header { flex: none; }
+  .quad-logs .experiment-output { min-height: 0; }
+  .quad-video > .video-toolbar { padding: 4px 6px; }
+  .video-toolbar .gimbal-actions { flex-wrap: wrap; justify-content: center; }
+  .video-toolbar .gimbal-modes { justify-content: center; flex-wrap: wrap; }
+  .video-toolbar .gimbal-mode-btn { padding-inline: 5px; }
+  .quad-stereo .point-map { height: clamp(170px, 28vh, 235px); }
+}
+@media (max-width: 540px) {
+  .quad-video { height: auto; }
+  .quad-video > .video-feed { flex: none; border-radius: 0; }
+  .quad-video > .video-toolbar { position: static; gap: 4px; background: #111b25; }
+  .video-toolbar .gimbal-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.panel-jumps { display: none; }
+@media (max-width: 899px), (max-width: 1000px) and (max-height: 579px), (orientation: portrait) {
+  #appShell:not([data-workspace="cinematography"]) .panel-jumps {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    position: sticky; top: 0; z-index: 12;
+    flex: none; background: var(--bg3); border-block: 1px solid var(--border);
+  }
+  .panel-jumps button {
+    min-width: 0; min-height: 44px; padding: 0; border: 0;
+    font: 600 12px var(--ff); color: var(--ice); background: transparent;
+  }
+  .panel-jumps button:active { background: var(--ice-dim); }
+  .control-view, .quadrant-grid { gap: 6px; }
+  #relativeRadarDialog > .relative-position-panel { overflow-y: auto; }
+}
+@media (max-width: 540px) {
+  .control-toolbar { gap: 4px; padding-block: 4px; }
+  .control-view { padding-top: 6px; }
+  .quad-video > .video-feed { height: clamp(145px, 40vw, 210px); }
+  .quad-drive .drive-body > #joystick { width: min(100%, 146px); }
 }

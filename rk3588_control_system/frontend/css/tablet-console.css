@@ -49,14 +49,14 @@ body[data-theme="light"] .quad-video > .video-toolbar {
 
   #appShell:not([data-workspace="cinematography"]) #quadrantGrid {
     flex: 1 0 0;
-    min-height: 488px;
+    min-height: 603px;
     display: grid;
     gap: 8px;
-    grid-template: "video drive" minmax(310px, 1.65fr) "imu logs" minmax(170px, 1fr)
+    grid-template: "video drive" minmax(372px, 1.62fr) "imu logs" minmax(223px, 1fr)
                    / minmax(0, 1.14fr) minmax(0, 1fr);
   }
   #appShell:not([data-workspace="cinematography"]) #quadrantGrid.swapped {
-    grid-template: "drive video" minmax(310px, 1.65fr) "logs imu" minmax(170px, 1fr)
+    grid-template: "drive video" minmax(372px, 1.62fr) "logs imu" minmax(223px, 1fr)
                    / minmax(0, 1fr) minmax(0, 1.14fr);
   }
   #appShell:not([data-workspace="cinematography"]) #quadrantGrid > .quad {
@@ -98,6 +98,7 @@ body[data-theme="light"] .quad-video > .video-toolbar {
     white-space: nowrap;
   }
 
+  .quad-drive > .quad-header, .quad-logs > .quad-header { flex: none; padding-block: 4px; }
   .quad-drive .drive-body {
     container-type: normal;
     display: grid;
@@ -113,7 +114,7 @@ body[data-theme="light"] .quad-video > .video-toolbar {
   }
   .quad-drive .drive-body > #joystick {
     grid-area: 1 / 1;
-    width: min(100%, clamp(105px, 16.5dvh, 138px));
+    width: min(100%, clamp(144px, 20dvh, 182px));
     height: auto;
     aspect-ratio: 1;
     justify-self: center;
@@ -129,7 +130,10 @@ body[data-theme="light"] .quad-video > .video-toolbar {
   .drive-side .arm-control { order: -1; max-width: none; margin: 0; }
   .drive-side :is(.arm-slider, .disarm-button) { width: 100%; min-height: 44px; }
   .quad-drive .motor-status-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .quad-drive .motor-status-card { min-width: 0; padding: 5px; }
+  .quad-drive .motor-status-card { min-width: 0; padding: 4px; }
+  .quad-drive .motor-status-card strong { margin-top: 2px; }
+  .quad-drive .drive-speed-readout { padding-bottom: 3px; }
+  .quad-drive .drive-speed-readout strong { font-size: 16px; }
   .motor-status-card header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .quad-drive .drive-body > .relative-position-panel {
@@ -147,13 +151,13 @@ body[data-theme="light"] .quad-video > .video-toolbar {
     grid-template: "title title" auto "controls expand" 44px / minmax(0, 1fr) 44px;
   }
   .drive-body .relative-position-head > span { grid-area: title; }
-  .drive-body .relative-head-controls { grid-area: controls; }
-  .drive-body .relative-radar-expand { grid-area: expand; }
-  .drive-body .relative-position-plot { flex: none; width: 100%; height: clamp(103px, 17dvh, 152px); }
+  .drive-body .relative-head-controls { grid-area: controls; height: 44px; }
+  .drive-body .relative-radar-expand { grid-area: expand; width: 44px; height: 44px; }
+  .drive-body .relative-position-plot { flex: none; width: 100%; height: clamp(98px, 14dvh, 148px); }
   .drive-body .relative-sample-row { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; }
   .drive-body .relative-decision { white-space: normal; line-height: 1.35; }
 
-  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body { grid-template-rows: auto; }
+  .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body { grid-template-rows: auto; padding-block: 3px; }
   .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .relative-position-panel { grid-area: 1 / 1; }
   .follow-workspace:has(#uwbVisionModule:not([hidden])) .drive-body > .drive-side { grid-area: 1 / 2; }
 
@@ -163,4 +167,162 @@ body[data-theme="light"] .quad-video > .video-toolbar {
   .quad-stereo .stereo-attitude .attitude-orb { width: min(8dvh, 72px, 100%); }
   .quad-logs .experiment-output { flex: 1 1 0; min-height: 0; overflow: auto; }
   .quad-logs .log-footer { flex: none; }
+}
+
+/* Reserve native panning for the spaces outside the two drag surfaces. */
+#joystick, #armSlider {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#armSlider .arm-slider-fill { width: 100%; transform: translateX(calc(var(--arm-x) + 42px - 100%)); }
+#armSlider.dragging :is(.arm-slider-thumb,.arm-slider-fill), #joystick.dragging .joystick-stick { will-change: transform; }
+.motor-status-card header span { min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+@media (any-pointer: coarse) {
+  button { touch-action: manipulation; }
+  .app-header :is(button, .nav-tab), .video-toolbar button, .quad-header button,
+  .quad-drive .tracking-method-btn, .control-toolbar button, .relative-range-select { min-height: 44px; }
+  .header-actions button, .video-toolbar .gimbal-action-btn { min-width: 44px; }
+  .quad-drive > .quad-header .drive-follow-switch { min-height: 44px; }
+  .joystick-label { font-size: 11px; color: var(--t2); }
+  #armSlider, #disarmButton { min-height: 48px; }
+  #armSlider .arm-slider-thumb { height: 40px; width: 40px; }
+  #armSlider .arm-slider-fill { transform: translateX(calc(var(--arm-x) + 46px - 100%)); }
+  #armSlider .arm-slider-label { inset-inline: 47px 4px; }
+}
+.quad-stereo .stereo-attitude .uwb-dial { flex-basis: 31px; }
+.quad-stereo .stereo-attitude .uwb-values { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.quad-stereo .stereo-attitude .uwb-values strong { white-space: normal; overflow-wrap: anywhere; }
+.quad-stereo .stereo-attitude { align-content: safe center; }
+.video-retry-hint { display: none; }
+.video-feed:not(.has-frame) :is(#gimbalOverlay, #trackingReticle, #liveVideoSpecs) { visibility: hidden; }
+.video-interrupted .video-retry-hint {
+  display: block; position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%);
+  width: min(90%, 24em); color: #dbe6f0; text-align: center; font-size: 13px; line-height: 1.65;
+}
+@media (max-width: 1000px), (orientation: portrait) {
+  .video-interrupted .video-retry-hint { top: 35%; font-size: 12px; }
+}
+@media (max-width: 540px) {
+  .video-interrupted .video-retry-hint { top: 55%; }
+}
+@media (min-width: 1367px) and (orientation: landscape) and (pointer: fine) {
+  #deviceView { overflow-y: auto; }
+  #appShell:not([data-workspace="cinematography"]) #quadrantGrid { min-height: 480px; }
+  @media (max-height: 770px) {
+    #appShell:not([data-workspace="cinematography"]) #quadrantGrid {
+      grid-template-rows: minmax(206px, .89fr) minmax(266px, 1.11fr);
+    }
+  }
+  .quad-video .gimbal-modes { min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+  .quad-video .gimbal-actions { flex-shrink: 0; }
+  .control-view { padding: 8px 12px 10px; gap: 8px; }
+  .control-toolbar { padding-block: 4px; }
+  .quadrant-grid { gap: 8px; }
+  .quad-drive > .quad-header, .quad-logs > .quad-header { flex: none; padding-block: 5px; }
+  .quad-drive .drive-body { flex: 1 0 auto; gap: 10px; padding: 8px; }
+  .quad-drive .drive-side { min-width: 0; }
+
+}
+
+/* Fit the live position, joystick and motor feedback in the manual view.
+   The expanded plot retains the additional path and quality diagnostics. */
+.drive-body:has(> #joystick:not([hidden])) {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+}
+.drive-body #relativePositionPanel {
+  display: flex; flex-direction: column; gap: 3px; padding: 5px 7px;
+  min-width: 0; width: 100%; min-height: 0; height: auto;
+}
+.drive-body #relativePositionPanel > :not(.relative-position-plot) { flex-shrink: 0; }
+.drive-body #relativePositionPanel :is(.uwb-quality-row, .uwb-path-card) { display: none; }
+.drive-body #relativePositionPanel .relative-position-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+}
+.drive-body #relativePositionTitle { font-size: 11px; line-height: 1.3; flex-shrink: 0; }
+.drive-body #relativeRadarExpand { order: 2; flex-shrink: 0; }
+.drive-body .relative-head-controls { flex: 1; height: auto; }
+.drive-body #relativePositionPanel .relative-position-plot { flex: 1 1 0; min-height: 128px; height: auto; }
+.drive-body #relativePositionPanel .relative-sample-row { display: flex; flex-wrap: wrap; gap: 0 4px; }
+.drive-body #relativePositionPanel :is(.relative-sample-row, .relative-position-foot strong, .relative-decision) {
+  font-size: 11px; line-height: 1.25; white-space: normal;
+}
+.drive-body #relativePositionPanel .relative-decision { color: var(--t2); }
+.drive-body .relative-position-plot :is(.relative-grid text,.relative-axis-label) { font-size: 11px; }
+.drive-body .relative-grid circle, .drive-body .relative-grid line { stroke: rgba(126,200,227,.26); }
+.drive-body .relative-grid .major { stroke: rgba(126,200,227,.48); }
+.drive-body .relative-grid text, .drive-body .relative-axis-label { fill: var(--t2); }
+.drive-body .drive-side, .drive-body .motor-status-row, .motor-status-card { min-width: 0; }
+.drive-body .motor-status-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.drive-body .motor-status-card { padding: 5px 6px; }
+.drive-body .motor-status-card header { align-items: baseline; }
+.drive-body .motor-status-card header i { flex: 0 0 6px; }
+.drive-body .motor-status-card header span { white-space: normal; overflow: visible; }
+.drive-body .motor-status-card strong, .drive-body .motor-status-card small { margin-top: 3px; }
+.drive-body .motor-status-card small { white-space: normal; line-height: 1.2; }
+@media (min-width: 1367px) and (orientation: landscape) and (pointer: fine) {
+  .drive-body:has(> #joystick:not([hidden])) {
+    flex: 1 0 auto; align-content: stretch; padding: 6px 9px;
+    grid-template-columns: minmax(0,.83fr) minmax(0,1.34fr) minmax(0,1.05fr);
+  }
+  .drive-body > #joystick { width: min(100%, 205px, 26vh); height: auto; aspect-ratio: 1; justify-self: center; }
+  .drive-body:has(> #joystick:not([hidden])) #relativePositionPanel { grid-column: 2; align-self: stretch; }
+  .drive-body:has(> #joystick:not([hidden])) > .drive-side { grid-column: 3; }
+  .drive-body .drive-side { gap: 5px; }
+  .drive-body .drive-speed-readout { padding-bottom: 4px; }
+  .drive-body .arm-control { margin: 0; }
+  .drive-body #relativePositionPanel { padding-block: 4px; gap: 2px; }
+  .drive-body #relativePositionPanel .relative-position-plot { min-height: 118px; }
+  .drive-body .relative-head-controls b { font-size: 10px; }
+}
+@media (orientation: landscape) and (min-width: 900px) and (max-width: 1366px) and (min-height: 580px),
+       (orientation: landscape) and (pointer: coarse) and (min-width: 1367px) and (max-width: 1600px) and (min-height: 580px) {
+  .quad-drive .drive-body:has(> #joystick:not([hidden])) {
+    flex: 1 0 auto; align-content: stretch; gap: 5px 8px;
+    grid-template-columns: minmax(0,.48fr) minmax(0,.52fr) minmax(0,1.23fr);
+    grid-template-rows: 1fr auto auto;
+  }
+  .quad-drive .drive-body > #joystick { grid-area: 1 / 1 / 2 / 3; }
+  .drive-body:has(#joystick:not([hidden])) #relativePositionPanel { grid-area: 1 / 3 / 3 / 4; align-self: stretch; }
+  .drive-body:has(#joystick:not([hidden])) > .drive-side { display: contents; }
+  .drive-body .arm-control { grid-area: 2 / 1 / 3 / 3; }
+  .drive-body .drive-speed-readout {
+    grid-area: 3 / 1; padding: 0; border: 0; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .drive-body .motor-status-row { grid-area: 3 / 2 / 4 / 4; }
+  .drive-body #relativePositionPanel .relative-position-plot { min-height: 118px; }
+  .drive-body #relativePositionTitle { font-size: 10px; }
+  .drive-body #relativePositionPanel .relative-range-select { min-width: 52px; max-width: 58px; padding: 2px; }
+  .drive-body #relativePositionPanel .relative-head-controls { gap: 4px; }
+}
+@media (max-width: 700px) {
+  .drive-body:has(#joystick:not([hidden])) > .drive-side { display: contents; }
+  .drive-body .arm-control { grid-area: 1 / 2; }
+  .drive-body .drive-speed-readout { grid-area: 2 / 1 / 3 / 3; }
+  .drive-body .motor-status-row { grid-area: 3 / 1 / 4 / 3; }
+  .drive-body:has(#joystick:not([hidden])) #relativePositionPanel { grid-area: 4 / 1 / 5 / 3; }
+}
+@media (max-width: 1000px) and (max-height: 579px), (max-width: 899px), (orientation: portrait) {
+  .drive-body #relativePositionPanel .relative-position-plot { min-height: clamp(164px, 28vw, 245px); }
+  .drive-body #relativeRadarExpand { width: 44px; height: 44px; }
+}
+
+body[data-theme="dark"] #relativeRangeSelect { color-scheme: dark; background-color: #0b161f; color: #dbe8f0; }
+body[data-theme="light"] #relativeRangeSelect { color-scheme: light; background-color: #fff; color: #142c40; }
+@media (any-pointer: coarse) {
+  #relativeRadarDialog > .relative-position-panel {
+    grid-template-rows: 46px minmax(140px, 1fr) repeat(3, auto) auto auto;
+    overflow-y: auto;
+  }
+  #relativeRadarDialog .relative-position-head { display: flex; gap: 6px; }
+  #relativeRadarDialog .relative-head-controls { height: 44px; flex: 1; }
+  #relativeRadarDialog #relativeRangeSelect, #relativeRadarDialog #relativeRadarExpand {
+    height: 44px; min-width: 44px; font-size: 14px;
+  }
+  #relativeRadarDialog #relativeRadarExpand { order: 2; }
+  #relativeRadarDialog .uwb-path-legend { flex-wrap: wrap; gap: 4px 10px; }
 }
