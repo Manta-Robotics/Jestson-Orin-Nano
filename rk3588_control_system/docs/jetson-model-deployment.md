@@ -8,7 +8,7 @@
 
 需要模型负责人提供：每个 engine 的 HTTPS 下载地址、SHA-256、字节数、目标类别、输入尺寸、TensorRT/CUDA 版本和 GPU compute capability。仓库未提供现成 engine 下载地址；部署时使用负责人发布的 `release.json`。不要把 Windows / 其他 GPU 构建的 engine 当成 Jetson 通用文件。
 
-板端先准备与 JetPack 匹配的 CUDA、TensorRT 和 NVIDIA PyTorch，再安装本项目的 Python 依赖（Ultralytics 范围见 `requirements.txt`）。使用已有通过 CUDA 检查的 Python 环境；不要用桌面通用 PyTorch wheel 覆盖板端环境。部署者需记录所用 JetPack 与依赖版本。Node.js 要求见 `package.json`。本文命令均在 `rk3588_control_system` 目录执行。
+板端先准备与 JetPack 匹配的 CUDA、TensorRT 和 NVIDIA PyTorch，再安装本项目的 Python 依赖（Ultralytics 范围见 `requirements.txt`）。使用已有通过 CUDA 检查的 Python 环境；不要用桌面通用 PyTorch wheel 覆盖板端环境。部署者需记录所用 JetPack 与依赖版本。Node.js 要求见 `package.json`。本文命令均在 `jetson_control_system` 目录执行。
 
 ## 下载并接入已发布 engine
 

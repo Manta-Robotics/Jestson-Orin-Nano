@@ -1,23 +1,25 @@
-# MANTA 板端目录与迁移
+# Jetson Orin Nano 板端目录与新机部署
 
-当前 Jetson 使用部署账户的主目录。`~/MANTA-Jetson` 指向 `~/Pixhawk_RK3588`，仓库内 `jetson_control_system` 指向 `rk3588_control_system`。从两个入口修改的是同一份代码。部署新板时要核对服务中的工作目录、虚拟环境和本机配置，参见[快速检查](rk3588_control_system/QUICKSTART_CN.md)。
+## 从现役设备进入
 
-下方保留 LubanCat 迁移时的旧账户和地址，仅供历史追溯。
+```bash
+cd ~/MANTA-Jetson/jetson_control_system
+pwd -P
+bash SETUP_HELP.sh
+```
 
-<details>
-<summary>旧 RK3588 迁移记录</summary>
+`pwd -P` 显示服务实际使用的物理路径。以下两列指向同一份工作树。
 
-# Manta 新板迁移说明
+| 日常入口 | 现役设备上的物理位置 |
+| --- | --- |
+| `~/MANTA-Jetson` | `~/Pixhawk_RK3588` |
+| `~/MANTA-Jetson/jetson_control_system` | `~/Pixhawk_RK3588/rk3588_control_system` |
 
-当前开发和运行入口已经统一到 root 用户：
+目录名沿用原有服务配置，设备型号由 Linux 设备树确定。虚拟环境、systemd 服务和双目程序可能保存绝对路径。改动链接下的文件会直接改动运行目录。
 
-- SSH/VSCode Remote：`manta`
-- 板端工程目录：`/root/Pixhawk_RK3588`
-- 控制台入口：`http://192.168.137.222:3000`
-- 对外保留端口：`22`、`3000`
+## 准备另一台 Jetson
 
-旧的 `cat` 用户不再作为开发入口使用。`/home/cat/manta_backups` 里保留的是迁移前的工程快照，仅用于追溯；当前运行脚本、服务和 VSCode 配置都应以 `/root/Pixhawk_RK3588` 为准。
-
-如需清理旧用户，建议先确认 `/home/cat/manta_backups` 不再需要，再单独归档或删除。
-
-</details>
+1. 从[仓库首页](README.md)获取代码。首次检出时可将克隆目录命名为 `MANTA-Jetson`。若当前系统没有检出符号链接，直接进入克隆目录下的 `rk3588_control_system`。
+2. 对照 [Jetson 部署参考](https://github.com/Manta-Robotics/Jestson-Orin-Nano/blob/main/deploy/jetson/README.md) 核对运行账户、服务工作目录和启动文件。服务模板使用的是现役机路径，新机克隆位置可能不同。
+3. 从实际设备确认 Pixhawk USB 串口、UWB 接收器、A8 网口和相机标定。部署账户的 `~/.config/manta/jetson-web.json` 由 `MANTA_CONFIG_FILE` 指定。
+4. 按目标机环境准备模型和虚拟环境。连接实物前先执行[只读检查](rk3588_control_system/QUICKSTART_CN.md)。

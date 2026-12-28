@@ -1,10 +1,10 @@
 # MANTA | Jetson Orin Nano deployment reference
 
-The application source in `rk3588_control_system` follows the Jetson working tree captured on 2026-12-28. The deployed checkout was based on local commit `74dc44bf5e2dfc9815f1ebf2280802c63c04def8` and had additional tracked and untracked files. The integration retains the public branch history, both black speedboat model releases, and repository-only replay tools, tests and documentation. The board version takes precedence wherever runtime code differs.
+The application source exposed through `jetson_control_system` follows the Jetson working tree captured on 2026-12-28. The deployed checkout was based on local commit `74dc44bf5e2dfc9815f1ebf2280802c63c04def8` and had additional tracked and untracked files. The integration retains the public branch history, both black speedboat model releases, and repository-only replay tools, tests and documentation. The board version takes precedence wherever runtime code differs.
 
 ## Live layout
 
-Use `~/MANTA-Jetson/jetson_control_system` on the installed vessel. The home alias points to `~/Pixhawk_RK3588` and the Git symlink resolves to `rk3588_control_system`. Existing unit templates keep their original absolute paths. When provisioning another host, resolve both the checkout location and the application's physical directory before installing units.
+Use `~/MANTA-Jetson/jetson_control_system` on the installed vessel. The [directory guide](../../ROOT_MIGRATION_CN.md) maps both symbolic links to the directories used by systemd. Existing unit templates keep their original absolute paths. When provisioning another host, resolve both the checkout location and the application's physical directory before installing units.
 
 This Jetson uses a USB Pixhawk, USB UWB and a SIYI A8 over Ethernet. The profile is a partial snapshot of settings shared across hardware generations. The legacy Rockchip UART and MIPI overlay identifiers are inactive compatibility fields on this installation. Do not apply them to the Jetson boot configuration. The live services select a private profile using `MANTA_CONFIG_FILE`.
 

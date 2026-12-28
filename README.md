@@ -17,8 +17,8 @@ MANTA 是一艘自主跟拍游泳者的水面摄影船。Jetson 负责定位处�
 
 - **现场查看**　在同一网络打开 `http://<Jetson 地址>:3000/`。首次连接使用本机配对码，先核对控制权、飞控、UWB 和云台各自的状态。[配对与权限](rk3588_control_system/docs/CONTROL_ACCESS.md)
 - **板端维护**　进入 `~/MANTA-Jetson/jetson_control_system`，运行 `bash SETUP_HELP.sh` 查看主板和服务信息。[快速检查](rk3588_control_system/QUICKSTART_CN.md) · [运行维护](rk3588_control_system/docs/OPERATIONS.md)
-- **代码阅读**　[控制源码](rk3588_control_system/README.md) · [系统架构](rk3588_control_system/docs/ARCHITECTURE.md) · [USB UWB](rk3588_control_system/docs/JETSON_USB_UWB.md) · [侧向跟随](rk3588_control_system/docs/SIDE_FOLLOW.md) · [视觉融合](rk3588_control_system/docs/UWB_VISION_FUSION.md) · [实验日志](rk3588_control_system/docs/EXPERIMENT_LOGGING_ZH.md)
-- **另配设备**　[Jetson 部署参考](deploy/jetson/README.md) · [视觉模型](rk3588_control_system/docs/jetson-model-deployment.md) · [Stonefish SITL 仿真](https://github.com/Manta-Robotics/Stonefish_SITL)
+- **代码阅读**　[Jetson 软件手册](rk3588_control_system/README.md) · [PPO 自主运镜](rk3588_control_system/docs/ONBOARD_CINEMATOGRAPHY_ZH.md) · [系统架构](rk3588_control_system/docs/ARCHITECTURE.md) · [USB UWB](rk3588_control_system/docs/JETSON_USB_UWB.md) · [侧向跟随](rk3588_control_system/docs/SIDE_FOLLOW.md) · [视觉融合](rk3588_control_system/docs/UWB_VISION_FUSION.md) · [实验日志](rk3588_control_system/docs/EXPERIMENT_LOGGING_ZH.md)
+- **另配设备**　[Jetson 部署参考](https://github.com/Manta-Robotics/Jestson-Orin-Nano/blob/main/deploy/jetson/README.md) · [视觉模型](rk3588_control_system/docs/jetson-model-deployment.md) · [Stonefish SITL 仿真](https://github.com/Manta-Robotics/Stonefish_SITL)
 
 ## 获取源码
 
@@ -27,9 +27,9 @@ git clone https://github.com/Manta-Robotics/Jestson-Orin-Nano.git MANTA-Jetson
 cd MANTA-Jetson/jetson_control_system
 ```
 
-`jetson_control_system` 是相对符号链接。现役板端的服务、虚拟环境、部分安装器和 CI 沿用 `rk3588_control_system` 实体目录。未启用符号链接的系统可以直接进入实体目录。GitHub 地址沿用仓库注册时的拼写。
+`jetson_control_system` 是应用入口。GitHub 文件树和现役服务保留原有物理目录名。[目录对应关系和新板迁移](ROOT_MIGRATION_CN.md)说明了两个路径如何访问同一份代码。
 
-现役 Jetson 读取本机 `~/.config/manta/jetson-web.json`。仓库中的部署示例需要按设备配置。私有凭据、预编译引擎、录像和实测日志保留在板端。旧 LubanCat 的接线、系统镜像和引导脚本只适用于原硬件。
+现役 Jetson 读取本机 `~/.config/manta/jetson-web.json`。仓库中的部署示例需要按设备配置。私有凭据、预编译引擎、录像和实测日志保留在板端。部署时以 Jetson 的实际 USB 设备、网口和相机标定为准。
 
 ## License
 

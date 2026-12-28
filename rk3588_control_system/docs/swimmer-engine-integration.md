@@ -22,7 +22,7 @@
 
 ## 构建和激活
 
-所有命令在 `rk3588_control_system` 目录执行。路径中的 Python 必须是上面的泳者专用环境。
+所有命令在 `jetson_control_system` 目录执行。路径中的 Python 必须是上面的泳者专用环境。
 
 ```sh
 /path/to/swimmer/python scripts/export_visual_engine.py \

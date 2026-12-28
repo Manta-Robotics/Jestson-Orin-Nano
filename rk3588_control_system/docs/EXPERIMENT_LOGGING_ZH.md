@@ -34,7 +34,7 @@ Web 的实验记录按钮与 `bash scripts/experiment_logger/run.sh` 使用同�
 
 ## 本地验证
 
-从 `rk3588_control_system` 运行以下命令。编号短片用例需要 FFmpeg、FFprobe 及测试依赖。
+从 `jetson_control_system` 运行以下命令。编号短片用例需要 FFmpeg、FFprobe 及测试依赖。
 
 ```bash
 npm ci
