@@ -1,18 +1,20 @@
-// 已在运行的纯双目跟随短时丢点时，给现场检测留出有限的重新确认时间。
+// 已在运行的纯双目跟随短时丢点时，给现场检测留出最多 1 秒的重新确认时间。
 // COASTING 和 RECOVERING 只允许发中位命令，正常控制继续使用实测双目坐标。
-const MAX_GAP_MS = 400;
+const MAX_GAP_MS = 1000;
 const MAX_OBSERVATION_AGE_MS = 500;
 const RECOVERY_FRAMES = 2;
 
 export function measuredTarget(observation, now, target) {
   const p = observation?.position;
   const at = observation?.captured_at_ms;
+  const vesselRig = target === 'vessel' && observation?.sensor_id === 'stereo-rig';
   return observation?.source === 'stereo' && observation.target_type === target
     && observation.depth_valid !== false && observation.selection_reason !== 'ambiguous'
     && observation.status === 'detected' && typeof observation.frame_id === 'string' && observation.frame_id.length > 0
     && Number.isFinite(at) && at > 0 && at <= now && now - at <= MAX_OBSERVATION_AGE_MS
-    && p?.valid === true && p.frame === 'body_frd' && p.forward_m > 0
-    && [p.forward_m, p.right_m, p.down_m].every(Number.isFinite);
+    && p?.valid === true && p.frame === 'body_frd'
+    && [p.forward_m, p.right_m, p.down_m].every(Number.isFinite)
+    && (vesselRig ? Math.hypot(p.forward_m, p.right_m) > 0 : p.forward_m > 0);
 }
 
 export function sameTrack(previous, next) {

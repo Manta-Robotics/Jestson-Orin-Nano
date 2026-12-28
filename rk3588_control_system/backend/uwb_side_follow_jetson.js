@@ -1,3 +1,4 @@
+import { advanceSurge, surgeModel } from './uwb_surge_model.js';
 // Body-relative side references feed the same relative-IMU controller as rear
 // following. Real UWB bearings remain untouched for measurement/coverage checks.
 import { UwbFollowController, normalizeAngleDeg } from './uwb_follow.js';
@@ -73,6 +74,7 @@ export class UwbSideFollowController extends UwbFollowController {
     this.flankCandidate = null;
     this.capturingSide = false;
     this.estimatedOwnSurgeMps = 0;
+    this.surgeFeedback = null;
     this.ownVelocityEstimate = null;
     this.zoneMotion = null;
     this.sideMotion = new UwbSideMotion();
@@ -457,7 +459,9 @@ export class UwbSideFollowController extends UwbFollowController {
     const estimatedSteadySurge = calibratedPwm ? clamp(gain * motorPercent, 0, this.config.maxSpeedMps)
       : model.model_cruise_speed_mps * Math.pow(throttle, model.surge_map_exponent);
     const weight = 1 - Math.exp(-this.stepS / model.surge_time_constant_s);
-    this.estimatedOwnSurgeMps += weight * (estimatedSteadySurge - this.estimatedOwnSurgeMps);
+    this.estimatedOwnSurgeMps = this.surgeFeedback
+      ? advanceSurge(this.estimatedOwnSurgeMps, this.surgeFeedback.steadyMps, this.stepS)
+      : this.estimatedOwnSurgeMps + weight * (estimatedSteadySurge - this.estimatedOwnSurgeMps);
     const nominal = { x: this.estimatedOwnSurgeMps * Math.cos(yaw), y: this.estimatedOwnSurgeMps * Math.sin(yaw) };
     if (!acceleration) {
       this.ownVelocityEstimate = nominal;
@@ -533,6 +537,14 @@ export class UwbSideFollowController extends UwbFollowController {
     m.lead ??= { x:0, y:0 };
     m.lead.x+=mix*(sx/weight-m.lead.x);
     m.lead.y+=mix*(sy/weight-m.lead.y);
+    // A short speed fit also contains the follower's own acceleration.
+    // Use a slower estimate to match pace once startup is complete.
+    if (responsive) {
+      const speed = Math.hypot(m.lead.x, m.lead.y);
+      m.paceSince ??= centerAt;
+      m.paceMps ??= speed;
+      m.paceMps += (1 - Math.exp(-dt / .65)) * clamp(speed - m.paceMps, -.85, .85);
+    }
     m.at=centerAt;
   }
 
@@ -661,6 +673,9 @@ export class UwbSideFollowController extends UwbFollowController {
     const acceleration = useFormation && imu && finite(imu.updatedAt) && imu.updatedAt <= now && now - imu.updatedAt <= 180
       && finite(imu.northMps2) && finite(imu.eastMps2) && Math.hypot(imu.northMps2, imu.eastMps2) <= 2.5
       ? { x: imu.northMps2, y: imu.eastMps2 } : null;
+    const feedback = t.surgeFeedback;
+    this.surgeFeedback = useFormation && !this.precision && !t.uwb?.stereoFallback && feedback
+      && now >= feedback.at && now - feedback.at <= surgeModel.maxAgeMs ? feedback : null;
     this.updateOwnSurge(acceleration, yaw, useFormation ? t.sideMotorPercent : null);
     const u = t.uwb;
     const filteredUsb = useFormation && !this.precision && u.source === 'USB_SERIAL' && !u.stereoFallback;
@@ -864,6 +879,10 @@ export class UwbSideFollowController extends UwbFollowController {
       positionGain: this.options.position_gain, uncertaintyM,
       relativeBodyM: currentBody, relativeVelocityBodyMps,
       coursePosition, courseVelocity, courseErrorDeg, useZone: sectorMode,
+      fittedSurge: this.surgeFeedback ? this.estimatedOwnSurgeMps : null,
+      beamPaceMps: sectorMode && zoneLead && filteredUsb && u.controlSource === 'smoothed'
+        && finite(this.zoneMotion?.paceSince) && centerAt - this.zoneMotion.paceSince >= this.options.motion_window_ms
+        ? this.zoneMotion.paceMps : null,
       zoneSurgeMps: sectorMode ? this.zoneMotion?.u ?? this.estimatedOwnSurgeMps : null,
       zoneLead: sectorMode && zoneLead ? { x: zoneLead.x*cos + zoneLead.y*sin, y: -zoneLead.x*sin + zoneLead.y*cos } : null,
       ...(useFormation ? { pace, alongAcceleration, targetAlong, targetAcross, capturingSide: this.capturingSide,
@@ -890,6 +909,7 @@ export class UwbSideFollowController extends UwbFollowController {
       result.throttlePercent = Math.min(result.throttlePercent, c.prediction.max_throttle_percent ?? 15, 15);
     }
     const bearingErrorDeg = normalizeAngleDeg(bearingDeg - settings.desiredBearingDeg);
+    const angleWithinTolerance = Math.abs(bearingErrorDeg) <= settings.sideAngleToleranceDeg;
     const alongErrorM = coursePosition.x - (useZone ? targetAlong : nominalAlong);
     const crossErrorM = coursePosition.y - nominalAcross;
     const crossToleranceDeg = useZone ? SIDE_FOLLOW_DEFAULTS.angle_tolerance_deg : settings.sideAngleToleranceDeg;
@@ -897,7 +917,7 @@ export class UwbSideFollowController extends UwbFollowController {
     const alongLocked = useZone ? Math.abs(coursePosition.x) <= sectorAlongM : Math.abs(alongErrorM) <= positionToleranceM;
     return { ...base, ...result, ...settings, operatingBearingDeg, bearingErrorDeg,
       slewToNeutral: slewToNeutral && ['side_tracking', 'side_reacquiring'].includes(result.reason),
-      angleWithinTolerance: Math.abs(bearingErrorDeg) <= settings.sideAngleToleranceDeg,
+      angleWithinTolerance,
       ...(useFormation ? { sideFormation: { alongErrorM, crossErrorM, alongRelativeSpeedMps: courseVelocity.x,
         ...(useZone ? { freeAlongM, sectorAlongM, alongOffsetM: coursePosition.x } : {}),
         targetAlongAccelerationMps2: leadAcceleration ? alongAcceleration : null, capturingSide: this.capturingSide,
@@ -906,7 +926,7 @@ export class UwbSideFollowController extends UwbFollowController {
         targetPaceMps: pace?.leadMps ?? null, commandedPaceMps: result.calibratedPaceMps ?? null,
         locked: confirmed && !this.capturingSide && result.reason === 'side_tracking' && alongLocked
           && Math.abs(crossErrorM) <= positionToleranceM
-          && (!useZone || Math.abs(bearingErrorDeg) <= settings.sideAngleToleranceDeg) } } : {}),
+          && angleWithinTolerance } } : {}),
       trackingMethod: 'traditional', followMode: this.followMode,
       relativeVelocityNedMps: { ...relativeVelocity }, estimatedTargetCourseDeg: this.targetCourseDeg, targetVelocityNedMps: null };
   }

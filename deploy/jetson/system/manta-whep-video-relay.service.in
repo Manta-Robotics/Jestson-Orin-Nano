@@ -1,0 +1,17 @@
+[Unit]
+Description=MANTA WHEP relay for the gimbal video
+Wants=manta-mediamtx.service
+After=manta-mediamtx.service
+Before=manta-backend.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+ExecStart=/usr/bin/node @HOME@/Pixhawk_RK3588/rk3588_control_system/backend/whep-video-relay.mjs
+Restart=on-failure
+RestartSec=1s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

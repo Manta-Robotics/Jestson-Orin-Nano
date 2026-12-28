@@ -35,10 +35,12 @@ class MainProbe(StereoProbe):
             raise ValueError('invalid disparity search')
         self.left_matcher = self.matcher(0)
         self.right_matcher = self.matcher(1-self.num_disparities)
+        self._gpu_pipeline = None
+        self._gpu_disabled = False
 
 
 def vertical_shift(left, right):
-    """Check the borrowed rectification using distinctive, mutual matches."""
+    """Check the shared side rectification using distinctive, mutual matches."""
     orb = cv2.ORB_create(nfeatures=420, fastThreshold=12)
     a, da = orb.detectAndCompute(left, None)
     b, db = orb.detectAndCompute(right, None)
@@ -72,10 +74,15 @@ class RangeView:
 
     def prepare(self, pair):
         p = self.probe
-        # 03 borrows 01 optics only. An image-plane shift does not calibrate
-        # the baseline, focal length or pose. Do not apply 01's range offset.
-        left, right = (cv2.remap(cv2.cvtColor(eye, cv2.COLOR_BGR2GRAY), *maps, cv2.INTER_LINEAR)
-                       for eye, maps in zip(np.hsplit(pair, 2), (p.left_maps, p.right_maps)))
+        # 01 and 03 share stereo optics. Keep the image alignment check
+        # separate from mount pose and the 01-specific range correction.
+        pipeline = p._gpu()
+        rectified = pipeline.rectify_gray(pair) if pipeline is not None and pipeline.gpu is not None else None
+        if rectified is not None:
+            left, right = rectified
+        else:
+            left, right = (cv2.remap(cv2.cvtColor(eye, cv2.COLOR_BGR2GRAY), *maps, cv2.INTER_LINEAR)
+                           for eye, maps in zip(np.hsplit(pair, 2), (p.left_maps, p.right_maps)))
         dy = vertical_shift(left, right) if self.index == 2 else 0
         if dy is None:
             return None
@@ -103,8 +110,18 @@ class RangeView:
             return None, dy
         forward = np.zeros(left.shape, np.float32)
         reverse = np.zeros(left.shape, np.float32)
-        forward[crop] = p.left_matcher.compute(a, b)/16.
-        reverse[crop] = p.right_matcher.compute(b, a)/16.
+        pipeline = p._gpu()
+        if pipeline is not None and pipeline.matcher is not None:
+            try:
+                forward[crop], reverse[crop] = pipeline.matcher(a, b)
+            except (OSError, ValueError, RuntimeError, AttributeError) as exc:
+                p._gpu_disabled = True
+                print(f'VPI range disparity failed, CPU SGBM fallback: {exc}', flush=True)
+                forward[crop] = p.left_matcher.compute(a, b)/16.
+                reverse[crop] = p.right_matcher.compute(b, a)/16.
+        else:
+            forward[crop] = p.left_matcher.compute(a, b)/16.
+            reverse[crop] = p.right_matcher.compute(b, a)/16.
         return (forward, reverse), dy
 
     def measure(self, prepared, box, other):
@@ -182,8 +199,8 @@ class PreviewRanges:
         meta['range_test'] = 'uncalibrated'
         if k not in self.views:
             return
-        if k == 2:
-            meta['range_profile'] = 'borrowed_01'
+        if k in (0, 2):
+            meta['range_profile'] = 'shared_side'
         if not 0 <= time.time_ns()-stamp < 500_000_000:
             meta['range_test'] = 'expired'
             return
@@ -210,6 +227,32 @@ class PreviewRanges:
         future = self.pool.submit(self.views[k].measure, job[1].result(), raw_box if target else None, other)
         self.pending[k] = future, meta
 
+    def annotate_main(self, pair, stamp, meta, observation, main_range):
+        """Schedule the 02 target measurement on the shared depth pool.
+
+        02 used to run ``MainVesselRange.annotate`` on the display thread while
+        03 used a worker future.  Submitting 02 here gives both calibrated pairs
+        the same frame-scoped worker scheduling and lets their OpenCV matching
+        overlap.
+        """
+        meta['range_test'] = 'uncalibrated'
+        if not 0 <= time.time_ns()-stamp < 500_000_000:
+            meta['range_test'] = 'expired'
+            return
+        target = (meta.get('tracking_state') == 'observed'
+                  and meta.get('state') == 'detected'
+                  and meta.get('target') == 'vessel')
+        if not target or not observation or not observation.get('measured_box'):
+            meta['range_test'] = 'waiting'
+            return
+        old = self.pending.get(1)
+        if old and not old[0].done():
+            meta['range_test'] = 'waiting'
+            return
+        meta['range_test'] = 'target'
+        future = self.pool.submit(main_range.annotate, pair, stamp, meta, observation)
+        self.pending[1] = future, meta
+
     def finish(self, info):
         jobs = [(k, f, m) for k,(f,m) in self.pending.items() if m is info[k]]
         if not jobs:
@@ -222,6 +265,11 @@ class PreviewRanges:
             if f.exception():
                 meta['range_test'] = 'error'
                 print('Preview range unavailable', k+1, f.exception(), flush=True)
+                continue
+            if k == 1:
+                # MainVesselRange.annotate mutates the exact metadata object
+                # after its worker has validated the frame and target.
+                f.result()
                 continue
             measurement, dy = f.result()
             if k == 2:

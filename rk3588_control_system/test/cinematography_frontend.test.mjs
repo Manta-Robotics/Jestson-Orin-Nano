@@ -9,15 +9,15 @@ test('unavailable strategy and foreign schema leave every action disabled', () =
     { schema_version: 1, available: false, can_start: true, can_stop: true }]) {
     const state = normalizeCinematography(data);
     assert.equal(state.available, false);
-    assert.equal(state.mode, null);
+    assert.equal(Object.hasOwn(state,'mode'), false);
     assert.equal(canRequestCinematography(state, control, 'start'), false);
     assert.equal(canRequestCinematography(state, control, 'stop'), false);
   }
 });
 
-test('future strategy enables only the advertised action for the live owner', () => {
+test('obsolete mode lists never appear and controls remain gated by the live owner', () => {
   const state = normalizeCinematography({ schema_version: 1, available: true, state: 'idle', modes: ['follow', 'orbit', 'follow', null], can_start: true, can_stop: false });
-  assert.deepEqual(state.modes, ['follow', 'orbit']);
+  assert.equal(Object.hasOwn(state,'modes'), false);
   assert.equal(canRequestCinematography(state, control, 'start'), true);
   assert.equal(canRequestCinematography(state, control, 'stop'), false);
   for (const viewer of [{ ...control, canControl: false }, { ...control, connected: false }]) {

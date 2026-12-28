@@ -125,14 +125,10 @@ class CinemaPolicyTests(unittest.TestCase):
                 result = session.receive(self.message(i, (i - 1) * 200))
             if flush:
                 self.assertEqual(result["nextDecisionMs"], 500)
-                msg = dict(type="decide", frameId=3, timeMs=400, throughMs=500)
-                for wrong in (dict(throughMs=499), dict(frameId=1), dict(timeMs=200)):
-                    with self.assertRaisesRegex(ValueError, "deadline"):
-                        session.receive(dict(msg, **wrong))
-                second = session.receive(msg)["decision"]
+                self.assertIsNone(session.flush_due(499))
+                second = session.flush_due(500)["decision"]
                 self.assertEqual(session.last_ms, 400)
-                with self.assertRaisesRegex(ValueError, "deadline"):
-                    session.receive(msg)
+                self.assertIsNone(session.flush_due(501))
                 self.assertIsNone(session.receive(self.message(4, 600))["decision"])
             else:
                 second = session.receive(self.message(4, 600))["decision"]
@@ -140,3 +136,7 @@ class CinemaPolicyTests(unittest.TestCase):
             third = session.receive(self.message(6, 1000))["decision"]
             return first, second, third
         self.assertEqual(replay(True), replay(False))
+        late = FrameSession(CinemaActor())
+        late.receive(self.message(1, 0))
+        late.receive(self.message(2, 200))
+        self.assertIsNone(late.flush_due(801))

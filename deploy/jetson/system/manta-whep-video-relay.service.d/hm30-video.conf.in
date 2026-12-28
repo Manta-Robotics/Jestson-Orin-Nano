@@ -1,0 +1,2 @@
+[Service]
+Environment=MANTA_WHEP_MEDIA_PATH=gimbal_hm30

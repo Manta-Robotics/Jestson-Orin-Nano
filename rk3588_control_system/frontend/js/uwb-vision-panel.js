@@ -1,4 +1,4 @@
-import { stereoVesselStartMode, stereoTargetStartBlocker } from './stereo-follow-start.js?v=20261215-1';
+import { stereoVesselStartMode, stereoTargetStartBlocker } from './stereo-follow-start.js?v=20261221-3cam';
 import { FUSION_DEFAULTS, evaluateUwbVision, validateFusionConfig } from './uwb-vision-core.js';
 import { stereoTaskStatus } from './perception-task-status.js?v=20261202-stereo-face';
 
@@ -62,8 +62,9 @@ function mountFusionPanel(host) {
         receivedAt = started;
         clearTimeout(frameExpiry);
         if (selectedSource !== 'stereo' || !payload?.state?.result?.valid || isDemo()) return;
-        const remaining = 500 - payload.state.observation?.age_ms - (Date.now() - started);
+        const remaining = (payload.state.stereoRig?.ttlMs ?? (500 - payload.state.observation?.age_ms)) - (Date.now() - started);
         if (remaining > 0) frameExpiry = setTimeout(() => {
+            if (payload?.state?.stereoRig) refreshRadar();
             window.dispatchEvent(new Event('manta-follow-position-change'));
         }, Math.ceil(remaining) + 1);
     }
@@ -131,6 +132,14 @@ function mountFusionPanel(host) {
                 ageMs: valid ? Math.round(current.ageMs+elapsed) : null};
         }
         if (selectedSource === 'stereo' && !isDemo() && payload?.visionTarget === 'vessel') {
+            if (!available) return {source:selectedSource, result:null, last:null, status:'设备状态不可用'};
+            const rig = payload.state?.stereoRig;
+            if (rig) {
+                const elapsed = Date.now() - receivedAt;
+                const valid = available && elapsed >= 0 && elapsed < rig.ttlMs && payload.state.result?.valid;
+                return {source:selectedSource, result:valid ? payload.state.result : null, last:null,
+                    status:valid ? rig.label + ' · 实测' : '等待有效双目位置'};
+            }
             const reading = window.MantaStereoPosition?.read();
             return {
                 source: selectedSource, result: reading?.result ?? null, status: reading?.status,
@@ -254,7 +263,8 @@ function mountFusionPanel(host) {
         const actual = !demoMode && selected && available && bridge().followRequested()
             && follow?.followSource === selectedSource && guidance[follow.guidanceSource];
         find('guidance').hidden = !actual;
-        text('guidance', actual ? '当前船控 · ' + actual : '');
+        const camera = actual && follow.guidanceSource === 'stereo' && follow.consumedObservation?.camera_label;
+        text('guidance', actual ? '当前船控 · ' + (camera || actual) : '');
         text('mode', demoMode ? '演示数据 · 不连接硬件' : '设备实时数据');
         text('distance', format(result?.distanceM, ' m', 2)); text('bearing', format(result?.bearingDeg, '°'));
         text('x', format(result?.xM, ' m', 2)); text('y', format(result?.yM, ' m', 2));
@@ -271,6 +281,24 @@ function mountFusionPanel(host) {
         text('model', '模型：' + (payload.model || '等待接入'));
         text('clock', Number.isFinite(state.evaluatedAt) ? new Date(state.evaluatedAt).toLocaleTimeString('zh-CN') + (demoMode ? ' · 模拟' : ' · 设备更新') : '等待设备采样');
         text('route', stereo ? '船体定位：双目视觉 → 相对位置 → 跟随控制' : selectedSource === 'uwb+vision' ? '船体定位：UWB＋双目相对位置融合 · 云台独立控制' : '船体定位：UWB 距离与方位');
+        if (state.stereoRig && !idle && available) {
+            const rig = state.stereoRig;
+            const why = {need_pair:'等待两路一致位置',calibration_missing:'安装标定不可用',measured:'实测', waiting_task:'等待模型', no_position:'等待有效测距', too_close:'距离过近',
+                conflict:'多路位置不一致', confirming_handoff:'切换相机确认中', position_jump:'位置跳变',
+                track_changed:'等待原目标', no_frame:'暂无帧', stale:'帧过期', no_target:'未检出',
+                ambiguous:'目标不唯一', no_depth:'无深度', low_confidence:'低置信度', preview_only:'仅预览',
+                no_match:'未匹配', match_rejected:'匹配未通过', depth_range:'视差或距离无效',
+                outside:'范围外', untracked:'未锁定', box_rejected:'框不合格', source_mismatch:'来源不符',
+                replayed:'重复或乱序', pending:'待推理', expired:'超时', loading:'加载中'};
+            const label = rig.label ? rig.label + ' · 实测' : why[rig.reason] || '等待有效位置';
+            text('route', '纯双目跟随 · ' + label);
+            text('reason', rig.channels.map(d=>d.label.slice(0,2)+' '+(why[d.reason] || '待确认')).join('　') || label);
+            if (!searching) {
+                text('status', label);
+                text('task', rig.label ? '船体位置来自 ' + rig.label : label);
+                find('task').dataset.phase = rig.label ? 'ready' : 'waiting';
+            }
+        }
         if (state.tracker) {
             const label = vesselLabel(state.tracker);
             const boat=state.targetBoat;
@@ -382,7 +410,7 @@ function mountFusionPanel(host) {
             readError = '设备数据读取失败：' + error.message;
             render(); message(readError);
         } finally {
-            if (!disposed && generation === pollGeneration) { clearTimeout(timer); timer = setTimeout(poll, payload?.state?.tracker && !document.hidden ? 90 : selectedSource === 'stereo' && !host.hidden ? 150 : host.hidden || !details.open ? 900 : 250); }
+            if (!disposed && generation === pollGeneration) { clearTimeout(timer); timer = setTimeout(poll, (payload?.state?.tracker || payload?.state?.stereoRig) && !document.hidden ? 90 : selectedSource === 'stereo' && !host.hidden ? 150 : host.hidden || !details.open ? 900 : 250); }
         }
     }
     async function action(work) {

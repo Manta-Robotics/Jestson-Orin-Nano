@@ -1,6 +1,14 @@
 """单眼检测，置信度不足时仅在同一张图像上追加一次局部推理。"""
+import os
 import numpy as np
 import cv2
+
+def upright_eye(raw):
+    """Keep an upright view for tracking without rotating a full CPU frame."""
+    if (raw.shape == (720,1280,3) and raw.dtype == np.uint8
+            and os.getenv('MANTA_CUDA_PIXELS', '1') != '0'):
+        return raw[::-1, ::-1]
+    return cv2.rotate(raw,cv2.ROTATE_180)
 
 def detect_one(predict,image):
     # 输入为已转正的单眼 BGR 图像。predict 输出 640x640 等比例补边坐标。
@@ -8,10 +16,17 @@ def detect_one(predict,image):
     scale=min(640/w,640/h)
     width,height=round(w*scale),round(h*scale)
     xoff,yoff=(640-width)//2,(640-height)//2
-    resized=cv2.resize(image,(width,height))
-    rgb=cv2.cvtColor(resized,cv2.COLOR_BGR2RGB)
-    canvas=cv2.copyMakeBorder(rgb,yoff,640-height-yoff,xoff,640-width-xoff,cv2.BORDER_CONSTANT,value=(114,)*3)
-    y=predict(canvas)
+    if (h,w)==(720,1280):
+        fast = getattr(predict,'predict_eye',None)
+    else:
+        fast = getattr(predict,'predict_crop',None)
+    y = fast(image) if fast is not None else NotImplemented
+    # None is a valid no-detection result. Only retry unsupported inputs.
+    if y is NotImplemented:
+        resized=cv2.resize(image,(width,height))
+        rgb=cv2.cvtColor(resized,cv2.COLOR_BGR2RGB)
+        canvas=cv2.copyMakeBorder(rgb,yoff,640-height-yoff,xoff,640-width-xoff,cv2.BORDER_CONSTANT,value=(114,)*3)
+        y=predict(canvas)
     if y is None:return None
     x1,y1,x2,y2,c=y
     if not np.isfinite(y).all() or c<.001 or c>1:return None

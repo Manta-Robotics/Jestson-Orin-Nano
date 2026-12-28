@@ -15,6 +15,7 @@ import math
 import os
 import socket
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -130,6 +131,34 @@ def is_target_fcu_heartbeat(msg: Any, target_system: int, target_component: int)
         int(msg.get_srcSystem()) == int(target_system)
         and int(msg.get_srcComponent()) == int(target_component)
     )
+
+
+class _PropulsionWriter:
+    """Check one local serial frame without changing pymavlink's other messages.
+
+    pymavlink 2.4.50 mavserial.write can return -1 on disconnect. Generated
+    MAVLink.send ignores write counts. A complete write is still not an FCU ACK.
+    """
+    def __init__(self, transport):
+        self.transport = transport
+        self._local = threading.local()
+
+    def write(self, data):
+        count = self.transport.write(data)
+        if hasattr(self._local, 'complete'):
+            if count != len(data):
+                raise OSError(f'Incomplete propulsion frame: {count}/{len(data)} bytes')
+            self._local.complete = True
+        return count
+
+    def checked_send(self, sender, *args):
+        self._local.complete = False
+        try:
+            sender(*args)
+            if not self._local.complete:
+                raise OSError('No local serial write for propulsion frame')
+        finally:
+            del self._local.complete
 
 
 @dataclass
@@ -296,6 +325,7 @@ class MAVLinkBridge:
         self._pilot_param_requested_at = 0.0
         self._acro_parameters = {}
         self._acro_parameter_times = {}
+        self._observed_mixer = {}
         self._acro_requests = {}
         self._acro_requested_at = 0.0
         self.flight_data = FlightData()
@@ -373,6 +403,8 @@ class MAVLinkBridge:
         self._last_gps_fix_reported: Optional[bool] = None
         self._last_log_sent_at: Dict[str, float] = {}
         self._propulsion_lease = None
+        self._neutral_retry_at = None
+        self._neutral_fence = None
         self.command_timeout_s = 0.35
 
     def _param_name(self, raw_name: Any) -> str:
@@ -616,6 +648,7 @@ class MAVLinkBridge:
             self.pilot_steer_type = None
             self._pilot_param_requested_at = 0.0
             self._acro_parameters.clear()
+            self._observed_mixer.clear()
             self._acro_parameter_times.clear()
             self._acro_requests.clear()
             self._last_fcu_heartbeat_at = time.time()
@@ -872,27 +905,44 @@ class MAVLinkBridge:
                 'speedLimitMps': 2.0, 'fcuSpeedMaxMps': self._acro_parameters.get('SPEED_MAX'),
                 'fcuTurnRateDegS': self._acro_parameters.get('ACRO_TURN_RATE')}
 
+    def _send_propulsion_frame(self, sender, *args):
+        if not isinstance(self.master, mavutil.mavserial):
+            sender(*args)
+            return
+        # A MAVLink version change can replace the encoder. Bind only this
+        # connection's current encoder, never a module or class method.
+        encoder = self.master.mav
+        if encoder.file is self.master:
+            encoder.file = _PropulsionWriter(self.master)
+        if not isinstance(encoder.file, _PropulsionWriter) or encoder.file.transport is not self.master:
+            raise OSError('Unexpected serial writer for propulsion frame')
+        encoder.file.checked_send(sender, *args)
+
     def _send_rover_acro(self, forward_speed: float, yaw_rate_deg_s: float) -> bool:
         if self.master is None:
             return False
         status = self._acro_control_status()
         if (not status['ready'] or self.flight_data.flight_mode != 'ACRO'
                 or ((forward_speed != 0 or yaw_rate_deg_s != 0) and not status['velocityAvailable'])):
-            self._send_rover_drive(0.0, 0.0)
+            neutral = self._send_rover_drive(0.0, 0.0)
             self._send_node_log('WARNING', 'ACRO control held neutral: '+str(status['reason'] or 'acro_mode_or_velocity_unavailable'),
                                 key='acro-not-ready', min_interval=2.0)
-            return False
+            return forward_speed == 0 and yaw_rate_deg_s == 0 and neutral
         try:
             steering, throttle = acro_axes(forward_speed, yaw_rate_deg_s, self._acro_parameters)
-            self.master.mav.manual_control_send(self.target_system, 32767, steering, throttle, 32767, 0)
+            self._send_propulsion_frame(self.master.mav.manual_control_send,
+                                        self.target_system, 32767, steering, throttle, 32767, 0)
             return True
         except Exception as exc:
             self._send_rover_drive(0.0, 0.0)
             self._send_node_log('ERROR', 'Invalid ACRO control: '+str(exc), key='acro-invalid', min_interval=2.0)
             return False
 
-    def _send_rover_drive(self, throttle: float, steering: float, motor_target_semantics: bool = False) -> bool:
+    def _send_rover_drive(self, throttle: float, steering: float, motor_target_semantics: bool = False,
+                          cinema: bool = False, audit=None) -> bool:
         if self.master is None:
+            if audit is not None:
+                audit["gate"] = "no_link"
             return False
 
         steering_axis, throttle_axis = rover_manual_control_axes(
@@ -903,15 +953,30 @@ class MAVLinkBridge:
             self.rover_steering_min,
             self.rover_steering_max,
         )
+        if cinema:
+            # A mathematically equal pair can quantize one count apart.
+            # Never let rounding add reverse on the inside motor.
+            if throttle_axis < 0 or abs(steering_axis) > throttle_axis + 1:
+                steering_axis = throttle_axis = 0
+                if audit is not None:
+                    audit["gate"] = "axis_reverse_guard"
+            elif abs(steering_axis) > throttle_axis:
+                steering_axis = throttle_axis if steering_axis > 0 else -throttle_axis
+                if audit is not None:
+                    audit["gate"] = "round_inward"
         if motor_target_semantics:
             try:
                 steering_axis, throttle_axis = motor_target_axes(steering_axis, throttle_axis, self.pilot_steer_type)
             except ValueError:
                 steering_axis = throttle_axis = 0
+                if audit is not None:
+                    audit["gate"] = "pilot_type_unavailable"
                 self._send_node_log('ERROR', 'Manual propulsion held neutral: waiting for valid PILOT_STEER_TYPE',
                                     key='pilot-steer-type-missing', min_interval=2.0)
+        if audit is not None:
+            audit.update(y=steering_axis, z=throttle_axis, pilot_type=getattr(self, 'pilot_steer_type', None))
         try:
-            self.master.mav.manual_control_send(
+            self._send_propulsion_frame(self.master.mav.manual_control_send,
                 self.target_system,
                 32767,
                 steering_axis,
@@ -939,7 +1004,7 @@ class MAVLinkBridge:
         vx = max(-5.0, min(5.0, float(vx)))
         vy = max(-5.0, min(5.0, float(vy)))
         try:
-            self.master.mav.set_position_target_local_ned_send(
+            self._send_propulsion_frame(self.master.mav.set_position_target_local_ned_send,
                 int(time.monotonic() * 1000) & 0xffffffff,
                 self.target_system,
                 self.target_component,
@@ -970,7 +1035,7 @@ class MAVLinkBridge:
         forward_speed = max(-5.0, min(5.0, float(forward_speed)))
         yaw_rate = max(-math.radians(120.0), min(math.radians(120.0), float(yaw_rate)))
         try:
-            self.master.mav.set_position_target_local_ned_send(
+            self._send_propulsion_frame(self.master.mav.set_position_target_local_ned_send,
                 int(time.monotonic() * 1000) & 0xffffffff,
                 self.target_system,
                 self.target_component,
@@ -1377,24 +1442,54 @@ class MAVLinkBridge:
         if channel_has_feedback(self.rover_right_output_channel):
             self.flight_data.motor_right_esc_updated_at = now_ms
 
-    def _remember_propulsion(self, kind, first, second, sent):
+    def _mark_neutral(self):
+        # Node and bridge share a host clock. Bound the fence's lifetime by the
+        # existing monotonic timeout in case the wall clock is subsequently reset.
+        self._neutral_fence = (time.time() * 1000, time.monotonic())
+
+    def _remember_propulsion(self, kind, first, second, sent, issued_at=None):
+        prior = getattr(self, '_propulsion_lease', None)
+        if first != 0 or second != 0:
+            if sent:
+                self._propulsion_lease = (kind, time.monotonic() if issued_at is None else issued_at)
+            return
+        # A MANUAL_CONTROL zero cannot clear a pending GUIDED velocity.
+        self._mark_neutral()
+        if prior and (prior[0] in ('drive', 'acro')) != (kind in ('drive', 'acro')):
+            return
         if sent:
-            self._propulsion_lease = (kind, time.monotonic()) if first != 0 or second != 0 else None
+            self._propulsion_lease = None
+            self._neutral_retry_at = None
+        else:
+            self._propulsion_lease = prior or (kind, time.monotonic())
+            self._neutral_retry_at = 0.0
 
     def _expire_propulsion_lease(self, force=False, now=None):
         lease = getattr(self, '_propulsion_lease', None)
         if lease is None:
             return False
         now = time.monotonic() if now is None else now
-        if not force and now - lease[1] <= getattr(self, 'command_timeout_s', .35):
+        retry_at = getattr(self, '_neutral_retry_at', None)
+        due = lease[1] + getattr(self, 'command_timeout_s', .35) if retry_at is None else retry_at
+        if not force and now < due:
             return False
-        # Stop using the active protocol: MANUAL_CONTROL alone cannot clear a
-        # velocity target retained by GUIDED mode. Clear before calling a sender.
+        method = {'drive': '_send_rover_drive', 'acro': '_send_rover_acro',
+                  'ned': '_send_rover_velocity_ned', 'body': '_send_rover_body_velocity'}[lease[0]]
+        try:
+            sent = getattr(self, method)(0.0, 0.0)
+        except Exception as exc:
+            logger.error('Neutral send raised: %s', exc)
+            sent = False
+        if not sent:
+            # Only retry zero, first on the next poll, then at telemetry cadence.
+            self._neutral_retry_at = now + (0 if retry_at is None else getattr(self, 'telemetry_interval', 0))
+            if retry_at is None:
+                logger.error('Local %s neutral write failed, retry pending', lease[0])
+            return False
         self._propulsion_lease = None
-        sender = {'drive': self._send_rover_drive, 'acro': self._send_rover_acro,
-                  'ned': self._send_rover_velocity_ned, 'body': self._send_rover_body_velocity}[lease[0]]
-        sender(0.0, 0.0)
-        logger.warning('Propulsion command lease expired; neutral command sent')
+        self._neutral_retry_at = None
+        self._mark_neutral()
+        logger.warning('Local %s neutral write completed, FCU output unconfirmed', lease[0])
         return True
 
     def _handle_command_packet(self, raw_data: bytes) -> None:
@@ -1416,24 +1511,55 @@ class MAVLinkBridge:
             'ROVER_BODY_VELOCITY': ('forwardSpeedMps', 'yawRateRadS'),
         }
         fields = motion_fields.get(command, ())
+        trace_id = packet.get('motorSampleId')
+        audit = None
+        if command == 'ROVER_DRIVE' and isinstance(trace_id, str) and len(trace_id) == 36:
+            audit = dict(sample_id=trace_id, received_ns=str(time.monotonic_ns()), gate="unchanged")
+
+        def report(outcome):
+            # Nonblocking local telemetry only. No flight-controller ACK is implied.
+            if audit is None:
+                return
+            try:
+                self._send_node_packet('cinema_drive_result', dict(audit, outcome=outcome,
+                                       completed_ns=str(time.monotonic_ns())))
+            except Exception:
+                pass
+
         if any(isinstance(params[key], bool) or not isinstance(params[key], (int, float))
                or not math.isfinite(params[key]) for key in fields if key in params):
+            report('invalid_numeric')
             logger.warning('Ignored invalid numeric propulsion command')
+            return
+        issued_at = time.monotonic() if fields else None
+        nonneutral = any(params.get(key, 0) != 0 for key in fields)
+        if command == 'ROVER_DRIVE' and 'throttle' not in params and 'steering' not in params:
+            nonneutral = any(params.get(key, 1500) != 1500 for key in ('throttlePwm', 'steeringPwm'))
+        if nonneutral and getattr(self, '_neutral_retry_at', None) is not None:
+            report('neutral_retry')
             return
         if fields and 'timestamp' in packet:
             stamp = packet['timestamp']
             if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
+                report('invalid_timestamp')
                 return
             age = time.time() - stamp / 1000.0
-            nonneutral = any(params.get(key, 0) != 0 for key in fields)
-            if nonneutral and (age < -.1 or age > getattr(self, 'command_timeout_s', .35)):
+            if audit is not None:
+                audit['packet_age_ms'] = round(age * 1000, 2)
+            timeout = getattr(self, 'command_timeout_s', .35)
+            fence = getattr(self, '_neutral_fence', None)
+            before_stop = fence is not None and issued_at - fence[1] <= timeout and stamp <= fence[0]
+            if nonneutral and (age < -.1 or age >= timeout or before_stop):
+                report('before_neutral' if before_stop else 'future_timestamp' if age < -.1 else 'expired')
                 logger.warning('Ignored expired propulsion command')
                 return
+            # A delayed packet only has the remainder of the original lease.
+            issued_at -= max(0.0, age)
 
         if command == 'ROVER_ACRO':
             try:
                 first, second = float(params.get('forwardSpeedMps', 0)), float(params.get('yawRateDegS', 0))
-                self._remember_propulsion('acro', first, second, self._send_rover_acro(first, second))
+                self._remember_propulsion('acro', first, second, self._send_rover_acro(first, second), issued_at)
             except (ValueError, TypeError):
                 self._send_rover_drive(0.0, 0.0)
             return
@@ -1456,18 +1582,32 @@ class MAVLinkBridge:
                 steering = self.rover_steering_min + (steering_pwm - 1000) * (
                     self.rover_steering_max - self.rover_steering_min
                 ) / 1000.0
-            self._remember_propulsion('drive', throttle, steering,
-                                     self._send_rover_drive(throttle, steering, params.get('motorTargetSemantics') is True))
+            mapped = params.get('motorTargetSemantics') is True
+            if params.get('reason') == 'cinematography':
+                # Keep reverse and deliberate pivots out before quantization.
+                if (not mapped or self.rover_throttle_min != -self.rover_throttle_max
+                        or self.rover_steering_min != -self.rover_steering_max or throttle < 0
+                        or abs(steering) / self.rover_steering_max > throttle / self.rover_throttle_max):
+                    throttle = steering = 0.0
+                    if audit is not None:
+                        audit["gate"] = "cinema_reverse_guard"
+                sent = self._send_rover_drive(throttle, steering, True, cinema=True, audit=audit)
+            elif audit is not None:
+                sent = self._send_rover_drive(throttle, steering, mapped, audit=audit)
+            else:
+                sent = self._send_rover_drive(throttle, steering, mapped)
+            self._remember_propulsion('drive', throttle, steering, sent, issued_at)
+            report('local_write_ok' if sent else 'local_write_failed')
             return
 
         if command == 'ROVER_VELOCITY_NED':
             first, second = float(params.get('vx', 0.0)), float(params.get('vy', 0.0))
-            self._remember_propulsion('ned', first, second, self._send_rover_velocity_ned(first, second))
+            self._remember_propulsion('ned', first, second, self._send_rover_velocity_ned(first, second), issued_at)
             return
 
         if command == 'ROVER_BODY_VELOCITY':
             first, second = float(params.get('forwardSpeedMps', 0.0)), float(params.get('yawRateRadS', 0.0))
-            self._remember_propulsion('body', first, second, self._send_rover_body_velocity(first, second))
+            self._remember_propulsion('body', first, second, self._send_rover_body_velocity(first, second), issued_at)
             return
 
         if command == 'SET_MODE':
@@ -1481,6 +1621,7 @@ class MAVLinkBridge:
             return
 
         if command == 'DISARM':
+            self._mark_neutral()
             self._expire_propulsion_lease(force=True)
             self._arm_disarm(False, params.get('requestId'))
             return
@@ -1503,9 +1644,10 @@ class MAVLinkBridge:
 
         if command == 'EMERGENCY_STOP':
             self._expire_propulsion_lease(force=True)
-            self._propulsion_lease = None
-            self._send_rover_drive(0.0, 0.0)
-            self._arm_disarm(False)
+            try:
+                self._remember_propulsion('drive', 0, 0, self._send_rover_drive(0.0, 0.0))
+            finally:
+                self._arm_disarm(False)
             return
 
         logger.warning('Unknown command from node: %s', command)
@@ -1533,11 +1675,34 @@ class MAVLinkBridge:
                 self._send_node_packet('experiment_sample', sample)
         msg_type = msg.get_type()
 
+        # Keep the raw experiment stream separate from controller input. Only
+        # the selected FCU can refresh the control-loop attitude and motor data.
+        if msg_type in ('ATTITUDE', 'HIGHRES_IMU', 'SCALED_IMU', 'SERVO_OUTPUT_RAW'):
+            if (msg.get_srcSystem() != self.target_system
+                    or msg.get_srcComponent() != self.target_component):
+                return
+
         if msg_type == 'PARAM_VALUE':
             param_id = getattr(msg, 'param_id', '')
             if isinstance(param_id, bytes):
                 param_id = param_id.decode('ascii', errors='ignore')
             name = param_id.rstrip('\x00')
+            # Passive diagnostics only: no additional FCU requests or writes.
+            # Capture RC calibration already polled by the bridge, plus any
+            # output mapping reported during a parameter download.
+            if msg.get_srcSystem() == self.target_system and msg.get_srcComponent() == self.target_component:
+                outputs = (getattr(self, 'rover_left_output_channel', 1),
+                           getattr(self, 'rover_right_output_channel', 3))
+                relevant = (name in required_parameters(self._acro_parameters)
+                            or name in ('MOT_PWM_TYPE', 'MOT_THR_MIN', 'MOT_THR_MAX', 'MOT_SLEWRATE')
+                            or any(name in (f'SERVO{ch}_FUNCTION', f'SERVO{ch}_MIN', f'SERVO{ch}_MAX',
+                                            f'SERVO{ch}_TRIM', f'SERVO{ch}_REVERSED') for ch in outputs))
+                if relevant:
+                    value = getattr(msg, 'param_value', None)
+                    seen = self._observed_mixer
+                    if isinstance(value, (float, int)) and math.isfinite(value) and seen.get(name) != value:
+                        seen[name] = value
+                        logger.info('FCU mixer observation %s=%g', name, value)
             if (msg.get_srcSystem() == self.target_system and msg.get_srcComponent() == self.target_component
                     and name in required_parameters(self._acro_parameters)):
                 value = float(getattr(msg, 'param_value', float('nan')))
@@ -1667,10 +1832,11 @@ class MAVLinkBridge:
             self.flight_data.ekf_updated_at = int(time.time() * 1000)
 
         elif msg_type == 'ATTITUDE':
-            self.flight_data.roll = math.degrees(float(getattr(msg, 'roll', 0.0)))
-            self.flight_data.pitch = math.degrees(float(getattr(msg, 'pitch', 0.0)))
-            self.flight_data.yaw = math.degrees(float(getattr(msg, 'yaw', 0.0)))
-            self.flight_data.yaw_rate_dps = math.degrees(float(getattr(msg, 'yawspeed', 0.0)))
+            angles = [getattr(msg, key, None) for key in ('roll', 'pitch', 'yaw', 'yawspeed')]
+            if not all(type(value) in (int, float) and math.isfinite(value) for value in angles):
+                return
+            (self.flight_data.roll, self.flight_data.pitch, self.flight_data.yaw,
+             self.flight_data.yaw_rate_dps) = map(math.degrees, angles)
             self.flight_data.attitude_updated_at = int(time.time() * 1000)
 
         elif msg_type in ('HIGHRES_IMU', 'SCALED_IMU'):
@@ -1788,11 +1954,20 @@ class MAVLinkBridge:
                         self._update_imu_calibration(active=False, status='FAILED', instructions=text)
 
         elif msg_type == 'SERVO_OUTPUT_RAW':
-            self.flight_data.servo_outputs['ch1'] = int(getattr(msg, 'servo1_raw', 0) or 0)
-            self.flight_data.servo_outputs['ch2'] = int(getattr(msg, 'servo2_raw', 0) or 0)
-            self.flight_data.servo_outputs['ch3'] = int(getattr(msg, 'servo3_raw', 0) or 0)
-            self.flight_data.servo_outputs['ch4'] = int(getattr(msg, 'servo4_raw', 0) or 0)
-            self.flight_data.servo_outputs_updated_at = int(time.time() * 1000)
+            # Same 8-channel port convention and pulse validity as experiment_tap.
+            # Never combine one side with a channel left over from another packet.
+            channels = (self.rover_left_output_channel, self.rover_right_output_channel)
+            port = getattr(msg, 'port', None)
+            if type(port) is not int or any((ch - 1) // 8 != port for ch in channels):
+                return
+            outputs = {}
+            for channel in set(range(1, 5)).union(channels):
+                value = (getattr(msg, f'servo{(channel - 1) % 8 + 1}_raw', None)
+                         if (channel - 1) // 8 == port else None)
+                outputs[f'ch{channel}'] = value if type(value) is int and 500 <= value <= 2500 else 0
+            self.flight_data.servo_outputs = outputs
+            valid_pair = channels[0] != channels[1] and all(outputs[f'ch{ch}'] for ch in channels)
+            self.flight_data.servo_outputs_updated_at = int(time.time() * 1000) if valid_pair else None
 
         elif msg_type == 'ESC_TELEMETRY_1_TO_4':
             self._update_esc_telemetry(msg, 1)
@@ -1981,6 +2156,7 @@ class MAVLinkBridge:
                 'motors': {
                     'left': {
                         'channel': self.rover_left_output_channel,
+                        'outputSource': 'servo_output_raw' if self.flight_data.servo_outputs_updated_at else 'none',
                         'outputPwm': self.flight_data.servo_outputs.get(f'ch{self.rover_left_output_channel}', 0),
                         'outputUpdatedAt': self.flight_data.servo_outputs_updated_at,
                         'feedbackUpdatedAt': self.flight_data.motor_left_esc_updated_at,
@@ -1988,6 +2164,7 @@ class MAVLinkBridge:
                     },
                     'right': {
                         'channel': self.rover_right_output_channel,
+                        'outputSource': 'servo_output_raw' if self.flight_data.servo_outputs_updated_at else 'none',
                         'outputPwm': self.flight_data.servo_outputs.get(f'ch{self.rover_right_output_channel}', 0),
                         'outputUpdatedAt': self.flight_data.servo_outputs_updated_at,
                         'feedbackUpdatedAt': self.flight_data.motor_right_esc_updated_at,

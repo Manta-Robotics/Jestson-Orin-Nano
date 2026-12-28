@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "models": {
+    "swimmer": {
+      "target_type": "swimmer",
+      "model_id": "yolov8n_head_944_512_30e",
+      "url": null,
+      "bytes": 13952105,
+      "sha256": "334f828dd93a98ce4aae3c1d51581901bfef3d048ba516c5881e6d298193230b",
+      "class_names": [
+        "swimmer",
+        "head"
+      ],
+      "input_size": [
+        512,
+        512
+      ],
+      "source_sha256": "434dfb69cc059307ece4efde2093ea0b8000f4378d3184f976aafbea0ca8340c",
+      "precision": "fp32",
+      "preprocessing": "fixed_letterbox",
+      "runtime": {
+        "architecture": "aarch64",
+        "tensorrt": "10.3.0",
+        "cuda": "12.6",
+        "compute_capability": [
+          8,
+          7
+        ],
+        "ultralytics": "8.4.59"
+      },
+      "path": "models/installed/swimmer-334f828dd93a98ce4aae3c1d51581901bfef3d048ba516c5881e6d298193230b.engine",
+      "verified": true,
+      "build_precision": "fp32",
+      "input_dtype": "fp32",
+      "output_dtype": "fp32"
+    },
+    "vessel": {
+      "target_type": "vessel",
+      "model_id": "vessel",
+      "url": null,
+      "bytes": 8922537,
+      "sha256": "981e430791855385db3c19a3303bfc4a20926b78af6c2e65b1bec099551fa739",
+      "class_names": [
+        "vessel"
+      ],
+      "input_size": [
+        640,
+        640
+      ],
+      "source_sha256": "bd2b2d905c34664ac666ac47ffcb55e24f65fd48f1e3828eb1c4b20b394374c8",
+      "precision": "fp16",
+      "preprocessing": "fixed_letterbox",
+      "runtime": {
+        "architecture": "aarch64",
+        "tensorrt": "10.3.0",
+        "cuda": "12.6",
+        "compute_capability": [
+          8,
+          7
+        ],
+        "ultralytics": "8.4.59"
+      },
+      "path": "vessel.engine",
+      "verified": true,
+      "build_precision": "fp16",
+      "input_dtype": "fp32",
+      "output_dtype": "fp32"
+    },
+    "swim_cap": {
+      "target_type": "swim_cap",
+      "model_id": "pink_cap_v1",
+      "class_names": [
+        "pink_cap"
+      ],
+      "input_size": [
+        416,
+        768
+      ],
+      "source_sha256": "3d23f17fefbc5900b1fd905bc5b4a8f099b0ee14faacafb78963b4e4151b270d",
+      "precision": "fp16",
+      "runtime": {
+        "architecture": "aarch64",
+        "tensorrt": "10.3.0",
+        "cuda": "12.6",
+        "compute_capability": [
+          8,
+          7
+        ],
+        "ultralytics": "8.4.59"
+      },
+      "preprocessing": "fixed_letterbox",
+      "sha256": "9c2c41821cf3460a596591e71f912c0855b6a9aa54519225fe9835272fa52d56",
+      "bytes": 9498977,
+      "build_precision": "fp16",
+      "input_dtype": "fp32",
+      "output_dtype": "fp32",
+      "path": "models/installed/swim_cap-9c2c41821cf3460a596591e71f912c0855b6a9aa54519225fe9835272fa52d56.engine",
+      "verified": true
+    },
+    "face": {
+      "target_type": "face",
+      "model_id": "ultraface_slim_320",
+      "class_names": [
+        "face"
+      ],
+      "input_size": [
+        240,
+        320
+      ],
+      "source_sha256": "e9adbd0f920ddcce9368434c4d34d72520dc0c19b526fd44b4ef49bde2c3b1a8",
+      "precision": "fp32",
+      "build_precision": "fp32",
+      "input_dtype": "fp32",
+      "output_dtype": "fp32",
+      "sha256": "11a0e16b2b0b353031a4325b3d563272c3d7f0598b3257506288d80636a121ea",
+      "bytes": 1995676,
+      "verified": true,
+      "path": "models/installed/face-11a0e16b2b0b353031a4325b3d563272c3d7f0598b3257506288d80636a121ea.engine",
+      "runtime": {
+        "architecture": "aarch64",
+        "tensorrt": "10.3.0",
+        "cuda": "12.6",
+        "compute_capability": [
+          8,
+          7
+        ]
+      },
+      "preprocessing": "ultraface_slim_rgb"
+    }
+  }
+}

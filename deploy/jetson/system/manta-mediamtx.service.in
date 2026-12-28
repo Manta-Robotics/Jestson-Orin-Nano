@@ -1,0 +1,18 @@
+[Unit]
+Description=Manta Jetson authenticated WebRTC video relay
+After=network.target manta-gimbal-route.service
+Requires=manta-gimbal-route.service
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@HOME@/.config/manta
+ExecStart=@HOME@/.local/lib/manta/mediamtx-v1.21.2/mediamtx @HOME@/.config/manta/mediamtx-jetson.yml
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

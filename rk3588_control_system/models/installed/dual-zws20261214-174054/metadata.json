@@ -1,20 +1,20 @@
 {
-  "description": "MANTA YOLO11n 20261215",
-  "names": {
-    "0": "vessel"
-  },
+  "description": "MANTA single vessel YOLO11n zws20261224-193856",
   "version": "8.4.183",
   "stride": 32,
-  "args": {
-    "nms": false,
-    "dynamic": false,
-    "half": false
-  },
   "task": "detect",
   "batch": 1,
   "imgsz": [
     640,
     640
   ],
+  "names": {
+    "0": "vessel"
+  },
+  "args": {
+    "nms": false,
+    "dynamic": false,
+    "half": false
+  },
   "channels": 3
 }

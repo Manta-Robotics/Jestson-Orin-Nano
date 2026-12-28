@@ -1,16 +1,13 @@
 """Display coordinates only. Origin: midpoint of the 02 front plate, +X starboard, +Y bow."""
-import math
+import math, json
+from pathlib import Path
 
 # 2026-12-16 M4 plate fit: 20 cover screws, symmetric mounting assumed.
-# These are photo estimates, not a measured optical-to-body calibration.
-MOUNTS = ((-.184, -.184, -67.6), (0., 0., 0.), (.184, -.184, 67.6))
+MOUNTS = json.loads(Path(__file__).with_name('manta_preview_xy.json').read_bytes())['mounts']
 
 
 def main_position(ray, ground_m, pitch, baseline):
-    """Use the same rectified center ray and horizontal range as MainVesselRange.
-    The raw left sensor is physically on the right when the pair is inverted.
-    Intersect the ray (offset by half the baseline) with the horizontal range circle.
-    """
+    """Use the same rectified center ray and horizontal range as MainVesselRange."""
     forward = math.cos(pitch) + float(ray[1])*math.sin(pitch)
     lateral = -float(ray[0])
     if forward <= 0 or not 0.25 <= ground_m <= 5:
@@ -44,7 +41,8 @@ def observation(index, meta, now_ms):
     return {'x':x,'y':y}
 
 
+# Never let a held display point vote in a subsequent frame.
 def packet(info,now_ms):
     assert len(info)==3
-    return [{'ts':row['ts'],'xy':observation(k,row,now_ms)} if row else None
+    return [dict(ts=row['ts'],xy=observation(k,row,now_ms)) if row else None
             for k,row in enumerate(info)]

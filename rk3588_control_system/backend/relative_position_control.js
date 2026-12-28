@@ -77,7 +77,9 @@ export function selectRelativeControlTelemetry({ telemetry = {}, source = 'uwb',
   const legacy = visual ? {} : telemetry.uwb || {};
   const bearing = valid ? Math.atan2(p.right_m, p.forward_m) / RAD : null;
   const fusionSafety = stereoFallback ? fallbackSafetyRange(observation, telemetry.uwb, now, maxAgeMs)
-    : valid && observation.source === 'uwb+vision' ? observation.safety_range : null;
+    : valid && (observation.source === 'uwb+vision' ||
+        (source === 'uwb+vision' && target === 'vessel' && observation.source === 'uwb' && observation.measured_position))
+      ? observation.safety_range : null;
   return { ...telemetry, relativeObservation: observation ?? null, positionSource: source,
     ...(boat ? {targetBoat:{id:boat.id,position:boat.position,measuredAt:boat.measuredAt,
         relativeVelocityMps:boat.relativeVelocityMps,courseDeg:boat.courseDeg}} : {}),

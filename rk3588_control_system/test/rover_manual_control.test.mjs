@@ -20,7 +20,12 @@ test('Pixhawk mixer owns left and right throttle outputs', () => {
 });
 
 test('bridge uses MANUAL_CONTROL and does not bypass Rover output functions', () => {
-  assert.match(bridge, /manual_control_send\(/);
+  // The drive path passes the encoder to the checked serial writer. A match
+  // in the ACRO path alone would not exercise the Rover drive contract.
+  const drive = bridge.match(/^    def _send_rover_drive\([\s\S]*?(?=^    def )/m)?.[0];
+  assert.ok(drive, 'missing rover drive implementation');
+  assert.match(drive, /self\._send_propulsion_frame\(\s*self\.master\.mav\.manual_control_send,\s*self\.target_system,\s*32767,\s*steering_axis,\s*throttle_axis,\s*32767,\s*0,?\s*\)/);
+  assert.match(bridge, /encoder\.file\.checked_send\(sender, \*args\)/);
   assert.match(bridge, /throttle_axis = round\(-1000\.0 \+/);
   assert.match(bridge, /min\(1000, throttle_axis\)/);
   assert.doesNotMatch(bridge, /rc_channels_override_send\(/);

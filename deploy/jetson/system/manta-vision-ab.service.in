@@ -1,0 +1,37 @@
+[Unit]
+Description=MANTA independent read-only stereo vessel tracking preview
+StartLimitBurst=4
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@HOME@/.local/share/manta-vision-ab/releases/ab-b079171094f7
+ExecStartPre=/usr/bin/sha256sum --quiet --check SHA256SUMS
+ExecStart=/usr/bin/node live.mjs
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=manta-vision-ab
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=4
+KillMode=control-group
+Nice=10
+CPUQuota=150%
+MemoryMax=384M
+TasksMax=48
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

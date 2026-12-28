@@ -68,10 +68,28 @@ export class SegmentedRecording {
         interruptions: s.interruptions || 0 } : null };
   }
 
+  #intentFiles() {
+    return [path.join(this.metadataDirectory, `${this.session.id}.json`), this.activeFile];
+  }
+
+  #startStillPersisted() {
+    // Called only in the same start() as the successful, ordered double write.
+    // scan() or a launch hook may have changed the session or either file.
+    const snapshot = Buffer.from(JSON.stringify(this.session, null, 2));
+    try {
+      return this.#intentFiles().every(file => {
+        const stat = fs.lstatSync(file);
+        return stat.isFile() && stat.size === snapshot.length && fs.readFileSync(file).equals(snapshot);
+      });
+    } catch {
+      return false; // Fall back to normal persistence and its failure handling.
+    }
+  }
+
   persist() {
     if (!this.session) return;
     const data = JSON.stringify(this.session, null, 2);
-    for (const file of [path.join(this.metadataDirectory, `${this.session.id}.json`), this.activeFile]) {
+    for (const file of this.#intentFiles()) {
       const temporary = `${file}.tmp`;
       const fd = fs.openSync(temporary, 'w', 0o600);
       try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
@@ -101,17 +119,17 @@ export class SegmentedRecording {
     return space.free > Math.max(this.reserveBytes, space.total * this.reserveRatio) + extra;
   }
 
-  start({ name = new Date().toISOString().replace(/[:.]/g, '-') } = {}) {
+  start({ independent = false, name = new Date().toISOString().replace(/[:.]/g, '-') } = {}) {
     if (this.session?.desired || this.run) return { alreadyRunning: true, state: this.state() };
     if (!this.spaceAvailable()) throw new Error('Insufficient recording space');
     this.suspended = false; this.attempt = 0; this.error = null;
     const id = randomUUID();
     this.session = { version: 1, id, title: safeName(name), prefix: `${safeName(name).slice(0, 60)}_${id.slice(0, 8)}`,
-      desired: true, startedAt: new Date().toISOString(), endedAt: null, segments: [], interruptions: 0,
+      ...(independent ? {independent:true} : {}), desired: true, startedAt: new Date().toISOString(), endedAt: null, segments: [], interruptions: 0,
       alignmentSessionId: this.mediaAlignment?.getSessionId() || null };
     this.metadataCache = null; this.liveParts = new Map();
     try { this.persist(); } catch (error) { this.session.desired = false; this.phase = 'failed'; throw error; }
-    this.launch();
+    this.launch(true);
     return { alreadyRunning: false, state: this.state() };
   }
 
@@ -163,7 +181,7 @@ export class SegmentedRecording {
     else if (current) part.size = current.size;
   }
 
-  launch() {
+  launch(freshStart = false) {
     clearTimeout(this.retryTimer); this.retryTimer = null;
     if (!this.session?.desired || this.suspended || this.run) return;
     try {
@@ -185,7 +203,9 @@ export class SegmentedRecording {
       run.sessionId = this.session.id;
       run.aligned = Boolean(command);
       run.closed = new Promise(resolve => { run.resolve = resolve; });
-      this.run = run; this.phase = 'starting'; this.publish();
+      this.run = run; this.phase = 'starting';
+      // Reconnects, restarts and all stop/failure paths always persist.
+      this.publish(!freshStart || !this.#startStillPersisted());
       child.stdout.on('data', data => {
         if (this.run !== run || this.session?.id !== run.sessionId) return;
         run.pending += data.toString();

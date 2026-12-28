@@ -1,3 +1,4 @@
+import { advanceSurge, pilotForSpeed, surgeModel } from './uwb_surge_model.js';
 import { RearFollowObserver, RearReversal, rearDemand } from './uwb_rear_follow.js';
 import { UwbArcFollowControl } from './uwb_arc_follow.js';
 import { frontTurnReference, minimumTurnThrottle, turnModelThrottle } from './uwb_turn_propulsion.js';
@@ -122,11 +123,21 @@ function currentDemand(reference,distanceM,trackHeading,throttleLimit,yawRateDeg
   // Respect the vessel's yaw-rate setpoint before converting it to differential thrust.
   const rateLimit = Math.min(46, maxYawRateDegS);
   const unwind=clamp((Math.abs(yawRateDegS)-4)/10,0,1);
-  const targetRate=clamp(turnGain*wrap(heading-(headingTau+.38*unwind)*yawRateDegS),-rateLimit,rateLimit);
+  const speedDamping=Number.isFinite(reference.fittedSurge)
+    ? .18*clamp((reference.fittedSurge-.35)/.55,0,1)*clamp((14-Math.abs(heading))/9,0,1) : 0;
+  const targetRate=clamp(turnGain*wrap(heading-(headingTau+.38*unwind+speedDamping)*yawRateDegS),-rateLimit,rateLimit);
   const torque=(.102+.17*own)*targetRate+rateDamp*(targetRate-yawRateDegS);
   let steer=clamp(torque+3.5*clamp(torque/1.8,-1,1),-limit,limit);
   const surge=clamp(speedGoal*(1-.72*clamp((Math.abs(heading)-19)/85,0,1)),0,1.95);
   let power=clamp(8+drag*(21*surge+10*surge*surge)+kv*(surge-own),0,throttleLimit);
+  // Only correct thrust for measured longitudinal motion. Do not let the
+  // new absolute speed scale alter the kinematic course and yaw controller.
+  const fitted=reference.fittedSurge;
+  if(Number.isFinite(fitted) && fitted>.25 && Math.abs(heading)<24 && b>.5 && a>.25 && relative>-.15) {
+    const pace=pilotForSpeed(fitted+clamp(.32*(a-.12)+.48*relative,-.20,.25));
+    const blend=clamp((32-Math.abs(heading))/20,0,1)*clamp((.2-closing)/.2,0,1);
+    power+=blend*clamp(pace-power,0,6);
+  }
   if(catchup>.3 && Math.abs(heading)<22)power+=catchup*(throttleLimit-power);
   // Reduce common thrust while rounding the outside of a slow bend.
   const offBow=clamp((Math.abs(angular)-28)/34,0,1);
@@ -162,6 +173,29 @@ function currentDemand(reference,distanceM,trackHeading,throttleLimit,yawRateDeg
     if (!power)drive=0;
     steer+=settled*(gentle-steer);
     power+=settled*(drive-power);
+  }
+  // Match the leader within the selected side sector. Reserve room to
+  // change speed before the target crosses the forward or aft boundary.
+  const pace = reference.beamPaceMps;
+  if (Number.isFinite(pace) && !reference.capturingSide && power > 0) {
+    const across = side * p.y;
+    const halfAngle = reference.angleToleranceDeg * Math.PI / 180;
+    const room = Math.min(Math.max(0, across) * Math.tan(halfAngle), d * Math.sin(halfAngle));
+    const ahead = p.x + .6 * clamp(pace - own + yaw * p.y, -.7, .7);
+    const error = ahead - clamp(ahead, -.4 * room, .4 * room);
+    const match = clamp(pace + .53 * error + side * omega * d * .85, 0, 1.99);
+    // Outside parallel cruise the existing turn and reacquisition laws apply.
+    const weight = clamp((across - .32*d) / (.32*d), 0, 1) * clamp((1.72*d - distanceM) / (.28*d), 0, 1)
+      * clamp((pace - .38) / .36, 0, 1) * clamp((1.39 - pace) / .2, 0, 1)
+      * clamp((42 - Math.abs(reference.courseErrorDeg)) / 17, 0, 1);
+    const projected = across + .4 * clamp(side * v.y, -.4, .4);
+    const desired = wrap(reference.courseErrorDeg + .65 * omega * 180 / Math.PI
+      + side * clamp((projected - d - .08) * 12, -14, 10));
+    const yawGoal = clamp(.85 * desired - .38 * yawRateDegS + omega * 180 / Math.PI, -rateLimit, rateLimit);
+    const moment = (.102 + .17 * own) * yawGoal + .18 * (yawGoal - yawRateDegS);
+    const helm = clamp(moment + 3.5 * clamp(moment / 1.6, -1, 1), -limit, limit);
+    steer += weight * (helm - steer);
+    power += weight * (clamp(8 + 21 * match + 10 * match * match, 0, throttleLimit) - power);
   }
   // Reduce surge as the leader slows down abeam.
   const passing=clamp((.86-speed)/.56,0,1)*clamp((Math.abs(angular)-45)/25,0,1);
@@ -470,7 +504,7 @@ function bodyBearingConstraint(reference, config, distanceM, cruise, deceleratio
 }
 export class RelativeImuControl {
  constructor(config){this.c=config;this.reset();}
- reset(){this.rear=new RearFollowObserver();this.reversal=new RearReversal();this.coastUntil=null;this.sternUntil=null;this.flankPivotUntil=-Infinity;this.lastCorner=-Infinity;this.pausedAt=-Infinity;this.recoverSign=0;this.slowAt=null;this.curveAt=null;this.curveAmount=0;this.arcControl=new UwbArcFollowControl(this.c);this.arcActive=false;this.at=null;this.measurementAt=null;this.distance=null;this.rangeRate=0;this.cruise=0;this.throttle=0;this.steering=0;this.bearing=null;this.gpsSpeed=new UwbGpsSpeedLoop(this.c);this.nmpc=new UwbRelativeNmpc(this.c);}
+ reset(){this.pwmSpeedMps=0;this.rear=new RearFollowObserver();this.reversal=new RearReversal();this.coastUntil=null;this.sternUntil=null;this.flankPivotUntil=-Infinity;this.lastCorner=-Infinity;this.pausedAt=-Infinity;this.recoverSign=0;this.slowAt=null;this.curveAt=null;this.curveAmount=0;this.arcControl=new UwbArcFollowControl(this.c);this.arcActive=false;this.at=null;this.measurementAt=null;this.distance=null;this.rangeRate=0;this.cruise=0;this.throttle=0;this.steering=0;this.bearing=null;this.gpsSpeed=new UwbGpsSpeedLoop(this.c);this.nmpc=new UwbRelativeNmpc(this.c);}
  pause(){
   this.arcControl.reset();
   if(this.c.relativeNmpc?.enabled){
@@ -609,7 +643,11 @@ export class RelativeImuControl {
    desiredClosingMps:desiredClosing,appliedThrottle:this.throttle,policySpeedMps:frontTurn.active?turnSpeed:policy?.nominalSpeedMps??(pathReady?path.desiredSpeedMps:undefined),
    stop:frontTurn.active?d<=turnStandOff:d<=c.safetyDistanceM});
   if(gps.active)requested=gps.throttlePercent;
+  const feedback=rear && observed && !telemetry.uwb?.stereoFallback ? telemetry.surgeFeedback : null;
+  const fitted=!!feedback && now>=feedback.at && now-feedback.at<=surgeModel.maxAgeMs;
+  this.pwmSpeedMps=fitted ? advanceSurge(this.pwmSpeedMps,feedback.steadyMps,dt) : 0;
   const station=rear&&!gps.active&&!frontTurn.active?rearDemand(c,{...rear,reversal:exit},{
+   pwmSpeedMps:fitted?this.pwmSpeedMps:null,
    distance:d,cruise:previousCruise,throttle:this.throttle,steering:this.steering,
    yawRate:preflight.measuredYawRateDegS,brakingLimit,dt}):null;
   if(station){this.rear.limitRestart(station,d,c);requested=station.requested;this.cruise=station.cruise;}
@@ -692,6 +730,7 @@ export class RelativeImuControl {
    desiredSpeedMps:gps.active?gps.desiredSpeedMps:null,velocityNed:null,
    targetRadialSpeedMps:null,speedFeedForwardSource:gps.active?'gps_speed_pi':calibrated?'calibrated_pwm_pace':'learned_cruise_thrust',
    distanceM:d,bearingDeg:bearing,controlBearingDeg:this.bearing,rangeErrorM:error,rangeRateMps:this.rangeRate,
+   pwmSpeedMps:fitted?this.pwmSpeedMps:null,
    desiredClosingSpeedMps:station?.approach??desiredClosing,relativeApproachLimitMps:approachLimit,brakingClosingLimitMps:brakingLimit,
    ...(reference?.useZone && !calibrated && bearingReference.zone?.oneProp && !safety
      ? { sidePivot:true } : {}),

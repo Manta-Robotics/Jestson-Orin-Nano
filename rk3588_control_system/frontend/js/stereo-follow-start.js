@@ -11,7 +11,8 @@ export function stereoTargetStartBlocker(snapshot, elapsedMs = 0, target = snaps
     const obs = snapshot.state?.observation;
     if (!obs) return '等待双目观测';
     if (obs.source !== 'stereo' || obs.target_type !== target) return '双目目标已变化';
-    if (![obs.age_ms, elapsedMs].every(n => Number.isFinite(n) && n >= 0) || obs.age_ms + elapsedMs >= 500)
+    if (![obs.age_ms, elapsedMs].every(n => Number.isFinite(n) && n >= 0) || obs.age_ms + elapsedMs >= 500
+        || (snapshot.state.stereoRig && !(elapsedMs < snapshot.state.stereoRig.ttlMs)))
         return '双目观测已过期';
     const p = obs.position;
     if (obs.status !== 'detected' || obs.depth_valid === false || p?.valid !== true || p.frame !== 'body_frd'

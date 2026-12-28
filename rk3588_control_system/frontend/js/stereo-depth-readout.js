@@ -280,38 +280,111 @@ if(panel) {
     const screen=document.querySelector('#controlScreen');
     const shell=document.querySelector('#appShell');
     const status=panel.querySelector('.point-link');
-    const lines=[...panel.querySelectorAll('tbody tr')].map((row,index)=>({
-        row, cells:row.querySelectorAll('td'),
-        dot:panel.querySelector('.point-symbol[data-slot="'+index+'"]')
-    }));
-    let epoch=0, failures=0;
-    function renderPoint(line,point,ttl) {
-        clearTimeout(line.expiry);
-        const ok=point && Number.isFinite(point.x) && Number.isFinite(point.y)
-            && Math.hypot(point.x,point.y)<=5.4 && ttl>0;
-        line.dot.setAttribute('visibility',ok?'visible':'hidden');
-        line.row.dataset.valid=ok?'yes':'no';
-        if (!ok) {
-            line.dot.removeAttribute('transform');
-            for(const cell of line.cells)setText(cell,'—');
-            return;
-        }
-        // Metres already in bow axes. Only change the plotting scale and screen direction.
-        line.dot.setAttribute('transform','translate('+(48*point.x)+' '+(-48*point.y)+')');
-        for(const [i,value] of [point.x,point.y].entries()){
-            setText(line.cells[i],(Math.abs(value)<.005?0:value).toFixed(2));
-        }
-        line.expiry=setTimeout(()=>{renderPoint(line,null);summary()},Math.ceil(ttl));
+    const row=panel.querySelector('tbody tr');
+    const cells=row.querySelectorAll('td');
+    const dot=panel.querySelector('.point-symbol');
+    const cameras=panel.querySelector('[data-cameras]');
+    const residual=panel.querySelector('[data-residual]');
+    const note=panel.querySelector('[data-point-note]');
+    // Screen history only. The live point, depth and control deadlines stay independent.
+    const historyMs=3000;
+    const pointPeriodMs=40;
+    // Only the read-only coordinates endpoint needs this short deadline.
+    const pointRequestMs=400;
+    let renderId=0;
+    function resetRender() {
+        ++renderId;
+        delete panel.dataset.displayMs;
+        delete panel.dataset.captureMs;
     }
-    function summary() {
-        const count=lines.filter(line=>line.row.dataset.valid==='yes').length;
-        status.dataset.state=count?'online':'waiting';
-        setText(status,count?count+' 路有效':'暂无有效坐标');
+    function measureRender(stamp,captured,ttl,baseText) {
+        const id=renderId, expires=performance.now()+ttl;
+        if (!Number.isFinite(captured) || !Number.isFinite(stamp)) return;
+        // A second frame gives the preceding DOM update a paint opportunity.
+        // The server age plus the full request duration is conservative.
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            if(id!==renderId || document.hidden || row.dataset.valid!=='yes' ||
+               !needed() || stamp!==newestStamp) return;
+            const now=performance.now(), age=now-captured;
+            if(now>=expires || age>=1000) return showHistory();
+            const ms=Math.ceil(age);
+            panel.dataset.displayMs=String(ms);
+            panel.dataset.captureMs=String(stamp);
+            setText(note,baseText+' · 采集到显示约 '+ms+' ms');
+        }));
     }
+    let pointsEnabled=false;
+    let epoch=0, failures=0, expiry, lastPoint=null, sessionKey, newestStamp=-Infinity;
     function clear(message) {
-        for(const line of lines)renderPoint(line,null);
+        resetRender();
+        clearTimeout(expiry);
+        lastPoint=null;
+        panel.dataset.kind='empty';
+        dot.setAttribute('visibility','hidden');
+        dot.removeAttribute('transform');
+        row.dataset.valid='no';
+        for(const cell of cells)setText(cell,'—');
+        setText(cameras,'—');
+        setText(residual,'—');
+        setText(note,'多路一致时合并，单路可见时显示参考点。');
         status.dataset.state='offline';
         setText(status,message);
+    }
+    function showHistory() {
+        resetRender();
+        clearTimeout(expiry);
+        if (!lastPoint) return clear('坐标已过期');
+        const elapsed=performance.now()-lastPoint.captured;
+        if (elapsed>=historyMs) return clear('坐标已过期');
+        panel.dataset.kind='history';
+        row.dataset.valid='history';
+        status.dataset.state='offline';
+        setText(status,'上次坐标 · '+(Math.floor(elapsed/100)/10).toFixed(1)+' 秒前');
+        setText(note,'历史位置，仅供查看。'+lastPoint.note);
+        expiry=setTimeout(showHistory,Math.min(200,Math.ceil(historyMs-elapsed)));
+    }
+    function paint(point,fusion,ttl,captured) {
+        if (fusion?.kind==='conflict') return clear('位置冲突');
+        if (!point) {
+            if (lastPoint) return showHistory();
+            return clear(fusion?.kind==='stale'?'坐标已过期':mode==='manual'?'纯视觉识别中':'等待坐标');
+        }
+        if (![point.x,point.y,ttl].every(Number.isFinite)) return clear('等待坐标');
+        const stamp=fusion.captured_at_ms;
+        if (Number.isFinite(stamp)) {
+            if (stamp<=newestStamp) return;
+            newestStamp=stamp;
+        }
+        clearTimeout(expiry);
+        const historical=Number.isFinite(captured) && Number.isFinite(stamp);
+        if (ttl<=0 || !historical || performance.now()-captured>=1000)
+            return lastPoint ? showHistory() : clear('坐标已过期');
+        resetRender();
+        const single=fusion.kind==='single';
+        panel.dataset.kind=fusion.kind;
+        const onMap=Math.max(Math.abs(point.x),Math.abs(point.y))<=5.4;
+        dot.setAttribute('visibility',onMap?'visible':'hidden');
+        dot.setAttribute('transform','translate('+(48*point.x)+' '+(-48*point.y)+')');
+        row.dataset.valid='yes';
+        const distance=Math.hypot(point.x,point.y);
+        const angleDeg=Math.atan2(point.x,point.y)*180/Math.PI;
+        setText(cells[0],distance.toFixed(2));
+        setText(cells[1],(Math.abs(angleDeg)<0.05?0:angleDeg).toFixed(1));
+        const ids=list=>list.map(n=>'0'+n).join(' + ');
+        setText(cameras,ids(fusion.contributors));
+        setText(residual,Number.isFinite(fusion.residual_rms_m)?fusion.residual_rms_m.toFixed(3)+' m':'—');
+        const info=[];
+        if (mode==='manual') info.push('纯视觉');
+        if (!onMap) info.push('目标在图外');
+        if (fusion.rejected?.length) info.push('已剔除 '+ids(fusion.rejected));
+        if (fusion.unsynced?.length) info.push(ids(fusion.unsynced)+' 未同步');
+        info.push(fusion.estimated?'位姿估算，仅供查看':'实测标定');
+        setText(note,info.join(' · '));
+        status.dataset.state=single?'offline':'online';
+        setText(status,single?'单路参考':fusion.contributors.length+' 路融合');
+        lastPoint=historical ? {captured,note:info.join(' · ')} : null;
+        measureRender(stamp,captured,ttl,lastPoint.note);
+        expiry=setTimeout(showHistory,Math.ceil(ttl));
     }
     const needed=()=>!screen.hidden && shell.dataset.workspace!=='cinematography' && visible(panel);
     const toggle = document.querySelector('#manualStereoPoints');
@@ -327,8 +400,8 @@ if(panel) {
         toggle.disabled = busy || !known || automatic || other || !canUse();
         toggle.setAttribute('aria-checked', String(Boolean(lease)));
         toggle.querySelector('span').textContent = automatic ? '任务使用中' : other ? '查看中' : '临时查看';
-        toggle.title = automatic ? '双目由跟随或运镜任务控制' : !canUse() ? '获取控制权后可临时查看'
-            : '查看船体坐标，不改变跟随定位源。离开页面后自动关闭。';
+        toggle.title = automatic ? '双目由跟随或运镜任务控制' : !canUse() ? '获取控制权后可查看纯视觉坐标'
+            : '用双目相机查看纯视觉坐标。只更新此面板，离开页面后自动关闭。';
     }
     async function send(action, id) {
         const response = await request('/api/stereo/points/manual', {
@@ -341,6 +414,8 @@ if(panel) {
     }
     function release(message) {
         const id = lease;
+        sessionKey=undefined;
+        newestStamp=-Infinity;
         lease = null;
         busy = false;
         clearTimeout(renewal);
@@ -390,7 +465,8 @@ if(panel) {
         if (busy) return;
         const token=epoch;
         try {
-            const response=await request('/api/stereo/points',{cache:'no-store',signal});
+            const deadline=AbortSignal.any([signal,AbortSignal.timeout(pointRequestMs)]);
+            const response=await request('/api/stereo/points',{cache:'no-store',signal:deadline});
             if(signal.aborted || !needed() || token!==epoch)return;
             if(response.status!==200) {
                 known = false;
@@ -398,11 +474,12 @@ if(panel) {
                 failures++;
                 return;
             }
-            const {points,age_ms,mode:nextMode,target,enabled}=await response.json();
-            signal.throwIfAborted();
+            const {point,fusion,ttl_ms,age_ms,since_ms,mode:nextMode,target,enabled}=await response.json();
+            deadline.throwIfAborted();
             if(!needed() || token!==epoch)return;
-            if(!Array.isArray(points)||!Array.isArray(age_ms)||points.length!==3||age_ms.length!==3)throw Error();
+            if(!fusion || !Array.isArray(fusion.contributors))throw Error();
             mode = nextMode;
+            pointsEnabled=enabled===true && (mode==='manual' || (mode==='auto' && target==='vessel'));
             known = ['manual','auto','off'].includes(mode);
             if (mode !== 'manual' && lease) release('临时查看已结束');
             paintSwitch();
@@ -411,14 +488,15 @@ if(panel) {
                 clear(mode === 'auto' ? '正在识别' + (targetNames[target] || '目标') : '双目已关闭');
                 return;
             }
-            const transit=performance.now()-started;
-            for(const [i,line] of lines.entries()){
-                const age=age_ms[i];
-                renderPoint(line,points[i],Number.isFinite(age)&&age>=0?1000-age-transit:0);
+            const key=[mode,target,since_ms].join('/');
+            if (key!==sessionKey) {
+                clear('等待坐标');
+                sessionKey=key;
+                newestStamp=-Infinity;
             }
-            failures=0;
-            if(age_ms.every(age=>age===null))clear('等待坐标');
-            else summary();
+            // Use the request start as a conservative local clock for the server's age.
+            const captured=Number.isFinite(age_ms) && age_ms>=0 ? started-age_ms : null;
+            paint(point,fusion,ttl_ms-(performance.now()-started),captured);
         } catch {
             if(!stopped.aborted && token===epoch){
                 failures++;
@@ -434,7 +512,12 @@ if(panel) {
         .observe(screen,{attributes:true,attributeFilter:['hidden']});
     new MutationObserver(()=>{if(shell.dataset.workspace==='cinematography')reset()})
         .observe(shell,{attributes:true,attributeFilter:['data-workspace']});
-    pollWhenVisible(needed,pollPoints,elapsed=>failures?Math.min(1500,225*failures):mode==='off'?650:Math.max(30,160-elapsed));
+    pollWhenVisible(needed,pollPoints,elapsed=>{
+        if (failures) return Math.min(1000,80*failures);
+        if (mode==='off') return 250;
+        // Count time spent in the single in-flight request. Never queue catch-up requests.
+        return pointsEnabled ? Math.max(5,pointPeriodMs-elapsed) : Math.max(30,160-elapsed);
+    });
 }
 
 if (readouts.length) {

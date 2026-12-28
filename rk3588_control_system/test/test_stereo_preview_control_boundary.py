@@ -54,18 +54,22 @@ class PreviewBoundary(unittest.TestCase):
                             emit=messages.append):
             worker.run(args)
         annotations = [call.args[-1] for call in display.submit.call_args_list]
+        # For vessels a first hit, including after a long gap, cannot publish a fix.
+        initial = "lost" if kind == "vessel" else "observed"
         self.assertEqual([a["tracking_state"] if a else "lost" for a in annotations],
-                         ["observed"]*2 + ["predicted"]*5 + ["lost","observed"])
+                         [initial,"observed"] + ["predicted"]*5 + ["lost",initial])
         stream = [m for m in messages if m["type"]=="observation"]
         self.assertEqual(len(stream),9)
-        for packet in stream[2:8]:
+        withheld = [stream[0],stream[-1]] if kind == "vessel" else []
+        for packet in stream[2:8] + withheld:
             self.assertEqual(packet["status"],"no_target")
             self.assertIsNone(packet["image"]["bbox_xyxy_px"])
             self.assertIsNone(packet["model_confidence"])
             self.assertIsNone(packet["xyz_camera_m"])
             self.assertNotIn("track_id",packet)
             self.assertFalse(packet["depth_valid"])
-        for packet in [*stream[:2],stream[-1]]:
+        accepted = [stream[1]] if kind == "vessel" else [*stream[:2],stream[-1]]
+        for packet in accepted:
             self.assertEqual(packet['image']['bbox_xyxy_px'],hit[0])
             self.assertEqual(packet['model_confidence'],hit[1])
         # Nine independent center probes and three measured target depth requests.

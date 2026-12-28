@@ -7,7 +7,7 @@ const heading=p=>(Math.atan2(p[0],p[1])/RAD+360)%360;
 export const turn=([x,y],a)=>[x*Math.cos(a)+y*Math.sin(a),y*Math.cos(a)-x*Math.sin(a)];
 // Position and velocity in a yaw-stabilized relative frame. Translation is already
 // contained in measured relative velocity. No filter clock is a sensor timestamp.
-function updateMotion(old,xy,at,yaw,cam,now,key) {
+function updateMotion(old,xy,at,yaw,cam,now,key,prefiltered) {
     const p=turn(xy,yaw??0);
     // An older exposure may arrive after a radio fix. Use arrival intervals for gain,
     // retain capture time for expiry and never observe the same frame twice.
@@ -17,7 +17,9 @@ function updateMotion(old,xy,at,yaw,cam,now,key) {
         return {p,v:[0,0],...meta};
     const predict=old.p;
     const residual=p.map((x,i)=>x-predict[i]);
-    const alpha=Math.min(1-Math.exp(-dt/.115),(.08+dt*2.35)/Math.max(.01,length(residual)));
+    // An already stabilized fix has its own transition model and does not
+    // need a second slew limiter. Velocity estimation remains bounded.
+    const alpha=prefiltered ? 1 : Math.min(1-Math.exp(-dt/.115),(.08+dt*2.35)/Math.max(.01,length(residual)));
     const v=old.v.map((x,i)=>x*.68+residual[i]*alpha*.32/Math.max(dt,.055));
     const cap=Math.max(1,length(v)/1.8);
     return {p:predict.map((x,i)=>x+residual[i]*alpha),v:v.map(x=>x/cap),...meta};
@@ -26,12 +28,12 @@ function updateMotion(old,xy,at,yaw,cam,now,key) {
 
 // xy = [starboard, bow] metres. yaw is clockwise from north, in radians.
 // Propagate history immutably: a diagnostics read can fork without changing control.
-export function observeTarget(old,{id,xy,at,yaw,cam,now,key,source}) {
+export function observeTarget(old,{id,xy,at,yaw,cam,now,key,source,prefiltered=false}) {
     if (!id || !Array.isArray(xy) || xy.length!==2 || !xy.every(Number.isFinite)
         || !(at>0 && at<=now) || now-at>500 || (yaw!=null && !Number.isFinite(yaw)))
         throw new RangeError('Invalid target measurement');
     if (old?.id!==id || old && now<old.arrival) old=null;
-    const next=updateMotion(old,xy,at,yaw,cam,now,key);
+    const next=updateMotion(old,xy,at,yaw,cam,now,key,prefiltered);
     const sample=turn(next.p,-(yaw??0));
     const last=old?.history.at(-1);
     let history=(old?.history??[]).filter(p=>now-p.t<4000);

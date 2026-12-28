@@ -1,0 +1,2 @@
+[Service]
+Environment=MANTA_CONFIG_FILE=@HOME@/.config/manta/jetson-web.json

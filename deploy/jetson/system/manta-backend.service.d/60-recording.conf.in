@@ -1,0 +1,4 @@
+[Service]
+# Let the recorder send SIGINT to FFmpeg and finish the current MP4 fragment.
+KillMode=mixed
+TimeoutStopSec=20

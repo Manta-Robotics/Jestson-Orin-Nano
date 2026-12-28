@@ -147,9 +147,12 @@
         return this.driveEnabled;
     };
 
+    var recordingSources = ["gimbal", "stereo", "stereo_main", "stereo_right"];
+
     function MockTransport() {
         TransportBase.call(this);
         this.mode = "mock";
+        this.recordingStarted = {};
         this.experiments = window.MantaExperimentApi?.mockApi(this);
         this.telemetryTimer = null;
         this.vector = { x: 0, y: 0 };
@@ -178,6 +181,7 @@
     MockTransport.prototype.connect = function (options = {}) {
         this.experimentReadOnly = options.readOnly === true;
         this.connected = true;
+        this.emit("recordingState", this.recordingSnapshot());
         this.emit("hardwareStatus", { boardOnline: true, pixhawkOnline: true, imuOnline: true, motorsOnline: true, gimbalOnline: true, gimbalOutputAvailable: true });
         this.emit("gimbalState", { connected: true, portOpen: true, linkStatus: "feedback", trackingActive: false, trackMode: "face", capabilities: { osd: true, trackModes: { face: true, swimmer: true, swim_cap: true, vessel: true, beacon: true } }, trackStatus: { locked: false, status: "idle", message: "idle" } });
         this.startedAt = Date.now();
@@ -295,9 +299,26 @@
         return Promise.resolve({ success: true, armed: true });
     };
 
+    MockTransport.prototype.recordingSnapshot = function () {
+        var channels = {}, active = false, now = Date.now();
+        for (var source of recordingSources) {
+            var startedAt = this.recordingStarted[source];
+            active = active || Boolean(startedAt);
+            channels[source] = { active: Boolean(startedAt), desired: Boolean(startedAt),
+                phase: startedAt ? "recording" : "idle", elapsed_ms: startedAt ? now - startedAt : 0 };
+        }
+        return { active, desired: active, phase: active ? "recording" : "idle", channels };
+    };
+
     MockTransport.prototype.gimbal = function (action, payload) {
         if (action === "recordStart" || action === "recordStop") {
-            var recording = { active: action === "recordStart", phase: action === "recordStart" ? "recording" : "stopped", current: { elapsedMs: 0 } };
+            var source = payload?.source;
+            if (!this.connected || this.experimentReadOnly || !recordingSources.includes(source)) {
+                return Promise.reject(new Error("当前页面无法控制录像"));
+            }
+            if (action === "recordStart") this.recordingStarted[source] = this.recordingStarted[source] || Date.now();
+            else delete this.recordingStarted[source];
+            var recording = this.recordingSnapshot();
             this.emit("recordingState", recording);
             return Promise.resolve({ success: true, state: recording });
         }
@@ -352,6 +373,9 @@
     function LiveTransport() {
         TransportBase.call(this);
         this.mode = "live";
+        this.on("recordingState", function (snapshot) {
+            this.recordingChannels = snapshot?.channels;
+        }.bind(this));
         var experimentApi = window.MantaExperimentApi;
         this.experiments = experimentApi?.liveApi(apiFetch);
         this.experimentFeed = experimentApi && new experimentApi.SnapshotFeed(this.experiments, this.emit.bind(this));
@@ -478,6 +502,7 @@
         if (signal) signal.addEventListener("abort", cancel, { once: true });
         // A restarted backend begins a fresh ownership revision sequence.
         this.controlRevision = -1; this.controlSession = null; this.canControl = false;
+        this.recordingChannels = null;
         this.authenticationRequired = false;
         this.connectAbort = controller;
         var assertCurrent = function () {
@@ -575,6 +600,9 @@
             });
         }.bind(this));
         this.socket.on("rover_drive_ack", function (payload) { this.emit("driveAck", payload || {}); }.bind(this));
+        this.socket.on("cinematography_changed", function () {
+            if (this.socket === connectedSocket) this.emit("cinemaChanged");
+        }.bind(this));
         this.socket.on("gimbal_recording_state", function (state) { this.emit("recordingState", state); }.bind(this));
         this.socket.on("gimbal_state", function (state) { this.applyGimbalTrackingState(state); this.emit("gimbalState", state || {}); }.bind(this));
         this.socket.on("gimbal_target", function (target) { this.emit("gimbalTarget", target || {}); }.bind(this));
@@ -588,6 +616,7 @@
         this.socket.on("disconnect", function () {
             if (this.socket !== connectedSocket) return;
             this.experimentFeed?.close();
+            this.recordingChannels = null;
             this.canControl = false;
             this.driveVector = { x: 0, y: 0 }; clearTimeout(this.driveTimer);
             this.emit("connection", { connected: false, degraded: true });
@@ -759,7 +788,7 @@
             uwb: this.selectUwb(telemetry.uwb),
             uwbPath: telemetry.uwbPath,
             ekf: telemetry.ekf || {},
-            armed: Boolean(telemetry.armed),
+            ...(typeof telemetry.armed === "boolean" ? {armed:telemetry.armed} : {}),
             flightMode: telemetry.flightMode || "MANUAL"
         });
     };
@@ -954,6 +983,18 @@
     };
 
     LiveTransport.prototype.gimbal = function (action, payload) {
+        if (action === "recordStart" || action === "recordStop") {
+            if (!this.connected || !this.canControl || this.experimentReadOnly) {
+                return Promise.reject(new Error("请先连接并获取控制权"));
+            }
+            if (action === "recordStart" && !this.recordingChannels?.[payload?.source]) {
+                return Promise.reject(new Error("设备尚未确认支持分路录像"));
+            }
+            // A missing stop source is reserved for the legacy Stop all control.
+            if ((action === "recordStart" || payload?.source !== undefined) && !recordingSources.includes(payload?.source)) {
+                return Promise.reject(new Error("请选择有效的录像来源"));
+            }
+        }
         if ((action === "swim_cap" || action === "vessel") && this.gimbalTrackModes?.[action] !== true) {
             return Promise.reject(new Error(action === "swim_cap" ? "泳帽跟踪模型待接入" : "船体跟踪模型待接入"));
         }

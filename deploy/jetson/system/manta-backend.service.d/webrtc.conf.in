@@ -1,0 +1,3 @@
+[Unit]
+Wants=manta-mediamtx.service
+After=manta-mediamtx.service

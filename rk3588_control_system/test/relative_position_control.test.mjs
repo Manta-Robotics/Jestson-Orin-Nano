@@ -259,12 +259,19 @@ test('actual cinema output sends the selected stereo command to the same motor w
   let at = now;
   const p = new PerceptionService(); p.ingest(packet({ position: { ...packet().position, right_m: 0 } }), now);
   const writes = [], executor = new CinematographyExecutor(config);
+  const send = (out, owner) => { writes.push({ ...out, owner }); return out; };
+  const sendUwbRelativeDrive = serverFunction('sendUwbRelativeDrive', {
+    Date: class extends Date {static now() {return at;}}, normalizeRoverControl: x => x,
+    ROVER_THROTTLE_MIN: -100, ROVER_THROTTLE_MAX: 100, ROVER_STEERING_MIN: -45, ROVER_STEERING_MAX: 45,
+    systemState: { get telemetry(){return selected(p,at);}, isConnected: true },
+    clamp:(x,a,b) => Math.max(a,Math.min(b,x)), sendManualRoverOutput: send, lastRoverCommandAt: 0
+  });
   const start = server.indexOf('  execute(decision, ageMs) {');
   const end = server.indexOf('\n  }\n});\nfunction cinemaBlocker', start) + 4;
   const execute = vm.runInNewContext('(' + server.slice(start, end).trim().replace(/^execute/, 'function') + ')', {
     Date: { now: () => at }, cinemaControlTelemetry: () => selected(p, at), cinemaExecutor: executor,
     systemState: { isConnected: true }, gimbalState: { feedback: { yawDeg: 0 } },
-    cinemaScene: () => null, sendManualRoverOutput: (out, owner) => { writes.push({ ...out, owner }); return out; }, lastRoverCommandAt: 0 });
+    cinemaScene: () => null, sendUwbRelativeDrive, sendManualRoverOutput: send, lastRoverCommandAt: 0 });
   execute(decision, 0);
   at += 100;
   p.ingest(packet({ sequence: 2, captured_at_ms: at, position: { ...packet().position, forward_m: 6.5, right_m: 0 } }), at);
@@ -324,20 +331,20 @@ test('an existing same-target gimbal worker is reused and cinema cannot commande
   assert.equal(start({ mode: 'vessel', cinema: true }).code, 'GIMBAL_ALREADY_OWNED');
 });
 
-test('cinema pivot demand can require one motor below neutral despite zero forward throttle', () => {
+test('gimbal headroom alone cannot create a cinema pivot or reverse a motor', () => {
   const p = new PerceptionService(); p.ingest(packet(), now);
   const executor = new CinematographyExecutor(config);
   executor.step({ now, telemetry: selected(p), connected: true, decision, decisionAt: now, gimbalYawDeg: 150 });
   const result = executor.step({ now: now + 100, telemetry: selected(p, now + 100), connected: true,
     decision, decisionAt: now + 100, gimbalYawDeg: 150 });
-  assert.equal(result.safe, true); assert.equal(result.throttlePercent, 0); assert.ok(result.steeringDegrees > 0);
+  assert.equal(result.safe, true); assert.equal(result.throttlePercent, 0); assert.equal(result.steeringDegrees, 0);
   const normalize = serverFunction('normalizeRoverControl', {
     asFiniteNumber: (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback,
     clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), toPwm: v => Math.round(Math.max(1000, Math.min(2000, v))),
     PWM_CENTER: 1500, PWM_MAX: 2000, ROVER_THROTTLE_MIN: -100, ROVER_THROTTLE_MAX: 100,
     ROVER_STEERING_MIN: -45, ROVER_STEERING_MAX: 45, ROVER_MANUAL_THROTTLE_LIMIT: 100, ROVER_MANUAL_STEERING_LIMIT: 45 });
   const mixed = normalize({ throttle: result.throttlePercent, steering: result.steeringDegrees });
-  assert.ok(mixed.leftPwm > 1500); assert.ok(mixed.rightPwm < 1500);
+  assert.equal(mixed.leftPwm,1500); assert.equal(mixed.rightPwm,1500);
 });
 
 test('a signalled old model still blocks the next camera worker until actual exit', () => {

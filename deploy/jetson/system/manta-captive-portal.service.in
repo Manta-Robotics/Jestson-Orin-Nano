@@ -1,0 +1,16 @@
+[Unit]
+Description=Manta Captive Portal Redirector
+After=network.target manta-hotspot.service manta-backend.service
+Wants=network.target manta-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/python_service.sh scripts/captive_portal_server.py
+Restart=always
+RestartSec=2
+StandardOutput=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/portal.log
+StandardError=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/portal.log
+
+[Install]
+WantedBy=multi-user.target

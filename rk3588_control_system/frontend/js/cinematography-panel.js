@@ -2,14 +2,14 @@ import { perceptionTargetNames as targetNames, perceptionTargetName, stereoTaskS
 
 const endpoint = '/api/cinematography';
 const unavailable = Object.freeze({
-    schema_version: 1, available: false, state: 'unavailable', mode: null, modes: [],
-    reason: '自主运镜服务不可用', can_start: false, can_stop: false, can_set_p: false,
+    schema_version: 1, available: false, state: 'unavailable', recovery: null, last_recovery: null,
+    reason: '自主运镜服务不可用', can_start: false, can_resume: false, can_stop: false, can_set_p: false,
     p_enabled: null, vision_target: 'swimmer', vision_targets: { swimmer: { available: false, reason: null }, swim_cap: { available: false, reason: '泳帽跟踪模型待接入' }, vessel: { available: false, reason: '船体模型待配置' } },
     target_state: null, intent_mode: null, executed_mode: null, gimbal_source: null,
     position_source: null, gimbal_tracking_source: null, target_distance_m: null, uwb_distance_m: null,
     perception_task: null, gimbal_model: null, scene: null
 });
-const states = { unavailable: '未就绪', idle: '待机', starting: '启动中', running: '运镜中', stopping: '停止中', stopped: '已停止', failed: '异常', fault: '已中止', error: '异常' };
+const states = { unavailable: '未就绪', idle: '待机', starting: '启动中', running: '运镜中', paused: '保护暂停', stopping: '停止中', stopped: '已停止', failed: '异常', fault: '已中止', error: '异常' };
 const targets = {
     detected: '已检测到一名泳者', coasting: '视觉预测中', uwb: '使用 UWB 信标',
     searching: '正在寻找泳者', lost: '已丢失目标', idle: '尚未跟踪'
@@ -24,6 +24,13 @@ const blockers = {
     pilot_steering_not_ready: '等待飞控转向配置',
     holding_distance: '目标太近，船体已暂停跟随，云台继续跟踪',
     target_identity_changed: 'UWB 目标信标已变化'
+};
+const delayLabels = {
+    gimbal_age: '云台反馈延迟',
+    decision_age: '画面或策略决策超时',
+    camera_timeout: '相机取帧超时',
+    observation_gap: '画面采样不连续',
+    worker_timeout: '推理返回时画面已过期'
 };
 const sceneRanges = [2, 5, 10, 20, 50, 100, 200];
 
@@ -82,17 +89,64 @@ export function cinemaScenePlot(scene, now = Date.now()) {
         bearing_deg: (Math.atan2(scene.swimmer.east_m, scene.swimmer.north_m) * 180 / Math.PI + 360) % 360 };
 }
 
+function delayDetails(event) {
+    return {
+        source: Object.hasOwn(delayLabels, event.source) ? event.source : null,
+        reason: typeof event.reason === 'string' ? event.reason : ''
+    };
+}
+
+function recoveryNotice(data) {
+    // A complete interruption may occur between polls. Only the board confirms
+    // recovery and expires its history. The UI never infers motion from a timer.
+    if (data.recovery) {
+        const cause = delayLabels[data.recovery.source] || data.recovery.reason || '数据延迟';
+        return cause + '，推进暂停。核验通过后可能自动恢复推进，可点“停止运镜”取消。';
+    }
+    const previous = data.last_recovery;
+    if (!previous) return '';
+    const cause = delayLabels[previous.source] || previous.reason || '数据延迟';
+    const duration = previous.duration_ms > 0 ? ' ' + Math.max(0.1, previous.duration_ms / 1000).toFixed(1) + ' 秒' : '';
+    if (previous.outcome === 'manual' && data.state === 'paused')
+        return cause + '，推进暂停' + duration + '后已转为手动确认。';
+    if (previous.outcome === 'recovered' && data.state === 'running')
+        return cause + '，推进曾暂停' + duration + '，运镜已自动恢复。';
+    return '';
+}
+
 export function normalizeCinematography(data) {
     if (data?.schema_version !== 1 || data.available !== true) {
         return { ...unavailable, reason: typeof data?.reason === 'string' && data.reason || unavailable.reason };
     }
-    const modes = (Array.isArray(data.modes) ? data.modes : []).filter(mode => typeof mode === 'string' && mode.trim() !== '');
+    const paused = data.state === 'paused';
+    const active = data.recovery;
+    const recovery = data.state === 'starting' && active?.active === true ? {
+        ...delayDetails(active), active: true,
+        elapsed_ms: finite(active.elapsed_ms), remaining_ms: finite(active.remaining_ms),
+        stage: active.stage === 'verifying' ? 'verifying' : 'waiting'
+    } : null;
+    const previous = data.last_recovery;
+    const last_recovery = ['recovered', 'manual'].includes(previous?.outcome) ? {
+        ...delayDetails(previous), outcome: previous.outcome,
+        duration_ms: finite(previous.duration_ms), age_ms: finite(previous.age_ms)
+    } : null;
+    const pauseId = (typeof data.pause_id === 'string' && data.pause_id.trim() !== '')
+        || (Number.isSafeInteger(data.pause_id) && data.pause_id >= 0) ? data.pause_id : null;
     return {
         ...unavailable, available: true, state: typeof data.state === 'string' ? data.state : 'unknown',
-        mode: typeof data.mode === 'string' ? data.mode : null, reason: typeof data.reason === 'string' ? data.reason : '',
-        modes: [...new Set(modes)], can_start: data.can_start === true, can_stop: data.can_stop === true,
+        reason: typeof data.reason === 'string' ? data.reason : '',
+        recovery, last_recovery,
+        can_start: !paused && !recovery && data.can_start === true, can_stop: data.can_stop === true,
+        can_resume: paused && pauseId !== null && data.can_resume === true && !data.resume_blocker,
+        pause_id: paused ? pauseId : null,
+        resume_blocker: paused && typeof data.resume_blocker === 'string' ? data.resume_blocker : '',
+        elapsed_ms: finite(data.elapsed_ms), policy_ready: typeof data.policy_ready === 'boolean' ? data.policy_ready : null,
+        waiting: data.waiting === true,
+        intent_continued: typeof data.intent_continued === 'boolean' ? data.intent_continued : null,
+        intent_id: Number.isSafeInteger(data.intent_id) && data.intent_id >= 0 ? data.intent_id : null,
+        hold_interrupted: data.coordination?.worldInterrupted === true,
         p_enabled: typeof data.p_enabled === 'boolean' ? data.p_enabled : null,
-        can_set_p: data.can_set_p === true && typeof data.p_enabled === 'boolean',
+        can_set_p: !paused && !recovery && data.can_set_p === true && typeof data.p_enabled === 'boolean',
         target_state: Object.hasOwn(targets, data.target_state) ? data.target_state : null,
         intent_mode: Object.hasOwn(intents, data.intent_mode) ? data.intent_mode : null,
         executed_mode: Object.hasOwn(intents, data.executed_mode) ? data.executed_mode : null,
@@ -119,18 +173,57 @@ export function cinematographyTargetLabel(data) {
 }
 
 export function canRequestCinematography(data, transport, action) {
-    const key = { start: 'can_start', stop: 'can_stop', vision: 'can_set_p' }[action];
+    const key = { start: 'can_start', resume: 'can_resume', stop: 'can_stop', vision: 'can_set_p' }[action];
     return Boolean(key && data?.available === true && data[key] === true
         && transport?.connected && (transport.mode === 'mock' || (transport.mode === 'live' && transport.canControl === true)));
+}
+
+export function cinemaOperatorStatus(data) {
+    const notice = recoveryNotice(data);
+    if (data.recovery) {
+        const { stage, remaining_ms, reason } = data.recovery;
+        const step = stage === 'verifying' ? '正在核验数据' : '等待新数据';
+        const remaining = remaining_ms > 0 ? ' · 核验窗口剩余 ' + (Math.ceil(remaining_ms / 100) / 10).toFixed(1) + ' 秒' : '';
+        return { status: '推进暂停', notice, reason: reason || delayLabels[data.recovery.source] || '',
+            intent: step + remaining,
+            camera: data.gimbal_source === 'uwb' ? 'UWB 指向 · 推进暂停' : '等待恢复 · 推进暂停' };
+    }
+    const paused = data.state === 'paused';
+    const waiting = !paused && data.can_stop && (data.waiting || ['stereo_unavailable', 'uwb_stale'].includes(data.reason));
+    const status = waiting ? '持续搜索 · 推进停止' : states[data.state] || '状态未知';
+    const reason = [...new Set([data.reason, data.resume_blocker].filter(Boolean).map(key => blockers[key] || key))];
+    if (paused) {
+        reason.push(data.can_resume ? '确认可安全推进后，点击继续运镜' : '推进暂停，等待恢复条件');
+        return { status, notice, reason: reason.join(' · '), intent: '等待手动继续', camera: '保护暂停 · 推进停止' };
+    }
+    let intent = '—', camera = '运镜待机 · 云台未接管';
+    if (data.state === 'starting') {
+        const elapsed = data.elapsed_ms != null && data.elapsed_ms >= 0 ? ' · ' + Math.floor(data.elapsed_ms / 1000) + ' 秒' : '';
+        intent = (data.policy_ready === false ? '策略加载中' : waiting ? '等待定位' : '等待有效决策') + elapsed;
+        camera = data.gimbal_source === 'uwb' ? 'UWB 指向 · 推进暂停' : '启动中 · 推进暂停';
+    } else if (data.state === 'running') {
+        camera = data.gimbal_source === 'uwb' ? 'UWB 指向'
+            : data.p_enabled ? '云台独立视觉 · ' + perceptionTargetName(data.vision_target) : '等待云台反馈';
+        if (data.intent_mode) {
+            const prefix = data.intent_continued === true ? '延续' : data.intent_continued === false ? '新选' : '';
+            intent = prefix + intents[data.intent_mode] + (data.intent_id == null ? '' : ' #' + data.intent_id);
+            if (data.hold_interrupted) intent += ' · 距离保护接管';
+            if (data.executed_mode === 'STOP') intent += ' · 零推进指令';
+        }
+    }
+    if (waiting) camera = '运镜搜索中 · 推进停止';
+    return { status, notice, reason: reason.join(' · '), intent, camera };
 }
 
 function mount(preview, request) {
     const panel = document.getElementById('cinematographyPanel');
     panel.innerHTML = `
       <header class="cinema-heading">
-        <div><h2 id="cinematographyTitle" tabindex="-1">自主运镜</h2><p>相机画面与目标相对态势</p></div>
+        <div><h2 id="cinematographyTitle" tabindex="-1">PPO 自主运镜</h2><p>相机画面与目标相对态势</p></div>
         <span id="cinematographyStatus" role="status"></span>
       </header>
+      <div id="cinematographyRecoveryNotice" role="alert" aria-atomic="true" hidden
+           style="position:sticky;top:0;z-index:2;padding:9px 14px;background:#ffdc89;color:#372300;font-weight:700;font-size:14px;line-height:1.45"></div>
       <div class="cinema-workbench">
         <section class="cinema-scene" aria-labelledby="cinemaSceneTitle">
           <div class="cinema-section-heading"><div><h3 id="cinemaSceneTitle">本船与目标</h3><p id="cinemaSceneOrientation">以本船为中心，北向朝上</p></div><span id="cinemaSceneSource" class="cinema-source">等待数据</span></div>
@@ -178,9 +271,9 @@ function mount(preview, request) {
             <div><dt>策略意图</dt><dd id="cinematographyIntent">—</dd></div>
           </dl>
           <div class="cinema-commands">
-            <label id="cinematographyModeLabel" hidden>运镜模式 <select id="cinematographyMode"></select></label>
             <div class="cinema-actions">
               <button type="button" class="experiment-secondary" data-cinema-action="start" disabled>启动运镜</button>
+              <button type="button" class="experiment-secondary" data-cinema-action="resume" hidden disabled>继续运镜</button>
               <button type="button" class="experiment-secondary" data-cinema-action="stop" disabled>停止运镜</button>
             </div>
             <p id="cinematographyReason" class="experiment-status"></p>
@@ -194,8 +287,8 @@ function mount(preview, request) {
       </div>`;
     const find = selector => panel.querySelector(selector);
     const status = find('#cinematographyStatus');
+    const notice = find('#cinematographyRecoveryNotice');
     const reason = find('#cinematographyReason');
-    const mode = find('#cinematographyMode');
     const vision = find('#cinematographyVision');
     const actionStatus = find('#cinematographyActionStatus');
     const disarm = find('[data-cinema-disarm]');
@@ -216,7 +309,7 @@ function mount(preview, request) {
         const bearing = Math.atan2(swimmer.east_m, swimmer.north_m) * 180 / Math.PI;
         const yaw = (bearing - heading + 540) % 360 - 180;
         return normalizeCinematography({
-            schema_version: 1, available: true, state: demo.running ? 'running' : 'idle', mode: 'relative_follow', modes: ['relative_follow'],
+            schema_version: 1, available: true, state: demo.running ? 'running' : 'idle',
             reason: waiting ? '本地界面模拟 · 船体模型待配置，暂不可启动视觉运镜' : '本地界面模拟，未读取板端数据',
             can_start: !demo.running && !waiting, can_stop: demo.running, can_set_p: true,
             p_enabled: demo.p_enabled, vision_target: demo.vision_target,
@@ -283,10 +376,13 @@ function mount(preview, request) {
 
     function render() {
         const simulated = preview.state.transportMode === 'mock';
-        const waiting = data.can_stop && ['stereo_unavailable', 'uwb_stale'].includes(data.reason);
-        status.textContent = (simulated ? '演示 · ' : '') + (waiting ? '持续搜索 · 推进停止' : states[data.state] || '状态未知');
+        const operator = cinemaOperatorStatus(data);
+        status.textContent = (simulated ? '演示 · ' : '') + operator.status;
         status.dataset.state = data.state;
-        reason.textContent = [blockers[data.reason] || data.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
+        // Keep countdown changes out of the assertive live region.
+        notice.hidden = !operator.notice;
+        if (notice.textContent !== operator.notice) notice.textContent = operator.notice;
+        reason.textContent = [operator.reason, (!simulated && authority?.connected && !authority.canControl) ? '当前页面只读' : ''].filter(Boolean).join(' · ');
         vision.checked = data.p_enabled === true;
         const visualReady = data.vision_targets[data.vision_target]?.available === true;
         vision.disabled = busy || !canRequestCinematography(data, authority, 'vision');
@@ -315,22 +411,14 @@ function mount(preview, request) {
             else button.removeAttribute('aria-description');
         }
         find('#cinematographyTarget').textContent = cinematographyTargetLabel(data);
-        find('#cinematographyIntent').textContent = data.intent_mode === 'WORLD_HOLD' && data.executed_mode === 'STOP'
-            ? '原地停机（策略请求原地保持）' : intents[data.intent_mode] || '—';
-        if (cameraMode) cameraMode.textContent = waiting ? '运镜搜索中 · 推进停止' : data.state !== 'running' ? '运镜待机 · 云台未接管'
-            : data.p_enabled ? `云台独立视觉：${perceptionTargetName(data.vision_target)}` : '视觉关闭 · UWB 指向';
+        find('#cinematographyIntent').textContent = operator.intent;
+        if (cameraMode) cameraMode.textContent = operator.camera;
         renderScene(simulated);
-        const signature = JSON.stringify(data.modes);
-        if (mode.dataset.signature !== signature) {
-            mode.dataset.signature = signature;
-            const previous = mode.value;
-            mode.replaceChildren(...data.modes.map(name => new Option(name, name)));
-            if (data.modes.includes(previous)) mode.value = previous;
-            else if (data.modes.includes(data.mode)) mode.value = data.mode;
+        for (const button of actions) {
+            const action = button.dataset.cinemaAction;
+            button.hidden = action === 'resume' ? data.state !== 'paused' : action === 'start' && data.state === 'paused';
+            button.disabled = busy || !canRequestCinematography(data, authority, action);
         }
-        find('#cinematographyModeLabel').hidden = data.modes.length <= 1;
-        mode.disabled = busy || !canRequestCinematography(data, authority, 'start');
-        for (const button of actions) button.disabled = busy || !canRequestCinematography(data, authority, button.dataset.cinemaAction);
         disarm.hidden = !preview.state.armed;
         disarm.disabled = !authority?.canControl || !authority.connected || preview.state.disarmPending;
     }
@@ -404,7 +492,7 @@ function mount(preview, request) {
             command('vision', { p_enabled: data.p_enabled === true, vision_target: target });
     });
     for (const button of actions) button.addEventListener('click', () => command(button.dataset.cinemaAction,
-        button.dataset.cinemaAction === 'start' && data.modes.includes(mode.value) ? { mode: mode.value } : {}));
+        button.dataset.cinemaAction === 'resume' ? { pause_id: data.pause_id } : {}));
     find('[data-cinema-device]').addEventListener('click', () => preview.showView('device'));
     disarm.addEventListener('click', () => {
         if (!disarm.disabled && authority?.canControl && preview.state.armed) document.getElementById('disarmButton').click();
@@ -426,6 +514,9 @@ function mount(preview, request) {
         render();
         if (authority) subscriptions = [
             authority.on('controlSession', render),
+            // Wake the read-only status request on both edges of a short gap.
+            // The socket event itself grants no permission and carries no state.
+            authority.on('cinemaChanged', () => { pending?.abort(); pending = null; return refresh(); }),
             authority.on('connection', () => { pending?.abort(); pending = null; refresh(); })
         ];
         find('h2').focus({ preventScroll: true });

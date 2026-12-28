@@ -1,0 +1,5 @@
+# MANTA_SWIMMER_REPLAY_20261102
+[Service]
+Environment="SWIMMER_PYTHON_EXEC=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv-gpu/bin/python3"
+Environment="SWIMMER_LD_LIBRARY_PATH=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv-gpu/cusparselt/usr/lib/aarch64-linux-gnu"
+Environment="SWIMMER_YOLO_CONFIG_DIR=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv-gpu/yolo-config"

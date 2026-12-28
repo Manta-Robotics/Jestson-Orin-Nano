@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { PureStereoVessel } from './pure_stereo_vessel.js';
+import { logFusion } from './vision_fusion_log.js';
 import { VesselTracker, vesselFeed } from './vessel_tracker.js';
 import path from 'node:path';
 import { FUSION_DEFAULTS, validateFusionConfig } from '../frontend/js/uwb-vision-core.js';
@@ -7,7 +9,7 @@ import { evaluateUwbStereo } from './uwb_stereo_fusion.js';
 import { PERCEPTION_TARGETS } from './perception_service.js';
 
 export function installUwbVisionApi(app, { filename, getInputs, getStereo = () => null, model = '', defaults = {},
-    clock = Date.now, getTaskState = null, getTargetCapabilities = () => ({}),
+    clock = Date.now, getTaskState = null, feed = vesselFeed(), threeCameraVessel = false, getTargetCapabilities = () => ({}),
     followInProgress = () => false, onFollowSourceChange = () => {} }) {
     let config = { ...FUSION_DEFAULTS, ...validateFusionConfig(defaults) }, enabled = false;
     if (fs.existsSync(filename)) {
@@ -15,7 +17,8 @@ export function installUwbVisionApi(app, { filename, getInputs, getStereo = () =
         catch (error) { console.error('[UWB Vision] Invalid saved config; using uncalibrated defaults:', error.message); }
     }
     let followSource = 'uwb', visionTarget = 'swimmer';
-    const tracker = new VesselTracker(), feed = vesselFeed();
+    const tracker = new VesselTracker(), rig = new PureStereoVessel();
+    const pureVessel = () => threeCameraVessel && typeof getTaskState === 'function' && followSource === 'stereo' && visionTarget === 'vessel';
     // Standalone services without task ownership use their single calibrated channel.
     const tracking = () => typeof getTaskState === 'function' && followSource === 'uwb+vision' && visionTarget === 'vessel' && enabled;
     let timer;
@@ -23,29 +26,43 @@ export function installUwbVisionApi(app, { filename, getInputs, getStereo = () =
         if (source !== followSource || target !== visionTarget) onFollowSourceChange(source, target);
         if (source !== followSource || target !== visionTarget) {
             tracker.reset();
+            rig.reset();
+            feed.stop();
             clearInterval(timer);
             timer = null;
         }
         followSource = source;
         visionTarget = target;
         enabled = source === 'uwb+vision';
-        if (tracking() && !timer) {
+        if ((tracking() || pureVessel()) && !timer) {
             timer = setInterval(() => {
-                if (!tracking()) return;
+                if (!tracking() && !pureVessel()) return;
                 const task = getTaskState();
-                if (!task?.owners?.includes('follow')) { tracker.reset(); return; }
+                if (!task?.owners?.includes('follow')) { tracker.reset(); rig.reset(); feed.stop(); return; }
                 evaluate(clock(), true, task);
             }, 50);
             timer.unref();
         }
     }
     const evaluate = (now, advance = false, task = null) => {
+        if (pureVessel()) {
+            const active = task ?? getTaskState();
+            if (!advance) return rig.read(active,now);
+            return rig.step(active,getStereo('vessel',now),feed(now,active),now);
+        }
         if (followSource === 'stereo') return stereoDiagnostics(getStereo(visionTarget, now), now);
         const input = { ...getInputs(now, visionTarget), enabled, config, now };
-        if (!tracking()) return evaluateUwbStereo(input);
+        if (!tracking()) {
+            const out = evaluateUwbStereo(input);
+            if (advance) logFusion(input, out, 'guidance');
+            return out;
+        }
         input.task = task ?? getTaskState();
         input.feed = feed(now, input.task);
-        return advance ? tracker.step(input) : tracker.preview(input);
+        if (!advance) return tracker.preview(input);
+        const out = tracker.step(input);
+        logFusion(input, out, task ? 'timer' : 'guidance');
+        return out;
     };
     const read = () => {
         const state = evaluate(clock());
@@ -58,8 +75,12 @@ export function installUwbVisionApi(app, { filename, getInputs, getStereo = () =
             if (unavailable) blocker = capability.reason || '双目模型未配置';
             else if (taskFailed) blocker = perception_task.reason || '双目模型启动失败';
             else if (followSource === 'stereo' && !(perception_task?.target_type === visionTarget
-                && perception_task.position_ready && state.result?.valid)) {
+                && (state.stereoRig || perception_task.position_ready) && state.result?.valid)) {
                 if (perception_task?.loaded_target !== visionTarget) blocker = '等待双目模型加载';
+                else if (state.stereoRig?.reason==='calibration_missing') blocker='双目安装标定不可用';
+                else if (state.stereoRig?.reason==='need_pair') blocker='等待至少两路有效测距';
+                else if (state.stereoRig) blocker = state.stereoRig.reason === 'conflict'
+                    ? '多路船体位置不一致，等待确认' : '等待三路双目有效船体位置';
                 else if (!state.observation) blocker = perception_task.reason === 'observation_expired' ? '双目观测已过期' : '等待首帧双目观测';
                 else if (state.observation.selection_reason === 'ambiguous') blocker = '检测到多个候选，等待单一目标';
                 else if (state.observation.status === 'no_target') blocker = '未检测到目标';
@@ -109,6 +130,16 @@ export function installUwbVisionApi(app, { filename, getInputs, getStereo = () =
         enabled = req.body.enabled;
         return res.json(read());
     });
-    return { read, get followSource() { return followSource; }, get visionTarget() { return visionTarget; }, guidance: now => followSource === 'uwb+vision' ? evaluate(now, true) : null,
+    // 仅跟随入口选择三路。纯双目丢点必须返回空值，禁止退回未转换的 01 观测。
+    const followPerception = { latest(source,target,now) {
+        if (source !== 'stereo' || target !== visionTarget || followSource !== 'stereo') return null;
+        return pureVessel() ? evaluate(now,true).observation : getStereo(target,now);
+    } };
+    return { read, followPerception,
+        rigDisplay: () => {
+            const task = pureVessel() && getTaskState();
+            return task?.owners?.includes('follow') ? rig.read(task,clock()).stereoRig.display : null;
+        },
+        get followSource() { return followSource; }, get visionTarget() { return visionTarget; }, guidance: now => followSource === 'uwb+vision' ? evaluate(now, true) : null,
         stop: () => selectSource('uwb') };
 }

@@ -2,6 +2,11 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import time, threading
+
+# Use the original capture clock for both manual preview paths.
+DEPTH_MAX_NS = 350_000_000
+XY_MAX_NS = 400_000_000
+
 class FrameBank:
     def __init__(self):
         self.buffers=[deque(maxlen=5) for _ in range(3)]
@@ -44,12 +49,22 @@ class LivePreview:
         self.bank=FrameBank();self.pool=ThreadPoolExecutor(3,thread_name_prefix='xy')
         self.busy=[None]*3;self.pending=deque();self.seq=[0]*3
         self.module.results=EngineResults(self.event)
-        self.age=.320
+
+    def locate_current(self,k,pair,hit,matcher,stamp):
+        if not 0 <= time.time_ns()-stamp <= DEPTH_MAX_NS:
+            return None
+        if k in (0, 2):
+            return self.locate(k,pair,hit,matcher,stamp,patch_fallback=True)
+        return self.locate(k,pair,hit,matcher,stamp)
+
     def try_finish(self,force=False):
         now=self.clock()
         while self.pending:
             group=self.pending[0];futures=group['futures']
-            if not force and now-group['t']<.235 and not all(f is None or f.done() for f in futures):return
+            now_ns=time.time_ns()
+            if not force and any(f is not None and not f.done() and
+                                 0<=now_ns-group['v'][k]['n']<XY_MAX_NS
+                                 for k,f in enumerate(futures)):return
             self.pending.popleft()
             for k,f in enumerate(group.pop('futures')):
                 row=group['v'][k]
@@ -61,7 +76,7 @@ class LivePreview:
                             row['skip']='error_depth'
                             print('depth task failed',type(e).__name__,flush=True)
                     else:row['skip']='late_depth'
-                if now-row['due']>self.age:
+                if not 0<=now_ns-row['n']<=XY_MAX_NS:
                     row['xy']=None;row['skip']='stale'
             group['end']=round(now,5)
             self.emit(group)
@@ -91,13 +106,18 @@ class LivePreview:
                 raw=(hit[2] or {}).get('measured_box')
                 box=list(map(float,raw)) if raw is not None else None
                 valid=state not in ('pending','loading','ready','expired','error','paused',None)
+                precomputed = meta.get('lab_xy')
                 row=info[k]=dict(n=n,i=i,pts=pts,due=round(due,5),new=True,ready=valid,state=state,
-                    tracking=meta.get('tracking_state'),box=box,score=meta.get('score'),ts=stamp//1000000,meta=meta,xy=None,det_s=round(self.clock(),5))
-                if box and state=='detected' and row['tracking']=='observed' and 'display_eye' not in meta:
+                    tracking=meta.get('tracking_state'),box=box,score=meta.get('score'),ts=stamp//1000000,meta=meta,xy=precomputed,det_s=round(self.clock(),5))
+                if precomputed is not None:
+                    # stereo_lab already performed the same-frame disparity and
+                    # range checks. Do not run the legacy depth worker again.
+                    row['ready'] = True
+                elif box and state=='detected' and row['tracking']=='observed' and 'display_eye' not in meta:
                     if self.busy[k] is not None and not self.busy[k].done():
                         row['skip']='busy_depth'
-                    elif self.clock()-due<.25:
-                        work[k]=self.busy[k]=self.pool.submit(self.locate,k,pair,dict(xyxy=box,confidence=meta.get('score') or 0.),self.matchers[k],stamp)
+                    elif 0<=time.time_ns()-stamp<=DEPTH_MAX_NS:
+                        work[k]=self.busy[k]=self.pool.submit(self.locate_current,k,pair,dict(xyxy=box,confidence=meta.get('score') or 0.),self.matchers[k],stamp)
                     else:row['skip']='expired'
             self.try_finish()
             if not wait or self.clock()>=deadline:break

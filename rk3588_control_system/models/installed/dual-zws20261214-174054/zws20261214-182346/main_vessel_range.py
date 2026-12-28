@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from stereo_points import main_position
+from manta_cuda import template_match
 
 class MainVesselRange:
     def __init__(self, path=None):
@@ -32,7 +33,7 @@ class MainVesselRange:
         if hi-lo<6 or y<r+2 or y+r+2>=a.shape[0] or x<r or x+r>=a.shape[1]:return
         patch=a[y-r:y+r+1,x-r:x+r+1]
         search=b[y-r-2:y+r+3,lo-r:hi+r+1]
-        corr=cv2.matchTemplate(search,patch,cv2.TM_CCOEFF_NORMED)
+        corr=template_match(search,patch,cv2.TM_CCOEFF_NORMED)
         _,s,_,(i,j)=cv2.minMaxLoc(corr)
         if s<.78 or i==0 or i+1==corr.shape[1]:return
         left,right=float(corr[j,i-1]),float(corr[j,i+1])

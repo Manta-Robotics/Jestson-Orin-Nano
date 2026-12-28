@@ -1,0 +1,22 @@
+[Unit]
+Description=Manta MAVLink Bridge
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+Environment=PYTHONUNBUFFERED=1
+Environment=MAVLINK20=1
+Environment=MANTA_CONFIG_FILE=@HOME@/.config/manta/jetson-web.json
+UMask=0027
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/python_service.sh backend/mavlink_bridge.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+StandardOutput=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/mavlink.log
+StandardError=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/mavlink.log
+
+[Install]
+WantedBy=multi-user.target

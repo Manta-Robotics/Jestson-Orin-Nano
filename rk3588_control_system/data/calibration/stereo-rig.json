@@ -1,0 +1,177 @@
+{
+  "schema": 1,
+  "mode": "reference",
+  "origin": "02_midpoint",
+  "frame": "body_frd",
+  "reference": "camera_optical_rdf",
+  "units": "m",
+  "optics": {
+    "side": {
+      "model": "fisheye",
+      "sha256": "3ddbe07d21f20a158f9d9f4d3ba542ae3d240bbab75eb66c6b80a866a0a083b2"
+    },
+    "main": {
+      "model": "pinhole",
+      "sha256": "9878e28f02ca434d06b6db8fe2cc93e01b5368d5a0250d4d3441ffc44587f6b1"
+    }
+  },
+  "rig_id": null,
+  "pairs": [
+    {
+      "camera": 1,
+      "optical": "side",
+      "origin": "first_raw_eye",
+      "mount_id": null,
+      "T_body_from_camera": null
+    },
+    {
+      "camera": 2,
+      "optical": "main",
+      "origin": "first_raw_eye",
+      "mount_id": null,
+      "T_body_from_camera": null
+    },
+    {
+      "camera": 3,
+      "optical": "side",
+      "origin": "first_raw_eye",
+      "mount_id": null,
+      "T_body_from_camera": null
+    }
+  ],
+  "manual_range_calibration": {
+    "schema": 1,
+    "id": "marked-vessel-20261224",
+    "usage": "manual_preview_only",
+    "control_eligible": false,
+    "quantity": "horizontal_distance_m",
+    "reference": "vessel_center",
+    "target": "black_vessel_two_red_handle_marks",
+    "origin": "each_stereo_midpoint",
+    "eyes": "separate_180deg_upright",
+    "size_px": [
+      1280,
+      720
+    ],
+    "extrinsics_status": "unmeasured",
+    "mounts_source": "existing_planar_estimates_not_measured",
+    "mounts_right_forward_m_yaw_deg": [
+      [
+        -0.184,
+        -0.184,
+        -67.6
+      ],
+      [
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.184,
+        -0.184,
+        67.6
+      ]
+    ],
+    "baseline_m": [
+      0.05921791,
+      0.06269198,
+      0.05921791
+    ],
+    "planar_model_sha256": "ad71df6cc9c347166364a4c55daba91f1da3b7bb5c3d402cba6de7e93396bdfa",
+    "side_method": "upright_patch_disparity_gain_by_bearing_rad",
+    "side_dy": "upright_second_minus_first_px",
+    "main_method": "paired_marks_midpoint_factor",
+    "main_dy": "upright_first_minus_second_px",
+    "cameras": {
+      "01": {
+        "crops": [
+          [
+            800,
+            0,
+            0,
+            true
+          ],
+          [
+            800,
+            0,
+            0,
+            true
+          ]
+        ],
+        "origin": "01_midpoint",
+        "reference": "vessel_center",
+        "samples_m": [
+          0.875
+        ],
+        "dy": -8.967732292214919,
+        "angles": [
+          -0.07582240767713357
+        ],
+        "gains": [
+          0.9460636176378007
+        ],
+        "span_m": 0.1478862146042795,
+        "min_px": 66,
+        "max_px": 127,
+        "min_m": 0.735,
+        "max_m": 1.015
+      },
+      "02": {
+        "sensor": "02",
+        "origin": "02_midpoint",
+        "reference": "vessel_center",
+        "measured_m": 0.76,
+        "raw_median_m": 0.8014628196624571,
+        "factor": 0.9482660721804668,
+        "vertical_px": -16.907582939255164,
+        "span_m": 0.17977019080742887,
+        "samples": [
+          "1798117396051469479",
+          "1798117426781867191",
+          "1798117427977892783",
+          "1798117429173926191",
+          "1798117430473950671",
+          "1798117431669983159",
+          "1798117432866022903"
+        ],
+        "date": "2026-12-24"
+      },
+      "03": {
+        "crops": [
+          [
+            800,
+            0,
+            0,
+            true
+          ],
+          [
+            880,
+            100,
+            -9,
+            false
+          ]
+        ],
+        "origin": "03_midpoint",
+        "reference": "vessel_center",
+        "samples_m": [
+          0.815,
+          0.87
+        ],
+        "dy": 0.1462650581853353,
+        "angles": [
+          0.1446368677801422,
+          0.30479498680077866
+        ],
+        "gains": [
+          0.6479566163805438,
+          0.5925033735004793
+        ],
+        "span_m": 0.14703435603049642,
+        "min_px": 1,
+        "max_px": 63,
+        "min_m": 0.675,
+        "max_m": 1.01
+      }
+    }
+  }
+}

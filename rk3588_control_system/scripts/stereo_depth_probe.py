@@ -47,6 +47,8 @@ class StereoProbe:
         self.num_disparities = max(16, max_disparity)
         self.left_matcher = self.matcher(0)
         self.right_matcher = self.matcher(-self.num_disparities + 1)
+        self._gpu_pipeline = None
+        self._gpu_disabled = False
         center_x, center_y = (size // 2 for size in self.work_size)
         radius = round(40 * self.work_size[0] / WORK_SIZE[0])
         self.rows, self.columns = np.mgrid[center_y-radius:center_y+radius+1, center_x-radius:center_x+radius+1]
@@ -59,13 +61,46 @@ class StereoProbe:
         )
 
     def rectify_left(self, frame):
+        pipeline = self._gpu()
+        if pipeline is not None and pipeline.gpu is not None:
+            return pipeline.rectify_left(frame)
+        return self.rectify_left_cpu(frame)
+
+    def rectify_left_cpu(self, frame):
         return cv2.remap(frame[:, :EYE_SIZE[0]], *self.left_maps, cv2.INTER_LINEAR)
 
     def disparities(self, frame):
+        pipeline = self._gpu()
+        if pipeline is not None and pipeline.gpu is not None:
+            try:
+                _, pending = pipeline.start(frame, False)
+                return pending.result()
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._gpu_disabled = True
+                print(f'Stereo GPU disparity unavailable, CPU SGBM fallback: {exc}',
+                      file=sys.stderr, flush=True)
+        return self.disparities_cpu(frame)
+
+    def disparities_cpu(self, frame):
         left_raw, right_raw = np.hsplit(frame, 2)
         left = cv2.remap(cv2.cvtColor(left_raw, cv2.COLOR_BGR2GRAY), *self.left_maps, cv2.INTER_LINEAR)
         right = cv2.remap(cv2.cvtColor(right_raw, cv2.COLOR_BGR2GRAY), *self.right_maps, cv2.INTER_LINEAR)
         return self.left_matcher.compute(left, right) / 16.0, self.right_matcher.compute(right, left) / 16.0
+
+    def _gpu(self):
+        if self._gpu_disabled:
+            return None
+        if self._gpu_pipeline is None:
+            try:
+                from manta_cuda import StereoPipeline
+                self._gpu_pipeline = StereoPipeline(self, self)
+                if self._gpu_pipeline.gpu is None:
+                    self._gpu_disabled = True
+            except (ImportError, OSError, AttributeError, ValueError, RuntimeError) as exc:
+                self._gpu_disabled = True
+                print(f'Stereo GPU setup unavailable, CPU SGBM fallback: {exc}',
+                      file=sys.stderr, flush=True)
+        return self._gpu_pipeline
 
     def measure_disparities(self, left_disparity, right_disparity, region=None):
         rows, columns = region if region is not None else (self.rows, self.columns)

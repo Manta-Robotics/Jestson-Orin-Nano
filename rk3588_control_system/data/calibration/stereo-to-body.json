@@ -1,0 +1,25 @@
+{
+  "calibration_id": "stereo-front-mount-roll180-20261206",
+  "rotation_body_from_camera": [
+    [
+      0,
+      0,
+      1
+    ],
+    [
+      -1,
+      0,
+      0
+    ],
+    [
+      0,
+      -1,
+      0
+    ]
+  ],
+  "translation_body_m": [
+    0.0,
+    0,
+    0
+  ]
+}

@@ -28,7 +28,7 @@ async function fixture(t, { retain = false } = {}) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => { access.close(); io.disconnectSockets(true); server.closeAllConnections(); await new Promise(resolve => io.close(resolve)); });
-  return { base: `http://127.0.0.1:${server.address().port}`, lost, commands, advance: ms => { clock += ms; } };
+  return { access, base: `http://127.0.0.1:${server.address().port}`, lost, commands, advance: ms => { clock += ms; } };
 }
 
 test('private control PIN persists, stays out of configuration and rejects invalid overrides', t => {
@@ -98,8 +98,11 @@ test('session expiry and logout revoke channels and control; release stops a ret
   const f = await fixture(t, { retain: true }), client = 'test-owner-0000000001';
   const cookie = await pair(f.base, client), request = api(f.base, cookie, client);
   const owner = channel(t, f.base, cookie, client); await owner.ready;
+  assert.equal(f.access.ownerConnected(),false);
   await request('/api/control/claim', {});
+  assert.equal(f.access.ownerConnected(),true);
   owner.socket.close(); await until(() => f.lost.includes('transport_lost'));
+  assert.equal(f.access.ownerConnected(),false, 'a retained token cannot resume propulsion');
   assert.equal((await (await request('/api/status')).json()).controlSession.canControl, true);
   assert.equal((await request('/api/control/rover', { throttle: 20 })).status, 403, 'transport loss revokes manual commands even for a retained autonomous owner');
   assert.equal((await request('/api/control/release', {})).status, 200);
@@ -107,6 +110,7 @@ test('session expiry and logout revoke channels and control; release stops a ret
   const reconnect = channel(t, f.base, cookie, client); await reconnect.ready;
   await request('/api/control/claim', {});
   f.advance(60001);
+  assert.equal(f.access.ownerConnected(),false);
   assert.equal((await request('/api/status')).status, 401);
   assert.ok(f.lost.includes('session_expired'));
   await until(() => reconnect.socket.readyState === 3);

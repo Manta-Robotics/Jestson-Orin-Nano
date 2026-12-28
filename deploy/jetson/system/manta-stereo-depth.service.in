@@ -1,0 +1,17 @@
+[Unit]
+Description=Manta USB stereo depth readout
+After=manta-backend.service
+Wants=manta-backend.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+ExecStart=/usr/bin/python3 -s -u @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/stereo_depth_probe.py --calibration @HOME@/Pixhawk_RK3588/rk3588_control_system/data/calibration/stereo-usb-1280x720.npz
+Restart=on-failure
+RestartSec=2
+Nice=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

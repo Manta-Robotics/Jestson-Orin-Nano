@@ -7,10 +7,16 @@ export function openCinemaPolicy(root, callbacks) {
   const python = process.env.MANTA_PPO_PYTHON || process.env.SWIMMER_PYTHON_EXEC || process.env.PYTHON_EXEC ||
     ['.venv-gpu/bin/python3','.venv/bin/python'].map(p=>path.join(root,p)).find(p=>existsSync(p)) || 'python3';
   const env = {...process.env, PYTHONUNBUFFERED:'1'};
+  // NumPy creates its pool at import, before torch.set_num_threads(1).
+  // Scope the default to this child. Keep an operator's explicit override.
+  env.OPENBLAS_NUM_THREADS ||= '1';
   if (process.env.SWIMMER_LD_LIBRARY_PATH) env.LD_LIBRARY_PATH = process.env.SWIMMER_LD_LIBRARY_PATH;
-  const child = spawn(python, ['-u', path.join(root,'scripts','cinematography_policy.py')], {cwd:root, env, stdio:['pipe','pipe','pipe']});
+  const args = ['-u', path.join(root,'scripts','cinematography_policy.py')];
+  // Jetson camera timestamps and Python monotonic time share CLOCK_MONOTONIC.
+  if (process.platform === 'linux') args.push('--live-clock');
+  const child = spawn(python, args, {cwd:root, env, stdio:['pipe','pipe','pipe']});
   let closed = false, diagnostic = '';
-  const failed = message => { if (!closed) callbacks.error(message); };
+  const failed = (message, runtime) => { if (!closed) callbacks.error(message, runtime); };
   child.on('error', e => failed(e.message));
   child.stdin.on('error', e => failed(e.message));
   child.stderr.on('data', chunk => { diagnostic = (diagnostic + chunk).slice(-512); });
@@ -19,15 +25,25 @@ export function openCinemaPolicy(root, callbacks) {
     if (closed) return;
     try {
       const packet = JSON.parse(line);
-      if (packet.type === 'ready') callbacks.ready(packet.policyVersion);
-      else if (packet.type === 'sample') callbacks.sample(packet);
-      else failed(packet.reason || '策略进程返回未知消息');
+      if (packet.type === 'ready') callbacks.ready(packet.policyVersion, packet.runtime);
+      else if (packet.type === 'sample' || packet.type === 'observation_gap') callbacks.sample(packet);
+      else failed(packet.reason || '策略进程返回未知消息', packet.runtime);
     } catch (error) { failed(error.message); }
   });
-  child.once('close', code => failed('策略进程退出 ('+code+') '+diagnostic.trim()));
+  const exited = new Promise(resolve => child.once('close', (code, signal) => {
+    resolve();
+    failed('策略进程退出 (' + (signal || code) + ') ' + diagnostic.trim());
+  }));
   return {
+    closed: exited,
     send(frame) { if (!closed) child.stdin.write(JSON.stringify(frame)+'\n'); },
-    close() { closed = true; lines.close(); child.stdin.end(); child.kill(); }
+    close() {
+      if (closed) return;
+      closed = true;
+      lines.close();
+      child.stdin.end();
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    }
   };
 }
 

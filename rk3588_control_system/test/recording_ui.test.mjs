@@ -56,7 +56,7 @@ test('a delayed TF encoding query cannot restart TF recording after a manual sto
   let finishQuery, desired = true;
   const commands = [];
   const box = { tfSyncBusy: false, recordingConfig: { tf_sync_enabled: true },
-    gimbalRecorder: { state: () => ({ desired }) },
+    a8Recorder: { state: () => ({ desired }) },
     cameraRecorder: { status: {}, getEncoding: () => new Promise(resolve => { finishQuery = resolve; }),
       setRecording: async value => { commands.push(value); } },
     addLog() {}, io: { emit() {} }, buildRecordingState: () => ({}) };

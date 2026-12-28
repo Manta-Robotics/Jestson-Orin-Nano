@@ -159,6 +159,52 @@ test('scene state keeps at most 60 distinct measured relative positions and repo
 });
 
 
+test('reported worker durations cannot refresh a stale observation or mask stop latency', async t => {
+  const {s, frames, tick, reply, drive} = controlledSession(t);
+  const events = [];
+  s.board.event = (type, data) => events.push({type, data});
+  s.board.execute = (d,age) => { drive.push([d.intentId,age]); return {safe:true, drive:{gate:'tracking'}}; };
+  await tick(1000);
+  reply(frames[0], 1, {pipeline:{release:'frame', readMs:999, actorMs:3}});
+  await tick(1150);
+  await tick(1250);
+  await tick(1450);
+  await tick(1650);
+  await tick(1900);
+  s.board.releaseCamera = () => { s.clock = () => 2400; };
+  await tick(2010);
+  const row = events.find(e=>e.type==='timing').data.pipeline;
+  assert.equal(row.at_ms,2010);
+  assert.equal(row.observation_age_ms,1010);
+  assert.equal(row.pending_ms,760);
+  assert.equal(row.pending_frame,'a/2');
+  assert.equal(s.phase,'paused');
+  assert.match(drive.at(-1),/策略或画面超时/);
+  reply(frames[1], 2, {pipeline:{readyMs:2400}});
+  assert.equal(s.decision,null);
+});
+
+test('early worker release preserves the next request and the original observation clock', async t => {
+  const {s,frames,tick,reply,drive} = controlledSession(t);
+  const records = [];
+  s.board.event = (k,d) => { if(k==='decision') records.push(d.pipeline); };
+  await tick(1000); reply(frames[0],1);
+  await tick(1200); reply(frames[1],null,{nextDecisionMs:1500});
+  await tick(1400); reply(frames[2],null,{nextDecisionMs:1500,
+    pipeline:{readMs:1403,prepareMs:14,readyMs:1420}});
+  await tick(1600);
+  reply(frames[2],2,{flushed:true,pipeline:{release:'next_frame',actorMs:40,readyMs:1598}});
+  assert.equal(s.pending.sequence,frames[3].frameId);
+  assert.equal(records.at(-1).observation_age_ms,200);
+  assert.equal(records.at(-1).worker_read_delay_ms,3);
+  assert.equal(records.at(-1).prepare_ms,14);
+  assert.equal(records.at(-1).actor_ms,40);
+  assert.equal(records.at(-1).result_delivery_ms,2);
+  assert.equal(records.at(-1).release,'next_frame');
+  await tick(1650);
+  assert.deepEqual(drive.at(-1),[2,250]);
+});
+
 function controlledSession(t) {
   let now = 1000, seq = 0, stale = null, callbacks, nextFrame;
   const frames = [], drive = [], pauses = [];
@@ -210,13 +256,13 @@ test('slot is released without a future frame and deadlines use the original cap
   reply(f, null, { nextDecisionMs: 1500 });
   await tick(1499); assert.equal(frames.length, 3);
   await tick(1500);
-  assert.deepEqual(frames.at(-1), { type: 'decide', frameId: f.frameId, timeMs: 1400, throughMs: 1500 });
+  assert.equal(frames.length, 3);
   reply(f, 99); assert.equal(s.decision.intentId, 0);
   reply(f, 1, { flushed: true }); await tick(1550);
   assert.deepEqual(drive.at(-1), [1, 150]);
   await tick(1600); assert.equal(frames.at(-1).type, 'frame');
   for (const at of [1850, 2100, 2350, 2401]) await tick(at);
-  assert.equal(s.phase, 'fault'); assert.match(drive.at(-1), /策略或画面超时/);
+  assert.equal(s.phase, 'paused'); assert.match(drive.at(-1), /策略或画面超时/);
 });
 
 test('a JPEG read in flight at loss cannot clear the post-recovery request', async t => {
@@ -237,13 +283,109 @@ test('delayed decision reply never blocks, clears or replaces the subsequent cam
   await tick(1200); reply(frames[1], null, { nextDecisionMs: 1500 });
   await tick(1400); reply(frames[2], null, { nextDecisionMs: 1500 });
   await tick(1600);
-  assert.equal(frames[3].type, 'decide'); assert.equal(frames[4].timeMs, 1600);
-  reply(frames[3], 2, { flushed: true });
-  assert.equal(s.pending.sequence, frames[4].frameId);
-  reply(frames[4], null, { nextDecisionMs: 2000 });
+  assert.equal(frames[3].timeMs, 1600);
+  reply(frames[2], 2, { flushed: true });
+  assert.equal(s.pending.sequence, frames[3].frameId);
+  reply(frames[3], null, { nextDecisionMs: 2000 });
   await tick(1650); assert.deepEqual(drive.at(-1), [2, 250]);
   await tick(1800); reply(frames.at(-1), null, { nextDecisionMs: 2000 });
   await tick(2000); const late = frames.at(-2);
   await tick(2050, 'uwb_stale'); reply(late, 3, { flushed: true });
   assert.equal(s.decision, null); assert.equal(drive.at(-1), 'uwb_stale');
 });
+
+test('timing digest distinguishes held samples and a missed command lease never renews', async t => {
+  const { s, frames, tick, reply, drive } = controlledSession(t);
+  const records = [];
+  s.board.event = (k,d) => { if (k === 'timing') records.push(d.reason); };
+  s.board.execute = () => ({ safe:true, throttlePercent:3, measurementAt:900, drive:{gate:'tracking'} });
+  await tick(1000); reply(frames[0], 4);
+  await tick(1050); await tick(1100); await tick(1451);
+  assert.equal(s.phase, 'fault');
+  assert.match(drive.at(-1), /船体控制指令续期超时/);
+  assert.equal(records.length, 1);
+  assert.match(records[0], /ticks=2 positions=1 decisions=1/);
+  assert.match(records[0], /peakThrottle=3.0 move\/tracking=2/);
+});
+
+test('cold startup requires an explicit click and healthy preflight, never a hull output', async t => {
+  let now=0, blocker=null, cb, starts=0;
+  const pending=[], neutral=[];
+  const s = new CinematographySession({
+    defaultVisionEnabled:false, clock:()=>now, blocker:()=>blocker, isAttitudeGap:b=>b==='age',
+    leaseMs:500, reset(){}, neutral:r=>neutral.push(r), event(){}, camera:()=>true, releaseCamera(){},
+    frame:async()=>({id:'a/'+now,sequence:now,timeMs:now,epoch:'a',jpeg:'sample'}),
+    openPolicy(c) {starts++; cb=c; return {send:q=>pending.push(q),close(){}};},
+    execute:()=>assert.fail('no accepted decision')
+  });
+  t.after(()=>s.stop());
+  s.state(); s.tick(); assert.equal(starts,0); assert.equal(s.canLeadWithBeacon,false);
+  s.start(); assert.equal(starts,1); assert.equal(s.canLeadWithBeacon,true);
+  now=450; blocker='age'; s.tick(); assert.equal(s.canLeadWithBeacon,false);
+  assert.equal(s.phase,'starting'); assert.equal(neutral.at(-1),'age');
+  now=12000; cb.ready('u57'); s.tick(); assert.equal(pending.length,0);
+  blocker=null; s.tick(); await Promise.resolve();
+  assert.equal(pending[0].resetWindow,true); assert.equal(pending[0].timeMs,12000);
+  assert.equal(s.canLeadWithBeacon,true); assert.equal(starts,1);
+  blocker='pixhawk_offline'; s.tick(); assert.equal(s.phase,'fault');
+});
+
+test('gap has a one-use operator resume, retry must use a new image and decision', async t => {
+  const {s,frames,reply,drive,tick}=controlledSession(t);
+  const original=s.policy;
+  await tick(1000); reply(frames[0],1); await tick(1050); await tick(1200);
+  reply(frames[1],null,{type:'observation_gap',reason:'Camera clock discontinuity'});
+  const id=s.state().pause_id;
+  assert.ok(id); assert.equal(s.state().can_set_p,false);
+  assert.equal(s.canLeadWithBeacon,false); assert.equal(s.execution,null);
+  assert.equal(s.active,true); assert.equal(s.state().can_stop,true);
+  await tick(1300,'uwb_stale'); assert.equal(s.state().can_resume,false);
+  assert.throws(()=>s.resume(id),/uwb_stale/);
+  assert.throws(()=>s.setVision(true));
+  await tick(5000); assert.equal(s.phase,'paused'); assert.equal(frames.length,2);
+  assert.throws(()=>s.resume('stale'));
+  s.resume(id); assert.equal(s.policy,original); assert.throws(()=>s.resume(id));
+  await tick(5050,null,{id:'a/3',sequence:3,timeMs:4999,epoch:'a',jpeg:'cache'});
+  assert.equal(frames.length,2);
+  reply(frames[1],2); assert.equal(s.decision,null);
+  await tick(5250); assert.equal(frames[2].resetWindow,true);
+  assert.equal(drive.filter(Array.isArray).length,2);
+  reply(frames[2],3); await tick(5300);
+  assert.deepEqual(drive.at(-1),[3,50]);
+  s.board.isAttitudeGap = b => b==='age';
+  s.board.blocker = ()=>'age'; await tick(5350); assert.equal(s.phase,'paused');
+  s.board.blocker = ()=>null; await tick(5400); assert.equal(s.phase,'paused');
+  assert.throws(()=>s.resume(id));
+  s.board.blocker = ()=>'disarm'; await tick(5450); assert.equal(s.phase,'fault');
+});
+
+test('a late camera callback cannot classify a missed hull lease as a recoverable gap',async t=>{
+  const {s,tick,frames,reply,drive}=controlledSession(t);
+  await tick(1000); reply(frames[0],1); await tick(1050);
+  const events=[]; s.board.event=(k,d)=>events.push([k,d]);
+  s.clock=()=>4200;
+  s.pause('相机取帧超时','camera_timeout');
+  assert.equal(s.phase,'fault'); assert.match(drive.at(-1),/续期超时/);
+  const end=events.at(-1)[1]; assert.equal(end.source,'drive_lease'); assert.equal(end.drive_gap_ms,3150);
+  assert.equal(s.state().can_resume,false);
+});
+
+test('camera timeout during fresh control pauses; invalid header and epoch remain fatal',async t=>{
+  const {s,tick,frames,reply}=controlledSession(t);
+  await tick(1000); reply(frames[0],1); await tick(1050);
+  s.board.frame=async()=>{throw Object.assign(new Error('timeout'),{name:'TimeoutError'});};
+  await tick(1200); assert.equal(s.phase,'paused'); assert.equal(s.execution,null);
+  s.resume(s.state().pause_id);
+  s.board.frame=async()=>({id:'b/2',epoch:'b',sequence:2,timeMs:1250,jpeg:'image'});
+  await tick(1250); assert.equal(s.phase,'fault'); assert.match(s.lastReason,/重新连接/);
+});
+
+test('sampling slots do not inherit cumulative tick delays or replay missed slots',async t=>{
+  const {s,tick,frames,reply}=controlledSession(t);
+  for (const at of [1000,1220,1440,1605,1801,2210]) {
+    await tick(at); reply(frames.at(-1),null);
+  }
+  assert.deepEqual(frames.map(q=>q.timeMs),[1000,1220,1440,1605,1801,2210]);
+  await tick(2260); assert.equal(frames.length,6); assert.equal(s.nextFrameAt,2400);
+});
+

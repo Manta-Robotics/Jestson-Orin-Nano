@@ -33,7 +33,7 @@ export function installCinematographyApi(app, provider = null) {
       fail(res, 503, 'CINEMATOGRAPHY_OFFLINE', '自主运镜状态暂时不可用');
     }
   });
-  for (const action of ['start', 'stop', 'vision']) {
+  for (const action of ['start', 'stop', 'vision', 'resume']) {
     app.post(prefix + '/' + action, async (req, res) => {
       if (changing) return fail(res, 409, 'CINEMATOGRAPHY_BUSY', '该模块正在切换状态');
       changing = true;
@@ -57,7 +57,12 @@ export function installCinematographyApi(app, provider = null) {
           if (mode != null && !before.modes.includes(mode))
             return fail(res, 400, 'INVALID_ARGUMENT', '未知的运镜模式');
           await provider.start({ mode: mode ?? null });
-        } else await provider.stop();
+        } else if (action === 'resume') {
+          const id = req.body?.pause_id;
+          if (!id || id !== before.pause_id)
+            return fail(res, 409, 'CINEMATOGRAPHY_STATE', '暂停已变更，请刷新后再操作');
+          await provider.resume(id);
+        } else await provider.stop(null, 'api_stop');
         res.json({ success: true, data: await state() });
       } catch (error) {
         fail(res, 503, 'CINEMATOGRAPHY_OFFLINE', error.message || '自主运镜模块未能完成操作');

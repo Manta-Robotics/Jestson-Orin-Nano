@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { pipeline, Transform } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -94,14 +95,31 @@ function trackResponse(child, res, action, release) {
       res.status(500).json(historyUnavailable);
       return;
     }
-    res.set('Content-Type', 'text/csv; charset=utf-8');
-    res.attachment(header.data.csv);
-    const rest = data.subarray(end + 1);
-    if (rest.length && !res.write(rest)) {
-      child.stdout.pause();
-      res.once('drain', () => child.stdout.resume());
+    let remaining = header.data.bytes;
+    if (!Number.isSafeInteger(remaining) || remaining < 0) {
+      child.kill();
+      res.status(500).json(historyUnavailable);
+      return;
     }
-    child.stdout.pipe(res);
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Length', String(remaining));
+    res.attachment(header.data.csv);
+    // The first read can contain the CSV prefix as well as the JSON header.
+    child.stdout.pause();
+    const rest = data.subarray(end + 1);
+    if (rest.length) child.stdout.unshift(rest);
+    pipeline(child.stdout, new Transform({
+      transform(block, encoding, callback) {
+        if (block.length > remaining) return callback(new Error('Excess history data'));
+        remaining -= block.length;
+        callback(null, block);
+      },
+      flush(callback) {
+        callback(remaining ? new Error('Incomplete history data') : null);
+      }
+    }), res, error => {
+      if (error && !child.killed) child.kill();
+    });
   }
   child.stdout.on('data', handleMetadata);
 }

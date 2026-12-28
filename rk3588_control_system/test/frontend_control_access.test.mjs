@@ -160,7 +160,10 @@ test('the realtime transport starts with polling and can upgrade or fall back', 
 
 test('closing a pairing attempt cancels it and ignores a duplicate or stale completion', async () => {
   const page = fs.readFileSync(new URL('../frontend/mobile-preview-kimi-k26.html', import.meta.url), 'utf8');
-  const code = page.slice(page.indexOf('var pairingAttempt=null;'), page.indexOf('function disconnect(){'));
+  const start = page.indexOf('var pairingAttempt=null');
+  const end = page.indexOf('function disconnect(){', start);
+  assert.ok(start >= 0 && end > start, 'pairing functions must exist in the active dashboard');
+  const code = page.slice(start,end);
   const button = {};
   let finishPairing, signal, requests = 0, links = 0;
   const scope = {
@@ -169,7 +172,7 @@ test('closing a pairing attempt cancels it and ignores a duplicate or stale comp
     localize: word => word,
     $: () => button,
     $$: () => Array.from('123456', value => ({ value })),
-    ensureTransport: () => ({
+    connectionTransport: async () => ({
       pair(_pin, activeSignal) {
         requests++;
         signal = activeSignal;
@@ -181,6 +184,7 @@ test('closing a pairing attempt cancels it and ignores a duplicate or stale comp
   vm.runInNewContext(code, scope);
   scope.completePairing();
   scope.completePairing();
+  await tick();
   assert.equal(requests, 1);
   scope.cancelPairingAttempt();
   assert.equal(signal.aborted, true);

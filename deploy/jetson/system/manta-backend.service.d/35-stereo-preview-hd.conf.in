@@ -1,0 +1,2 @@
+[Service]
+Environment=MANTA_STEREO_PREVIEW_PATH=/run/manta-stereo/stereo-preview.jpg

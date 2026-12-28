@@ -1,28 +1,32 @@
 import { open } from 'node:fs/promises';
+import { fuseViews, exposePoint } from './stereo_fusion.js';
+import { installedRig } from './stereo_rig.js';
 
 const MAX_AGE_MS = 1000;
 const FILE = '/run/manta-stereo/stereo-points.json';
 
-// Input is the atomic frame published by the Jetson. Keep fixed left/main/right
-// slots. Never send image bytes, detector boxes or stale coordinates.
-export function coordinates(rows, now, since = 0) {
-  if (!Array.isArray(rows) || rows.length !== 3) return null;
-  const age_ms = rows.map(row => {
-    if (!Number.isSafeInteger(row?.ts) || row.ts < since) return null;
-    const age = now - row.ts;
-    return age >= 0 && age < MAX_AGE_MS ? age : null;
+// The preview reader never advances follow state. Only one result leaves the API.
+export function coordinates(rows, now, since = 0, rig=installedRig) {
+  if (!Array.isArray(rows) || rows.length !== 3 || rig?.invalid) return null;
+  const samples=rows.map((row,k)=>{
+    if (!row || row.held || !Number.isFinite(row.ts) || row.ts<since) return null;
+    let p;
+    if (rig) {
+      p=rig.transform(k+1,row.optical?.xyz_camera_m,row.optical?.rig_sha256);
+      if (!p) return null;
+    } else {
+      const {x,y}=row.xy || {};
+      if (![x,y].every(Number.isFinite) || Math.hypot(x,y)>5.4) return null;
+      p={xy:[x,y]};
+    }
+    return {camera:k+1,ts:row.ts,...p};
   });
-  const points = rows.map((row,i) => {
-    if (age_ms[i] === null || !row.xy) return null;
-    const {x, y} = row.xy;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || Math.hypot(x,y) > 5.4) return null;
-    return {x, y};
-  });
-  return {points, age_ms};
+  const p=fuseViews(samples,now);
+  return exposePoint({...p,estimated:!rig,calibration_id:rig?.id ?? 'planar-20261217'},now);
 }
 
 // Registered behind the existing controlAccess middleware in server.js.
-export function installStereoPreview(app, { tasks, filename = FILE }) {
+export function installStereoPreview(app, { tasks, filename = FILE, readRig = () => null }) {
   function snapshot() {
     const task = tasks.getTask();
     const mode = task.target_type ? 'auto' : task.manual_points_since_ms != null ? 'manual' : 'off';
@@ -43,8 +47,12 @@ export function installStereoPreview(app, { tasks, filename = FILE }) {
   app.get('/api/stereo/points', async (_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     const mode = snapshot();
-    const empty = () => res.json({ ...snapshot(), points: [null,null,null], age_ms: [null,null,null] });
+    const empty = () => res.json({ ...snapshot(), ...exposePoint(null,Date.now()) });
     if (!mode.enabled) return empty();
+    if (mode.mode==='auto') {
+      const output=readRig();
+      if (output) return res.json({...mode,...output});
+    }
     let file;
     try {
       file = await open(filename, 'r');
@@ -53,7 +61,9 @@ export function installStereoPreview(app, { tasks, filename = FILE }) {
       if (!info.isFile() || info.size < 1 || info.size > 2048 || elapsed < 0 || elapsed > MAX_AGE_MS) {
         return empty();
       }
-      const data = coordinates(JSON.parse(await file.readFile('utf8')), Date.now(), mode.since_ms);
+      const packet = JSON.parse(await file.readFile('utf8'));
+      if (packet?.mode!==mode.mode || packet.since_ms!==mode.since_ms) return empty();
+      const data = coordinates(packet.rows,Date.now(),mode.since_ms);
       const current = snapshot();
       return data && current.mode === mode.mode && current.since_ms === mode.since_ms
         ? res.json({ ...mode, ...data }) : empty();

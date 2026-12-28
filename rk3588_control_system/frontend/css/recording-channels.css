@@ -1,0 +1,49 @@
+.record-channel-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  flex: none;
+  padding: 5px 8px;
+  background: #10212e;
+}
+.record-channel-strip > button[data-record-source],
+#quadrantGrid .record-channel-strip > #recordButton {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  align-content: center;
+  gap: 1px 7px;
+  border: 1px solid #456276;
+  border-radius: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 3px;
+  background: #1e384a;
+  color: #eff8ff;
+  font: 600 13px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.record-channel-strip :is(span,small) { white-space: nowrap; }
+.record-channel-strip small { font-size: 12px; color: #c8e9fa; }
+.record-channel-strip small::before {
+  display: inline-block;
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 4px;
+  background: #ff8383;
+  vertical-align: 1px;
+}
+.record-channel-strip button:disabled { cursor: default; opacity: .8; }
+.record-channel-strip button:disabled small::before { display: none; }
+.record-channel-strip button:focus-visible { outline: 2px solid #b0e3ff; }
+.record-channel-strip [data-status="recording"] { background: #9e2434 !important; border-color: #ff8391 !important; }
+.record-channel-strip [data-status="recording"] small { color: white; }
+.record-channel-strip [data-status="recording"] small::before { border-radius: 1px; background: white; }
+.record-channel-strip [data-status="busy"] small { color: #ffd780; }
+.record-channel-strip [data-status="failed"] small { color: #ff9f9f; }
+.video-panel:has(> .record-channel-strip) { display: flex; flex-direction: column; }
+.video-panel > .record-channel-strip + .video-shell { flex: 1; min-height: 0; }

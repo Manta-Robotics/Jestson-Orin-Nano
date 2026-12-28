@@ -7,6 +7,7 @@
     <title>Manta App Preview</title>
     <link rel="stylesheet" href="css/mobile-preview.css?v=20260715v10">
     <link rel="stylesheet" href="css/manta-field-console-v5.css?v=20260720v4">
+<link rel="stylesheet" href="css/recording-channels.css?v=20261225-1">
 </head>
 <body data-theme="dark" data-language="zh">
     <div class="orientation-gate" aria-hidden="true">
@@ -153,6 +154,12 @@
                         </section>
 
                         <section class="console-panel video-panel" data-area="video">
+                            <div class="record-channel-strip" role="group" aria-label="Recording" data-i18n-dynamic>
+                              <button type="button" id="recordButton" data-record-source="gimbal" disabled><span>A8</span><small>—</small></button>
+                              <button type="button" data-index="01" data-record-source="stereo" disabled><span>双目 01</span><small>—</small></button>
+                              <button type="button" data-index="02" data-record-source="stereo_main" disabled><span>双目 02</span><small>—</small></button>
+                              <button type="button" data-index="03" data-record-source="stereo_right" disabled><span>双目 03</span><small>—</small></button>
+                            </div>
                             <div class="video-shell" id="videoShell">
                                 <video id="gimbalVideo" src="assets/manta-app/gimbal-demo.mp4" muted loop autoplay playsinline preload="metadata"></video>
                                 <img id="liveGimbalFeed" src="" alt="Manta 云台实时画面" hidden>
@@ -174,7 +181,6 @@
                                     <div class="gimbal-actions">
                                         <button type="button" data-gimbal-action="home" title="云台回中"><svg viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9h-6v-6h-4v6H4z"/></svg></button>
                                         <button type="button" data-gimbal-action="stop" title="停止云台"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
-                                        <button class="record-button" id="recordButton" type="button" data-gimbal-action="record" title="录像"><i></i></button>
                                         <button class="osd-button active" id="gimbalOsd" type="button" aria-pressed="true" title="显示云台 OSD">OSD</button>
                                         <button type="button" id="gimbalMore" title="更多参数"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
                                     </div>
@@ -295,7 +301,8 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="js/imu-calibration.js?v=20261216-imu-arm1"></script>
-<script src="js/manta-app-transport.js?v=20261216-imu-arm1"></script>
-    <script src="js/mobile-preview.js?v=20261216-imu-arm1"></script>
+    <script src="js/recording-channels.js?v=20261225-1"></script>
+<script src="js/manta-app-transport.js?v=20261225-channels1"></script>
+    <script src="js/mobile-preview.js?v=20261225-channels1"></script>
 </body>
 </html>

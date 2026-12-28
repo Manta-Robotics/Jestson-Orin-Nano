@@ -1,0 +1,325 @@
+/* Separate the mode choice, current monitor and command surface. */
+#appShell {
+  --ff:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --gutter:clamp(8px,1.2vw,20px);
+  --rail:clamp(316px,30vw,440px);
+  --tap:44px;
+  font-family:var(--ff);
+}
+body[data-theme=dark] #appShell {
+  --bg:#08121b;--bg2:#192d3b;--bg3:#10212e;--ice:#7dd7fa;--t1:#f0f8fd;--t2:#b8ceda;--t3:#91acbe;
+}
+#appShell .app-header {
+  display:flex;align-items:center;justify-content:flex-start;flex:none;flex-wrap:nowrap;
+  min-height:0;height:auto;gap:var(--gutter);padding:5px max(var(--gutter),env(safe-area-inset-right)) 5px max(var(--gutter),env(safe-area-inset-left));
+  background:var(--bg);backdrop-filter:none;
+}
+#appShell .brand{padding:0;flex:none}
+#appShell .brand small{display:none}
+#appShell .brand svg{width:40px;height:24px}
+#primaryNav {width:auto;display:flex;background:none;border:0;padding:0;gap:4px;overflow:auto}
+#primaryNav button {
+  display:flex;align-items:center;justify-content:center;padding:0 clamp(10px,1.4vw,24px);
+  min-height:var(--tap);min-width:44px;font-size:14px;white-space:nowrap;color:var(--t2);border-radius:7px;
+}
+#primaryNav button.active {color:var(--ice);background:var(--ice-dim);box-shadow:none}
+#appShell .status-bar{margin-left:auto;display:flex;gap:12px;min-width:0}
+#appShell .header-actions{gap:8px;flex:none}
+#appShell .header-actions :is(.disconnect-btn,#disarmButton){width:auto;padding:0 12px;height:var(--tap);animation:none;font-size:13px}
+#appShell #toolToggle{width:var(--tap);height:var(--tap)}
+#appShell .view{transform:none;transition:none}
+#modeView{align-items:center;justify-content:center;padding:4vh 5vw;overflow:auto}
+.mode-home{display:grid;width:min(100%,1140px);grid-template-columns:1.13fr 1fr;gap:clamp(28px,6vw,112px);align-items:center}
+.mode-product{align-self:stretch;position:relative;overflow:hidden;min-height:0;border-radius:16px;background:var(--bg3)}
+.mode-product img{position:absolute;width:100%;height:100%;object-fit:cover;object-position:center}
+.mode-product .control-identity{position:absolute;top:0;left:0;right:0;color:white;padding:20px;background:linear-gradient(#030e1bd1,transparent)}
+.mode-product .control-identity small{color:#eaf4fc}
+.mode-list{min-width:0;padding-block:12px}
+.mode-list h1{font-size:clamp(24px,3vw,42px);line-height:1.25;letter-spacing:.02em;font-weight:650;outline:0}
+.mode-list p{color:var(--t2);font-size:14px;margin:10px 0 28px;line-height:1.5}
+.mode-option{
+  width:100%;display:flex;align-items:center;gap:20px;text-align:left;
+  color:var(--t1);background:none;border:none;border-top:1px solid var(--border2);
+  padding:clamp(16px,3.3vh,36px) 8px;cursor:pointer;font:inherit;
+}
+.mode-option svg{width:36px;fill:none;stroke:var(--ice);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mode-option .mode-next{width:22px;margin-left:auto;stroke:var(--t2)}
+.mode-option strong,.mode-option small{display:block}
+.mode-option strong{font-size:clamp(18px,1.75vw,25px);font-weight:600;line-height:1.35}
+.mode-option small{font-size:14px;margin-top:5px;color:var(--t2)}
+.mode-option:hover,.mode-option:active{background:var(--ice-dim)}
+#appShell #deviceView{overflow:auto}
+#appShell #controlScreen{flex:1 0 100%;height:100%;min-height:0;overflow:hidden;padding:0 max(var(--gutter),env(safe-area-inset-right)) max(var(--gutter),env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left));gap:0}
+#controlScreen .control-toolbar{padding:0;min-height:0;flex:none;flex-wrap:nowrap;gap:12px;background:none;border:none}
+#appShell[data-workspace=cinematography] #controlScreen .control-toolbar{display:none}
+#appShell[data-workspace=cinematography] #controlScreen{padding-top:var(--gutter)}
+#monitorTabs{display:flex;align-items:center;gap:12px;flex:none}
+#monitorTabs button{position:relative;color:var(--t2);min-height:var(--tap);background:none;border:0;font:550 14px var(--ff);padding-inline:8px;cursor:pointer}
+#monitorTabs [aria-pressed=true]{color:var(--ice)}
+#monitorTabs [aria-pressed=true]::after{content:"";position:absolute;inset:auto 7px 0;height:3px;background:var(--ice);border-radius:3px 3px 0 0}
+#activeAlertCount{color:var(--orange);margin-left:4px}
+#monitorSummary{color:var(--t2);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#appShell #controlScreen #quadrantGrid {
+  flex:1 1 0;min-width:0;min-height:0;height:auto;display:grid;gap:var(--gutter);
+  grid-template:"monitor controls" minmax(0,1fr) / minmax(0,1fr) var(--rail);
+}
+#appShell:not([data-workspace=cinematography]) #controlScreen #quadrantGrid.swapped{
+  grid-template:"controls monitor" minmax(0,1fr) / var(--rail) minmax(0,1fr);
+}
+#appShell #controlScreen #quadrantGrid>.quad{
+  grid-area:monitor;min-height:0;height:auto;min-width:0;max-height:none;
+  box-shadow:none;border-radius:12px;border:1px solid var(--border);background:var(--bg3);
+}
+#appShell #controlScreen #quadrantGrid>:is(.quad-drive,#cinematographyPanel){grid-area:controls;container-type:normal}
+#appShell:not([data-monitor=video]) #quadrantGrid>.quad-video,
+#appShell:not([data-monitor=position]) #quadrantGrid>.quad-stereo,
+#appShell:not([data-monitor=log]) #quadrantGrid>.quad-logs{display:none}
+#quadrantGrid .quad-video>.video-feed{flex:1 1 0;min-height:0;border-radius:0}
+#quadrantGrid .quad-video>.video-toolbar{
+  display:flex;flex-flow:row nowrap;align-items:center;justify-content:space-between;position:relative;
+  padding:6px 10px;gap:6px;min-width:0;flex:none;background:#10212e;color:#f0f8fd
+}
+.camera-select{position:relative;flex:none;margin-right:auto}
+.camera-select summary{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px;color:#e8f6ff;min-height:44px;padding:0 10px;border-radius:7px;background:#1e384a}
+.camera-select summary::-webkit-details-marker{display:none}
+.camera-select summary::after{content:"";width:7px;height:7px;border-top:2px solid;border-left:2px solid;transform:translateY(2px) rotate(45deg)}
+#appShell[data-workspace=cinematography] .camera-select{display:none}
+#quadrantGrid details.camera-select[open] .gimbal-modes {
+  position:absolute;left:0;bottom:calc(100% + 9px);width:min(272px,50vw);max-width:none;overflow:visible;display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#112433;border:1px solid #355063;
+  padding:5px;border-radius:12px;z-index:8;box-shadow:0 10px 24px #01081044;
+}
+#quadrantGrid .camera-select .gimbal-mode-btn{min-height:44px;font-size:13px;color:#cfdfeb;padding:4px}
+#quadrantGrid .camera-select .gimbal-mode-btn.active{background:#26495c;color:#9be4ff}
+#quadrantGrid .video-toolbar .gimbal-actions{flex-flow:row nowrap;justify-content:flex-start;width:auto;overflow-x:auto;scrollbar-width:none;gap:4px}
+#quadrantGrid .gimbal-actions button{min-height:44px;min-width:44px;flex:none;font-size:12px;border-radius:8px}
+#quadrantGrid #recordButton{width:auto;gap:8px;padding-inline:12px}
+#recordButton .cinema-record-label{display:inline;font-size:13px}
+#quadrantGrid .quad-drive>.quad-header{padding:7px 14px;min-height:44px;gap:6px;flex:none}
+#quadrantGrid .quad-drive .quad-header-left b{font-size:15px}
+#driveModeLabel,#driveOutput{display:none}
+#driveFollowControl:not([hidden]){max-width:100%;flex:1;height:auto}
+#quadrantGrid #driveFollowSwitch{display:flex;justify-content:space-between;min-height:46px;width:100%;height:auto;box-shadow:none;white-space:normal;border-radius:8px;gap:8px}
+#driveFollowSwitchLabel{font-size:15px;flex:none}
+#driveFollowSwitchStatus{font-size:12px;line-height:1.4;text-align:right}
+.quad-header:has(#driveFollowControl:not([hidden])) .quad-header-left{display:none}
+#quadrantGrid .quad-drive .drive-body {display:flex;flex:1 0 auto;flex-direction:column;align-items:center;justify-content:space-evenly;min-height:min-content;overflow:visible;gap:12px;padding:14px}
+#quadrantGrid .drive-body #joystick{width:min(85%,clamp(142px,30dvh,248px));height:auto;aspect-ratio:1;flex:none;touch-action:none}
+#quadrantGrid .drive-body .drive-side{display:flex;flex:none;max-height:none;min-width:0;align-self:stretch;gap:10px;width:auto;overflow:visible}
+#quadrantGrid .arm-control{order:0;max-width:none;width:100%;gap:6px}
+#quadrantGrid .arm-control :is(.arm-slider,.disarm-button){width:100%;min-height:44px}
+#quadrantGrid .motor-status-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+#quadrantGrid .motor-status-card{min-width:0;padding:10px}
+#quadrantGrid .drive-speed-readout{padding:8px 10px;max-width:none}
+#quadrantGrid .drive-speed-readout strong{font-size:24px}
+#quadrantGrid .drive-side :is(.tracking-method-btn,.arm-slider){min-height:44px}
+#quadrantGrid .follow-workspace {overflow:auto;overscroll-behavior:contain}
+#quadrantGrid #uwbVisionModule{padding:12px;font-size:13px}
+#uwbVisionModule :is(select,summary,button){min-height:44px;max-width:100%;font-size:13px}
+#uwbVisionModule summary{line-height:44px}
+#followSelectors{flex:1 1 100%;display:grid;grid-template-columns:auto minmax(0,1fr)}
+#followSelectors .uv-target-control{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr)}
+#followSelectors select{width:100%}
+#quadrantGrid .stereo-console{display:grid;grid-template-columns:minmax(265px,1.24fr) minmax(200px,1fr);grid-template-rows:auto 1fr;align-items:start;overflow:auto;gap:14px;padding:14px}
+#quadrantGrid #stereoPoints{display:block;min-width:0;align-self:start}
+#quadrantGrid .stereo-attitude{width:100%;min-height:0;align-content:start;overflow:visible}
+#quadrantGrid #relativePositionPanel{grid-row:1 / 3;display:flex;flex-direction:column;height:auto;min-height:100%;width:100%;max-height:none;padding:10px;gap:6px;overflow:visible}
+#quadrantGrid .relative-position-plot{flex:1 0 auto;height:clamp(200px,36dvh,440px)}
+#quadrantGrid .relative-position-head{display:flex;flex-wrap:wrap;white-space:normal}
+#quadrantGrid .relative-head-controls{min-width:0}
+#quadrantGrid #relativePositionPanel :is(b,span,strong,small,.relative-decision){font-size:12px;line-height:1.5}
+#quadrantGrid #relativePositionPanel :is(.relative-decision,.relative-position-foot){height:auto;white-space:normal}
+#fusionMarkers circle{fill:none;stroke-width:1.5}
+#stereoMarkers .point-symbol{fill:var(--fix)}
+#stereoMarkers [data-slot="0"]{--fix:#51c6fc}
+#stereoMarkers [data-slot="1"]{--fix:#45e1ad}
+#stereoMarkers [data-slot="2"]{--fix:#ffc372}
+#stereoMarkers text{font:700 9px system-ui;stroke:#0b2533;paint-order:stroke;stroke-width:2px}
+#toolDrawer .helm-actions {display:flex;gap:8px;align-items:center}
+#toolDrawer .helm-actions button{display:flex;align-items:center;justify-content:space-between;gap:6px;flex:1;min-height:44px;width:auto;padding:0 10px;background:var(--bg2);font-size:13px}
+#toolDrawer #shutdownBoardButton{color:var(--red)}
+@media(max-width:1140px){
+  #appShell .status-item:nth-child(n+5){display:none}
+  #appShell .brand div{display:none}
+}
+@media(max-width:1000px),(max-height:560px){
+  #appShell{--rail:clamp(238px,34vw,326px);--gutter:8px}
+  #appShell .app-header{gap:7px;padding-block:0}
+  #appShell .status-item:not(:first-child){display:none}
+  #primaryNav button{font-size:13px;padding:0 8px}
+  #primaryNav svg{display:none}
+  .mode-list h1{font-size:24px}
+  .mode-list p{margin:4px 0 12px;font-size:12px}
+  .mode-list{padding-block:0}
+  .mode-option{padding:10px 4px;gap:12px}
+  .mode-option svg{width:27px}
+  .mode-option small{font-size:12px;margin-top:2px}
+  #quadrantGrid .quad-video>.video-toolbar{padding:3px 6px}
+  #quadrantGrid .gimbal-actions button{padding-inline:6px}
+  #quadrantGrid .quad-drive>.quad-header{padding:4px 8px}
+  #quadrantGrid .quad-drive .drive-body{padding:8px;gap:8px}
+  #quadrantGrid .drive-body .drive-side{gap:6px}
+  #quadrantGrid .drive-body #joystick{width:clamp(110px,32dvh,154px)}
+  #quadrantGrid .arm-control{gap:4px}
+  #quadrantGrid .motor-status-card{padding:5px}
+  #quadrantGrid .stereo-console{display:flex;flex-direction:column;align-items:stretch;overflow:auto;padding:8px}
+  #quadrantGrid #relativePositionPanel{flex:none;min-height:0}
+  #quadrantGrid #stereoPoints{width:100%}
+}
+@media(max-height:490px){
+  .quad-drive>.quad-header:has(#driveFollowControl[hidden]){display:none}
+  #quadrantGrid .arm-control-hint:not([data-issue=true]){display:none}
+  #appShell .status-item>span{display:none}
+  #primaryNav{gap:0}
+  #quadrantGrid .follow-workspace{scrollbar-width:thin}
+  #monitorTabs{gap:4px}
+}
+@media(max-width:710px){
+  #appShell .brand{display:none}
+  #appShell .status-bar{display:none}
+  #primaryNav{margin-right:auto}
+  #appShell #controlSessionLabel{white-space:nowrap}
+  #primaryNav button{padding-inline:6px;font-size:12px}
+}
+@media(orientation:portrait) and (any-pointer:fine){
+  .mode-home{grid-template-columns:1fr;gap:16px}
+  .mode-product{min-height:20vh}
+  #appShell #controlScreen #quadrantGrid{grid-template:"monitor" minmax(245px,43vh) "controls" minmax(220px,1fr) / minmax(0,1fr)}
+}
+
+/* Keep the camera clear and the command group stable on a short screen. */
+#appShell #controlScreen #quadrantGrid:has(#uwbVisionModule:not([hidden])){grid-template-rows:minmax(0,1fr)}
+#appShell .status-item:first-child span,#appShell .status-item:nth-child(4){display:none}
+#appShell #primaryNav{flex:0 1 auto}
+#appShell .video-feed.preview-still{background:#07111a url(../assets/manta-app/manta-hero.jpg) center 38%/cover}
+#appShell .video-feed.preview-still .live-badge{background:#07111ad9;color:white}
+#appShell .status-item strong,#appShell .status-item,#controlSessionLabel{font:550 12px var(--ff)}
+#appShell #monitorSummary{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums}
+#appShell .drive-side :is(.arm-control-head,.arm-slider-label,.arm-control-hint,.tracking-method-head,.drive-speed-readout span,.tracking-method-btn strong),#appShell .drive-side summary{font:530 13px/1.4 var(--ff)}
+#appShell .drive-side :is(.motor-status-card header,.motor-status-card small){font:500 11px var(--ff);color:var(--t2)}
+#appShell .drive-side .tracking-method-btn small{display:none}
+#appShell .drive-side .drive-speed-readout strong{font-family:var(--ff);font-variant-numeric:tabular-nums}
+#appShell .drive-speed-readout small{font-size:12px}
+#appShell .arm-slider-thumb{width:36px;height:36px}
+#appShell #joystick[aria-disabled=true]{opacity:.75}
+#appShell .joystick-stick{width:clamp(40px,7dvh,60px);height:clamp(40px,7dvh,60px)}
+#appShell .joystick-label{color:var(--t2);font-size:11px}
+#appShell .joystick-ring{inset:17%;border-color:var(--border2)}
+#appShell .joystick-base{border-color:var(--border2)}
+#appShell .helm-motors summary{min-height:44px;cursor:pointer;align-content:center;color:var(--t2)}
+#appShell .drive-body:has(#joystick[hidden]){justify-content:flex-start}
+#appShell #uwbVisionModule select,#appShell #relativePositionPanel select,
+#appShell #relativePositionPanel button,#appShell .quad-stereo :is(.point-toggle,.imu-calibrate-btn){
+  min-height:44px;min-width:44px;font-size:13px;
+}
+#appShell #relativePositionPanel select{max-width:none;min-width:68px}
+#appShell .quad-stereo>.quad-header{padding-block:0}
+#appShell #relativePositionPanel .relative-head-controls{height:auto;min-height:44px}
+#appShell #relativePositionPanel .relative-head-controls b{max-width:100%;white-space:normal}
+#appShell .quad-stereo #relativeRadarExpand{order:2}
+#appShell .quad-stereo #relativePositionPanel .relative-position-head{gap:2px 6px;align-items:center}
+#toast{bottom:max(78px,calc(62px + env(safe-area-inset-bottom)));pointer-events:none}
+@media(max-height:500px){
+  #appShell .arm-slider-label,#appShell .arm-control-head,#appShell #monitorSummary{font-size:12px}
+  #appShell .drive-side .drive-speed-readout{padding:2px 4px}
+  .mode-list{min-width:215px}
+  .mode-product .control-identity{padding:12px}
+}
+@media(max-width:710px){
+  #appShell .status-bar{display:flex}
+  #appShell .status-item:first-child strong{font-size:11px}
+  #appShell .header-actions{gap:3px}
+  #appShell .header-actions :is(.disconnect-btn,#disarmButton){padding:0 8px}
+}
+
+/* No transition on input tracking or telemetry. */
+#appShell :is(.camera-select summary,.mode-option,#monitorTabs button,.nav-tab,.gimbal-mode-btn,.gimbal-action-btn){
+  touch-action:manipulation;transition:background-color 120ms ease-out,color 120ms ease-out
+}
+#appShell :is(.camera-select summary,.mode-option,#monitorTabs button,.nav-tab,.gimbal-mode-btn):active{background-color:var(--ice-glow)}
+#appShell .camera-select[open] summary::after{transform:translateY(-2px) rotate(225deg)}
+#appShell #joystick .joystick-stick,#appShell .arm-slider.dragging :is(.arm-slider-fill,.arm-slider-thumb){transition:none}
+#appShell #joystick.dragging .joystick-stick{background:var(--ice-dim);border-color:var(--ice)}
+#appShell .camera-select[aria-busy=true] summary{color:#ffcf94}
+#appShell .camera-select[aria-busy=true] button:disabled{opacity:.55}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  .mode-option .mode-next{transition:transform .14s cubic-bezier(.23,1,.32,1)}
+  .mode-option:hover .mode-next{transform:translateX(3px)}
+}
+
+#relativeRadarDialog>#relativePositionPanel{
+  overflow:auto;display:flex;flex-direction:column;gap:6px;align-items:stretch;min-height:0
+}
+#relativeRadarDialog .relative-position-head{
+  display:flex;align-items:center;justify-content:flex-start;gap:10px;flex:0 0 44px;overflow:visible
+}
+#relativeRadarDialog .relative-head-controls{height:auto;flex:auto}
+#relativeRadarDialog .relative-position-plot{flex:1 0 230px}
+#relativeRadarDialog #relativeRadarExpand{order:2;flex:0 0 44px;width:44px;height:44px;font-size:22px;background:var(--ice-dim);border-radius:8px}
+#relativeRadarDialog #relativeRangeSelect{height:44px}
+#relativeRadarDialog .relative-sample-row[style*="none"]{display:none}
+#relativeRadarDialog #fusionKey{font-size:12px;color:var(--t2)}
+@media(max-height:560px) and (orientation:landscape){
+  #relativeRadarDialog>#relativePositionPanel{display:grid;grid-template-columns:1.4fr 1fr;grid-template-rows:44px repeat(6,auto);padding:6px 12px;gap:2px 18px;align-content:start}
+  #relativeRadarDialog .relative-position-head{grid-column:1 / -1}
+  #relativeRadarDialog .relative-position-plot{grid-column:1;grid-row:2 / 8;min-height:calc(88dvh - 78px)}
+  #relativeRadarDialog .relative-position-panel>:not(.relative-position-head,.relative-position-plot){grid-column:2}
+}
+
+/* Outdoor use, keyboard navigation and constrained heights */
+#appShell :is(button, summary, select, [tabindex="0"]):focus-visible,
+#relativeRadarDialog :focus-visible{
+  outline:2px solid var(--ice);outline-offset:-3px
+}
+#controlSessionLabel{white-space:nowrap;color:var(--t2)}
+#appShell #joystick .joystick-label{font-size:11px;color:var(--t1)}
+#appShell #joystick[aria-disabled=true]{filter:none}
+#appShell .arm-control-head,#appShell .arm-control-head span,#appShell .arm-control-head strong,
+#appShell .tracking-method-head span,#appShell .drive-speed-readout>span{font-size:12px;color:var(--t2)}
+#appShell #armStateLabel{color:var(--t1)}
+#appShell .quad-logs #experimentOutput{overflow-y:auto;min-height:0}
+#appShell #relativePositionPanel .relative-axis-label,#relativeRadarDialog .relative-axis-label{fill:var(--t2)}
+#appShell .quad-stereo .point-guide{font-size:12px;line-height:1.6}
+#appShell .quad-stereo .relative-sample-row{height:auto;line-height:1.6}
+#appShell #recordButton .cinema-record-label{color:#f4f8fb}
+#appShell .video-toolbar .gimbal-action-btn{color:#e4f1f8}
+#appShell .video-toolbar #gimbalBeaconCalibration{color:#07121a}
+#appShell .camera-select[open] summary{outline:1px solid var(--ice)}
+#appShell #modeView{justify-content:safe center}
+#appShell .mode-product .control-identity b{color:white}
+#appShell #relativePositionPanel .relative-position-plot{min-height:0}
+#appShell .motor-status-card header span{white-space:normal;text-wrap:balance;overflow-wrap:anywhere}
+#appShell .mode-option:focus-visible{border-radius:8px}
+#appShell #controlScreen .control-toolbar{justify-content:space-between}
+#appShell #cinematographyPanel .cinema-actions{position:sticky;bottom:0;z-index:3;padding-block:6px;background:var(--bg3)}
+#appShell:has(#disarmButton:not([hidden])) [data-cinema-disarm]{display:none}
+@media (max-height:510px) {
+  #quadrantGrid .relative-position-plot{height:clamp(106px,calc(100dvh - 233px - env(safe-area-inset-bottom)),226px)}
+  #appShell .quad-stereo #relativePositionPanel{padding-block:4px;gap:2px}
+  #appShell .quad-stereo .stereo-console{padding-block:2px}
+  #appShell .quad-stereo #relativePositionPanel .relative-position-head{flex-wrap:nowrap}
+  #appShell #relativePositionPanel .relative-head-controls{flex:1}
+  #appShell .relative-head-controls b{max-width:8em}
+  #appShell .quad-video .video-topline{gap:5px}
+  #monitorSummary{max-width:42vw}
+  #appShell .header-actions{gap:4px}
+  #appShell .status-bar{flex:none}
+  #appShell #primaryNav button{flex:none}
+}
+@media(max-width:720px) {
+  #appShell #primaryNav button{min-width:44px}
+  #appShell #primaryNav{min-width:0;scrollbar-width:none}
+  #appShell .status-bar{margin-left:0}
+  #appShell #controlSessionLabel{font-size:11px}
+  #appShell #quadrantGrid .gimbal-actions {gap:2px}
+  #appShell #quadrantGrid .camera-select summary {padding:0 6px;gap:6px}
+}
+@media(max-width:620px) {
+  #appShell .status-item strong{font-size:11px}
+  #appShell .header-actions button{font-size:12px}
+}
+@media(forced-colors:active){
+  #appShell :is([aria-pressed=true],.active.nav-tab){outline:2px solid Highlight;outline-offset:-3px}
+  #appShell .mode-option{border-block-start:1px solid ButtonText}
+}
+

@@ -14,15 +14,12 @@
     var trackModeCapabilities = null;
     var trackingActive = false;
     var trackBusy = false;
-    var recordBusy = false;
+    var recordingChannels;
     var osdBusy = false;
     var osdSupported = true;
     var connectBusy = false;
     var stopBusy = false;
     var homeBusy = false;
-    var recordingActive = false;
-    var recordingPhase = "idle";
-    var recordingName = "";
     var connected = false;
     var videoTransport = "rtsp";
     var lastTarget = { x: 0, y: 0 };
@@ -159,13 +156,6 @@
             homeBtn.textContent = homeBusy ? "Centering..." : "Home";
             homeBtn.disabled = homeBusy;
         }
-        var recordBtn = $("gimbalRecordToggle");
-        if (recordBtn) {
-            recordBtn.textContent = recordBusy ? "Working..." : (recordingPhase === "starting" ? "Starting (Stop)" : recordingActive ? "Stop Recording" : "Record");
-            recordBtn.classList.toggle("active", recordingActive);
-            recordBtn.disabled = recordBusy;
-            recordBtn.title = recordingActive && recordingName ? recordingName : "Record clean gimbal video";
-        }
         if (clickBtn) clickBtn.disabled = trackBusy;
         if (faceBtn) faceBtn.disabled = trackBusy;
         if (swimmerBtn) swimmerBtn.disabled = trackBusy;
@@ -255,14 +245,9 @@
     }
     function refreshRecordingState() {
         fetch("/api/gimbal/recording/state", { cache: "no-store" })
-            .then(function (r) { return r.json(); })
-            .then(function (body) {
-                var state = body && body.state ? body.state : {};
-                recordingActive = Boolean(state.desired ?? state.active); recordingPhase = state.phase;
-                recordingName = state.current && state.current.name ? state.current.name : "";
-                renderControls();
-            })
-            .catch(function () {});
+            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (body) { recordingChannels?.accept(body.state); })
+            .catch(function () { recordingChannels?.disconnect(); });
     }
     function startCamera(source, reason) {
         var img = $("gimbalCameraFeed");
@@ -490,23 +475,6 @@
             renderControls();
         });
     }
-    function toggleRecording() {
-        if (recordBusy) return;
-        recordBusy = true;
-        renderControls();
-        postJson(recordingActive || recordingPhase === "starting" ? "/api/gimbal/recording/stop" : "/api/gimbal/recording/start", {})
-            .then(function (body) {
-                var state = body && body.state ? body.state : {};
-                recordingActive = Boolean(state.desired ?? state.active); recordingPhase = state.phase;
-                recordingName = state.current && state.current.name ? state.current.name : (body && body.recording && body.recording.name ? body.recording.name : "");
-                renderControls();
-            })
-            .finally(function () {
-                recordBusy = false;
-                refreshRecordingState();
-                renderControls();
-            });
-    }
     function bindSocket() {
         if (!window.io) return;
         var socket = window.io({ transports: ["polling", "websocket"], upgrade: true });
@@ -548,11 +516,7 @@
             renderControls();
             drawOverlay();
         });
-        socket.on("gimbal_recording_state", function (state) {
-            recordingActive = Boolean(state && (state.desired ?? state.active)); recordingPhase = state && state.phase;
-            recordingName = state && state.current && state.current.name ? state.current.name : "";
-            renderControls();
-        });
+        socket.on("gimbal_recording_state", function (state) { recordingChannels?.accept(state); });
     }
     document.addEventListener("DOMContentLoaded", function () {
         setMode("click");
@@ -573,7 +537,10 @@
         var homeBtn = $("gimbalHome");
         var refreshVideoBtn = $("gimbalRefreshVideo");
         var osdToggle = $("gimbalOsdToggle");
-        var recordToggle = $("gimbalRecordToggle");
+        // This page has no control client ID. Only the paired console can send commands.
+        recordingChannels = window.MantaRecordingChannels?.create({
+            localize: function (_, en) { return en; }, available: function () { return false; }
+        });
         if (clickBtn) clickBtn.addEventListener("click", function () {
             if (trackBusy) return;
             if (trackingActive) stopTrackMode("click");
@@ -645,7 +612,6 @@
                     renderControls();
                 });
         });
-        if (recordToggle) recordToggle.addEventListener("click", toggleRecording);
         bindSocket();
         refreshState();
         if (requestedTrackModeFromLocation() === "beacon") {

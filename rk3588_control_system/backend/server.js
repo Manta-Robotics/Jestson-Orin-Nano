@@ -1,5 +1,6 @@
+import { pwmFeedback } from './uwb_surge_model.js';
 import { SegmentedRecording } from './segmented_recording.js';
-import { createStereoRecorders, RecordingGroup, stereoSources } from './dual_recording.js';
+import { createStereoRecorders, RecordingControls, RecordingGroup, stereoSources } from './dual_recording.js';
 import { listRecordingFiles, recordingFile, recordingKey } from './recording_storage.js';
 import { SiyiCamera } from './siyi_camera.js';
 import { exportRecording } from './recording_export.js';
@@ -21,6 +22,7 @@ import { ExperimentLive } from './experiment_live.js';
 import { ExperimentJournal } from './experiment_journal.js';
 import { readExperimentLoggerConfig, installExperimentHistory } from './experiment_history.js';
 import { acceptUwb, acceptGimbal, modeMiddleware } from './experiment_sources.js';
+import { createA8SampleId } from './a8_sample_id.js';
 import { startExperimentSnapshot } from './experiment_snapshot.js';
 import { Server } from 'socket.io';
 import { createServer } from 'http';
@@ -289,7 +291,7 @@ const manualPropulsionConfig = {
 };
 const manualRoverSlew = new DualThrustRoverLimiter(manualPropulsionConfig);
 const neuralManualPropulsion = new NeuralManualPropulsion(manualPropulsionConfig);
-const traditionalManualPropulsion = new TraditionalManualPropulsion({
+const traditionalPropulsionConfig = {
   throttle_limit: Math.min(ROVER_MANUAL_THROTTLE_LIMIT, traditionalUwbFollowController.config.relativeThrottleLimitPercent),
   steering_limit: Math.min(ROVER_MANUAL_STEERING_LIMIT, traditionalUwbFollowController.config.relativeSteeringLimitDeg),
   throttle_span: Math.max(Math.abs(ROVER_THROTTLE_MIN), Math.abs(ROVER_THROTTLE_MAX)),
@@ -300,7 +302,8 @@ const traditionalManualPropulsion = new TraditionalManualPropulsion({
   reverse_neutral_ms: config.rover_manual_reverse_neutral_ms,
   side_switch_neutral_ms: config.rover_manual_side_switch_neutral_ms,
   maximum_dt_s: 2 / UWB_FOLLOW_RATE_HZ
-});
+};
+const traditionalManualPropulsion = new TraditionalManualPropulsion(traditionalPropulsionConfig);
 const HARDWARE_FEEDBACK_TIMEOUT_MS = Math.max(1000, Number(config.hardware_feedback_timeout_ms || 3000));
 const IMU_CALIBRATION_POSITIONS = {
   1: 'LEVEL',
@@ -547,6 +550,9 @@ const GIMBAL_RECORD_CODEC = String(gimbalVideoConfig.record_codec || 'h264_rkmpp
 const GIMBAL_RECORD_BITRATE = String(gimbalVideoConfig.record_bitrate || '12M').trim();
 const gimbalFocusConfig = gimbalConfig.focus || {};
 let gimbalStream = null;
+let cinemaAttitude = null;
+// Snapshot only on a gap. No extra traffic, synchronous file IO or raw video.
+const attitudeCounters = { polls:0, rx_chunks:0, decoded_attitude:0, poll_errors:0 };
 let gimbalReadStream = null;
 let gimbalUdpSocket = null;
 let gimbalCommandTimer = null;
@@ -1093,12 +1099,22 @@ installPerceptionApi(app, perceptionService, { taskService: perceptionTasks });
 installPerceptionTaskApi(app, perceptionTasks);
 controlAccess.installRoutes(app);
 app.use('/api', controlAccess.middleware);
-installStereoPreview(app, { tasks: perceptionTasks });
-const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig, {
-  ...manualPropulsionConfig, maximum_dt_s: 2 / UWB_FOLLOW_RATE_HZ
-});
+installStereoPreview(app, { tasks: perceptionTasks,
+  readRig: () => uwbVisionService.rigDisplay() });
+// Keep the physical gimbal envelope and existing rear controller on this vessel.
+const cinemaOptions = {
+  coordinationEnabled: JETSON_UWB_ONLY && config.cinematography?.station_coordination_v2 !== false,
+  axis: { track_max_accel_dps2: GIMBAL_TRACK_MAX_ACCEL_DPS2,
+    track_brake_accel_dps2: GIMBAL_TRACK_BRAKE_ACCEL_DPS2 }
+};
+const cinemaExecutor = new CinematographyExecutor(uwbControllerConfig, traditionalPropulsionConfig, cinemaOptions);
+let cinemaMotorSample = null;
 const cinema = new CinematographySession({
   blocker: cinemaBlocker,
+  ownerConnected: controlAccess.ownerConnected,
+  recoveryFeedback: () => IS_SIYI && cinemaAttitude?.link === gimbalStream ? cinemaAttitude : null,
+  // Only a time gap on an otherwise healthy link is recoverable in place.
+  isAttitudeGap: reason => reason === '等待新鲜的云台姿态',
   defaultVisionEnabled: false,
   scene: () => cinemaScene(cinemaControlTelemetry()),
   leaseMs: ROVER_COMMAND_TIMEOUT_MS,
@@ -1111,11 +1127,11 @@ const cinema = new CinematographySession({
   releasePerception: () => perceptionTasks.release('cinema'),
   acquiring: cinemaAcquisitionReason,
   reset: () => cinemaExecutor.reset(),
-  pauseDrive: () => cinemaExecutor.stopDrive(),
+  pauseDrive: () => cinemaExecutor.pauseDrive(),
   openPolicy: callbacks => openCinemaPolicy(PROJECT_ROOT, callbacks),
   frame: id => readCinemaFrame(frameBroker,id),
   camera(visual, target) {
-    const result = visual ? startGimbalTracking({mode:target,cinema:true}) : startGimbalBeaconTracking();
+    const result = visual ? startGimbalTracking({mode:target,cinema:true}) : startGimbalBeaconTracking({cinemaStart:true});
     if (result.code === 'GIMBAL_WORKER_RETIRING') return false;
     if (!result.ok) throw new Error(result.error);
     return true;
@@ -1125,17 +1141,38 @@ const cinema = new CinematographySession({
   },
   neutral: reason => forceNeutralRoverControl('PPO',reason),
   event(type, detail) {
+    if (IS_SIYI && detail.source === 'gimbal_age' && (type === 'recovery_start' || type === 'pause')) {
+      detail = {...detail, since_last_attitude:{...attitudeCounters, last_sequence:cinemaAttitude?.sequence,
+        feedback_age_ms:Date.now()-gimbalState.feedback?.updatedAt, parser_bytes:gimbalFeedbackParseBuffer.length}};
+    }
+    if (['recovery_start','recovery_end','pause','stop'].includes(type)) io.emit('cinematography_changed');
     experimentLive.event('cinematography',type,{frame_id:detail.frame_id ?? null},detail);
-    if (type !== 'decision' && type !== 'execution') addLog('CINEMATOGRAPHY',type+' '+(detail.reason || ''));
+    // Keep the experiment and asynchronous system log. stdout is a regular
+    // file on the board. A synchronous write here can block the drive lease.
+    if (type !== 'decision' && type !== 'execution')
+      addLog('CINEMATOGRAPHY',type+' '+(detail.reason || ''), {mirror:type !== 'timing' && !type.startsWith('recovery_')});
   },
   execute(decision, ageMs) {
     const now = Date.now();
     const telemetry = cinemaControlTelemetry(now);
     const result = cinemaExecutor.step({now,telemetry,connected:systemState.isConnected,
-      decision,decisionAt:now-ageMs,gimbalYawDeg:gimbalState.feedback?.yawDeg});
+      decision,decisionAt:now-ageMs,gimbalFeedback:gimbalState.feedback});
     const scene = cinemaScene(telemetry, now);
+    if (result.coordination) {
+      const fb = telemetry.surgeFeedback;
+      Object.assign(result.coordination, {
+        decisionAgeMs: ageMs, measurementAgeMs: now - result.measurementAt,
+        feedbackAt: fb?.at ?? null, feedbackAgeMs: fb ? now - fb.at : null,
+        feedbackLeftPwm: fb ? cinemaMotorSample.left.outputPwm : null,
+        feedbackRightPwm: fb ? cinemaMotorSample.right.outputPwm : null,
+        planner: result.planner ?? result.drive?.planner ?? null
+      });
+    }
     if (result.safe) {
-      const applied = sendManualRoverOutput({throttle:result.throttlePercent,steering:result.steeringDegrees}, 'PPO');
+      const applied = result.relativeImuControl
+        ? sendUwbRelativeDrive(result, cinemaExecutor)
+        : sendManualRoverOutput({throttle:0,steering:0}, 'PPO');
+      if (applied.safe === false) return cinemaExecutor.neutral(applied.reason);
       Object.assign(result, { throttlePercent: applied.throttle, steeringDegrees: applied.steering,
         leftPwm: applied.leftPwm, rightPwm: applied.rightPwm, reverseBlocked: applied.reverseBlocked === true });
       if (applied.reverseBlocked) {
@@ -1166,7 +1203,7 @@ function cinemaBlocker(running = false) {
   const now = Date.now(), feedback = gimbalState.feedback;
   if (!gimbalState.connected || feedback?.checksumValid !== true || feedback.attitudeValid === false ||
       ![feedback.updatedAt,feedback.yawDeg,feedback.pitchDeg].every(Number.isFinite) ||
-      now < feedback.updatedAt || now-feedback.updatedAt > 300) return '等待新鲜的云台姿态';
+      now < feedback.updatedAt) return '云台链路或姿态无效';
   const preflight = cinemaExecutor.preflight({now,telemetry:cinemaControlTelemetry(now),connected:systemState.isConnected});
   if (!preflight.safe && !missingPosition(preflight.reason)) return preflight.reason;
   // An absent target cannot mask a simultaneous loss of navigation or steering.
@@ -1177,7 +1214,8 @@ function cinemaBlocker(running = false) {
   if (pilotSteering?.ready !== true || ![0,1,2,3].includes(pilotSteering.type)) return 'pilot_steering_not_ready';
   if (systemState.telemetry.armed !== true || String(systemState.telemetry.flightMode).toUpperCase() !== 'MANUAL')
     return '请将飞控设为 MANUAL 并解锁船体';
-  return null;
+  // A stale gimbal sample must not mask a concurrent disarm, navigation or tag fault.
+  return now-feedback.updatedAt > 300 ? '等待新鲜的云台姿态' : null;
 }
 installCinematographyApi(app, cinema);
 app.use('/api', (req,res,next) => {
@@ -1224,6 +1262,7 @@ app.get(['/', '/index.html'], (_req, res) => {
 app.use(express.static(path.join(PROJECT_ROOT, 'frontend')));
 
 const uwbVisionService = installUwbVisionApi(app, {
+  threeCameraVessel: true,
   filename: process.env.MANTA_UWB_VISION_CONFIG || path.join(PROJECT_ROOT, 'data', 'uwb-vision.json'),
   model: '等待双目模型',
   followInProgress,
@@ -1367,7 +1406,7 @@ function calibrationAllowedError() {
   return '';
 }
 
-function addLog(level, message) {
+function addLog(level, message, {mirror = true} = {}) {
   const normalizedLevel = String(level || 'INFO').toUpperCase();
   const normalizedMessage = String(message || '').trim();
   const alertLevel = normalizedLevel === 'WARNING' || normalizedLevel === 'ERROR' || normalizedLevel === 'CRITICAL';
@@ -1395,8 +1434,10 @@ function addLog(level, message) {
     console.error(`[Log] Failed to write log file: ${error.message}`);
   }
 
-  io.emit('log_entry', entry);
-  console.log(`[${normalizedLevel}] ${normalizedMessage}`);
+  if (mirror) {
+    io.emit('log_entry', entry);
+    console.log(`[${normalizedLevel}] ${normalizedMessage}`);
+  }
   return entry;
 }
 
@@ -1478,15 +1519,22 @@ function refreshExperimentModes(){
     follow_control_mode:uwbFollowState.controlMode??uwbFollowControlMode,
     gimbal_mode:gimbalState.trackingActive?gimbalState.trackMode:(gimbalState.mode==='idle'?'idle':gimbalState.mode||'idle')});
 }
-function sendMavlinkCommand(command, params = {}) {
+function sendMavlinkCommand(command, params = {}, tracePpoNeutral = false) {
+  let motorSampleId;
   if(command==='ROVER_DRIVE'&&[params.throttle,params.steering].every(Number.isFinite)){
     const drive=normalizeRoverControl(params);
+    if (params.reason === 'cinematography' || tracePpoNeutral) motorSampleId = randomUUID();
     experimentLive.local('motor_cmd',{cmd_left_pwm_us:drive.leftPwm,cmd_right_pwm_us:drive.rightPwm},
-      {origin:params.reason??'manual',valid_for_ms:ROVER_COMMAND_TIMEOUT_MS});
+      {origin:params.reason??'manual',valid_for_ms:ROVER_COMMAND_TIMEOUT_MS,
+       pwm_semantics:'local_mixer_preview',throttle_percent:drive.throttle,steering_deg:drive.steering},
+      motorSampleId ? {sample_id:motorSampleId} : {});
   }
   if(command==='SET_MODE')params={...params,experiment_request_id:experimentLive.modeRequest('fc',String(params.mode).toUpperCase(),params.reason||'control')};
-  const payload = { command, params, timestamp: Date.now() };
+  // Diagnostic correlation only. Never feed an ID into mixing or lease checks.
+  const payload = { command, params, timestamp: Date.now(), ...(motorSampleId ? {motorSampleId} : {}) };
   const buffer = Buffer.from(JSON.stringify(payload));
+  if (command === 'ROVER_DRIVE' && params.reason === 'cinematography' && !tracePpoNeutral)
+    cinema.checkRecoveryOutput();
   commandSocket.send(buffer, BRIDGE_COMMAND_PORT, BRIDGE_HOST, (error) => {
     if (error) {
       addLog('ERROR', `Failed to send bridge command ${command}: ${error.message}`);
@@ -1541,16 +1589,22 @@ function emitGimbalState() {
   emitDashboardState('gimbal_state', { ...gimbalState });
 }
 
+const a8SampleId = createA8SampleId(experimentLive, HARDWARE_FEEDBACK_TIMEOUT_MS);
 function parseGimbalFeedbackFrames() {
   if (IS_SIYI) {
     const decoded = decodeSiyiPackets(gimbalFeedbackParseBuffer);
     gimbalFeedbackParseBuffer = decoded.remainder;
     for (const packet of decoded.packets) {
+      if (packet.command === 0x0d) attitudeCounters.decoded_attitude++;
       cameraRecorder?.receive(packet);
       const feedback = siyiGimbal.feedback(packet, gimbalState.feedback || {});
       if (feedback) {
         gimbalState.feedback = feedback;
-        acceptGimbal(experimentLive,feedback,true,experimentCalibration,'a8/'+experimentLive.epoch+'/'+packet.sequence);
+        // Only decoded CRC-checked A8 attitude responses have a sequence.
+        // The raw transport identity stays local, never in telemetry or JSON.
+        cinemaAttitude = {link:gimbalStream, sequence:packet.sequence, at:Number(process.hrtime.bigint())/1e6};
+        attitudeCounters.polls = attitudeCounters.rx_chunks = attitudeCounters.decoded_attitude = attitudeCounters.poll_errors = 0;
+        acceptGimbal(experimentLive, feedback, true, experimentCalibration, a8SampleId(gimbalStream, packet));
         acceptGimbalFeedback(gimbalLinkHealth, feedback.updatedAt);
       }
     }
@@ -1610,6 +1664,7 @@ function parseGimbalFeedbackFrames() {
 function rememberGimbalRx(data) {
   if (!data || data.length === 0) return;
   const chunk = Buffer.from(data);
+  if (IS_SIYI) attitudeCounters.rx_chunks++;
   gimbalRxBuffer = Buffer.concat([gimbalRxBuffer, chunk]);
   if (gimbalRxBuffer.length > 8192) {
     gimbalRxBuffer = gimbalRxBuffer.subarray(gimbalRxBuffer.length - 8192);
@@ -1675,7 +1730,8 @@ function startSiyiPolling() {
         lastConfigAt = Date.now();
       }
       gimbalStream.write(siyiGimbal.packet(0x0d));
-    } catch (error) { addLog('GIMBAL_ERR', `SIYI feedback poll: ${error.message}`); }
+      attitudeCounters.polls++;
+    } catch (error) { attitudeCounters.poll_errors++; addLog('GIMBAL_ERR', `SIYI feedback poll: ${error.message}`); }
   };
   siyiPollTimer = setInterval(poll, 100);
   poll();
@@ -1755,7 +1811,8 @@ function openGimbalUdp() {
   gimbalUdpSocket = socket;
   gimbalStream = writer;
   socket.on('message', (data, remote) => {
-    if (remote.address === GIMBAL_UDP_HOST && remote.port === GIMBAL_UDP_PORT) rememberGimbalRx(data);
+    if (socket === gimbalUdpSocket && remote.address === GIMBAL_UDP_HOST && remote.port === GIMBAL_UDP_PORT)
+      rememberGimbalRx(data);
   });
   socket.on('error', reportGimbalUdpError);
   socket.on('close', () => {
@@ -1954,11 +2011,23 @@ function activeSideReceiver(uwb) {
   return receivers.length === 1 ? receivers[0] : null;
 }
 
-function sharedUwbControlTelemetry(now = Date.now(), forFollow = false) {
+function sharedUwbControlTelemetry(now = Date.now(), forFollow = false, cinemaUwb = false) {
   const telemetry = {
     ...(JETSON_UWB_ONLY ? uwbOnlyTelemetry(systemState.telemetry) : systemState.telemetry),
     uwb: { ...stabilizeBeaconUwb(now, smoothedUwbOutput.controlView(systemState.telemetry.uwb)), directControl: directUwbGuidance }
   };
+  if (!forFollow && !cinemaUwb) return telemetry;
+  // Use FCU feedback only on the calibrated boat and pure UWB path. Keep
+  // dashboard PWM, the joystick and the flight controller mapping unchanged.
+  if (JETSON_UWB_ONLY && UWB_USB_ENABLED && (cinemaUwb || uwbVisionService.followSource === 'uwb')
+      && systemState.hardware?.motors?.left?.channel === 1 && systemState.hardware.motors.right?.channel === 3) {
+    // Dashboard refresh rewrites channel numbers and merges partial updates.
+    // For cinema, only a complete same-packet pair on the calibrated channels may feed speed.
+    const motors = cinemaUwb ? cinemaMotorSample : systemState.hardware.motors;
+    telemetry.surgeFeedback = motors?.left?.channel === 1 && motors?.right?.channel === 3
+      ? pwmFeedback(motors, now) : null;
+  }
+  // Never apply the operator's unrelated rear/side selection to cinema.
   if (!forFollow) return telemetry;
   if (JETSON_UWB_ONLY && UWB_USB_ENABLED && uwbFollowMode === 'rear'
       && uwbVisionService.followSource === 'uwb') {
@@ -2010,7 +2079,7 @@ function sharedUwbControlTelemetry(now = Date.now(), forFollow = false) {
     }
   }
   return selectRelativeControlTelemetry({ telemetry, source: uwbVisionService.followSource,
-    target: uwbVisionService.visionTarget, perception: perceptionService,
+    target: uwbVisionService.visionTarget, perception: uwbVisionService.followPerception,
     fusion: uwbVisionService.guidance(now), now, maxAgeMs: uwbFollowController.config.uwbTimeoutMs,
     calibration: uwbFollowController.config });
 }
@@ -2041,7 +2110,7 @@ function sideReferenceSettings() {
 }
 
 function cinemaControlTelemetry(now = Date.now()) {
-  return selectRelativeControlTelemetry({ telemetry: sharedUwbControlTelemetry(now),
+  return selectRelativeControlTelemetry({ telemetry: sharedUwbControlTelemetry(now, false, !cinema.visual),
     source: cinema.visual ? 'stereo' : 'uwb', target: cinema.visionTarget,
     perception: perceptionService, now, maxAgeMs: cinemaExecutor.config.uwbTimeoutMs,
     calibration: cinemaExecutor.config });
@@ -2275,15 +2344,31 @@ function computeGimbalBeaconDesiredRate(now, guardedUwb = stabilizeBeaconUwb(now
 
 function computeActiveGimbalDesiredRate(now) {
   if (cinema.active) {
-    if (!cinema.execution?.safe) return {x:0,y:0,stale:true,gated:true};
-    // Independent camera tracking. Losing monocular vision holds the gimbal;
-    // it must not silently switch to a beacon while boat positioning is stereo.
-    cinema.gimbalSource = cinema.visual ? 'mono' : 'uwb';
-    const base = cinema.visual ? computeGimbalTrackDesiredRate(now)
-      : computeGimbalBeaconDesiredRate(now, sharedUwbControlTelemetry(now).uwb);
-    return composeCinemaGimbalRate({now,base,execution:cinema.execution,feedback:gimbalState.feedback,
-      axis:GIMBAL_AXIS,beacon:GIMBAL_BEACON_CONFIG,limits:{yawMinDeg:GIMBAL_YAW_MIN_DEG,yawMaxDeg:GIMBAL_YAW_MAX_DEG,
+    const hold = {x:0,y:0,stale:true,gated:true};
+    cinema.gimbalSource = null;
+    const beaconOnly = cinema.canLeadWithBeacon;
+    if (!beaconOnly && !cinema.execution?.safe) return hold;
+    let base;
+    if (beaconOnly) {
+      // Explicitly started, still waiting for the first decision. A missing
+      // position is allowed in cinemaBlocker, so validate the exact radio
+      // sample separately before using it. Never issue a hull command here.
+      if (!gimbalState.trackingActive || gimbalState.trackMode !== 'beacon' || cinemaBlocker(true)) return hold;
+      const telemetry = cinemaControlTelemetry(now);
+      if (!cinemaExecutor.bindStartingBeacon({now, telemetry, connected:systemState.isConnected})) return hold;
+      base = computeGimbalBeaconDesiredRate(now, telemetry.uwb);
+    } else {
+      const telemetry = cinema.visual ? null : sharedUwbControlTelemetry(now);
+      base = cinema.visual ? computeGimbalTrackDesiredRate(now)
+        : computeGimbalBeaconDesiredRate(now, telemetry.uwb);
+    }
+    const result = composeCinemaGimbalRate({now,base,execution:cinema.execution,beaconOnly,
+      feedback:gimbalState.feedback,axis:GIMBAL_AXIS,beacon:GIMBAL_BEACON_CONFIG,
+      limits:{yawMinDeg:GIMBAL_YAW_MIN_DEG,yawMaxDeg:GIMBAL_YAW_MAX_DEG,
         pitchMinDeg:GIMBAL_PITCH_MIN_DEG,pitchMaxDeg:GIMBAL_PITCH_MAX_DEG}});
+    if (!result.stale && !result.gated && !result.dryRun)
+      cinema.gimbalSource = cinema.visual ? 'mono' : 'uwb';
+    return result;
   }
   return gimbalState.trackMode === 'beacon'
     ? computeGimbalBeaconDesiredRate(now)
@@ -3365,7 +3450,7 @@ function gimbalTrackLostMessage(mode = gimbalState.trackMode) {
   return lostMessageForTrackMode(mode);
 }
 
-function startGimbalBeaconTracking() {
+function startGimbalBeaconTracking({cinemaStart = false} = {}) {
   if (isBeaconCalibrationActive()) return beaconCalibrationTrackingConflict();
   if (IS_SIYI && GIMBAL_BEACON_CONFIG.calibration_required === true) {
     return { ok: false, code: 'UWB_CALIBRATION_REQUIRED', error: 'SIYI A8 replacement requires UWB-to-camera recalibration before beacon tracking' };
@@ -3392,7 +3477,7 @@ function startGimbalBeaconTracking() {
     setBeaconAbsoluteCommand(0, 0);
   }
   resetGimbalTrackMotionState();
-  const desired = computeGimbalBeaconDesiredRate(Date.now());
+  const desired = cinemaStart ? {x:0,y:0} : computeGimbalBeaconDesiredRate(Date.now());
   gimbalState.lastCommand = GIMBAL_BEACON_DRY_RUN ? 'beacon-dry-run' : 'beacon-track';
   startGimbalLoop();
   gimbalTxEnabled = !GIMBAL_BEACON_DRY_RUN;
@@ -3773,6 +3858,7 @@ const recordingAlignment = new MediaAlignment({
 const mediaPreviewDemand = createPreviewDemand(active => experimentLive?.videoDemand(active));
 const closeMediaFrameSubscription = !SIMULATION_MODE && gimbalVideoConfig.shared_frame_alignment !== false
   ? subscribeMediaFrames(`${frameBroker}/_frame-events`, metadata => experimentLive?.mediaFrame(metadata)) : () => {};
+const recordingTransitions = new Map();
 const recordingOptions = {
   directory: RECORDINGS_DIR, binary: FFMPEG_BIN,
   segmentSeconds: recordingConfig.segment_seconds ?? 120,
@@ -3780,10 +3866,26 @@ const recordingOptions = {
   stallTimeoutMs: recordingConfig.stall_timeout_ms ?? 8000,
   reserveBytes: (recordingConfig.reserve_mb ?? 1024) * 1024 * 1024,
   reserveRatio: recordingConfig.reserve_ratio ?? 0.05,
-  onChange: () => {
+  onChange: raw => {
     gimbalRecorder.revision++;
+    const source = raw.instanceId === a8Recorder.instanceId ? 'gimbal'
+      : stereoSources.find(key => stereoRecorders[key]?.instanceId === raw.instanceId);
+    if (source) gimbalRecorder.lastChanged = source;
     const recordState = buildRecordingState();
     io.emit('gimbal_recording_state', recordState);
+    // Only A8 owns the frame clock and aligned clip IDs. A stereo recording
+    // must not create false A8 frame demand or borrow an earlier A8 clip.
+    const channel = recordState.channels[source];
+    if (source === 'gimbal') experimentLive?.recordState(channel);
+    else if (channel) {
+      const previous = recordingTransitions.get(source);
+      if (channel.phase !== previous?.phase || channel.recording_id !== previous?.recording_id) {
+        experimentLive?.event('video','record_phase',
+          { recording_id:channel.recording_id, message:source+' '+channel.phase },
+          { operation:'channel',source,from:previous?.phase ?? 'idle',to:channel.phase,reason:channel.reason });
+        recordingTransitions.set(source,{ phase:channel.phase, recording_id:channel.recording_id });
+      }
+    }
   }
 };
 const a8Recorder = new SegmentedRecording({
@@ -3791,8 +3893,7 @@ const a8Recorder = new SegmentedRecording({
   codec: GIMBAL_RECORD_CODEC, bitrate: GIMBAL_RECORD_BITRATE,
   transport: String(gimbalVideoConfig.rtsp_transport || 'tcp'), mediaAlignment: recordingAlignment,
   onChange: state => {
-    recordingOptions.onChange();
-    experimentLive?.recordState(buildRecordingState(state));
+    recordingOptions.onChange(state);
     if (!state.desired && state.phase === 'failed') void synchronizeTfRecording(false);
   },
   log: message => addLog('GIMBAL_REC', message)
@@ -3809,7 +3910,7 @@ const cameraRecorder = IS_SIYI ? new SiyiCamera({
 }) : null;
 let tfSyncBusy = false;
 let recordingControlBusy = false;
-let recordingStartPending = null;
+
 async function synchronizeTfRecording(desired) {
   if (!cameraRecorder || recordingConfig.tf_sync_enabled !== true || tfSyncBusy) return;
   tfSyncBusy = true;
@@ -3906,7 +4007,7 @@ function listGimbalRecordings(baseUrl = '') {
   }).sort((a, b) => String(b.modifiedAt).localeCompare(String(a.modifiedAt)));
 }
 
-function isGimbalRecordingActive() { return Boolean(gimbalRecorder.state().desired); }
+function isGimbalRecordingActive() { return Boolean(a8Recorder.state().desired); }
 
 function recordingPhase(phase) {
   return { stopping: 'finalizing', stopped: 'ready', recovering: 'starting', suspended: 'idle' }[phase] || phase;
@@ -3929,21 +4030,33 @@ async function selectRecordingInput() {
     ? `${frameBroker}/_record.mjpg` : null;
 }
 
-async function startGimbalRecording(options = {}) {
-  const result = await gimbalRecorder.start({ name: options.name || recordingTimestamp() });
-  void synchronizeTfRecording(true);
-  return { ok: true, alreadyRunning: result.alreadyRunning, recording: buildRecordingState().current };
-}
+const recordingControls = new RecordingControls(gimbalRecorder,{
+  timestamp:recordingTimestamp,
+  async beforeA8(body) {
+    await selectRecordingInput();
+    if (!gimbalStream || !gimbalState.connected) openGimbalPort('recording');
+    if (!gimbalStream) return {};
+    sendGimbalOsd(0,'recording');
+    const streamProfile=sendGimbalStreamProfile(
+      Number.isFinite(Number(body.streamIndex)) ? Number(body.streamIndex) : GIMBAL_RECORD_STREAM_INDEX,
+      Number.isFinite(Number(body.quality)) ? Number(body.quality) : GIMBAL_RECORD_STREAM_QUALITY,'recording');
+    return {streamProfile,protocol:sendGimbalRecordCommand('start','recording')};
+  },
+  afterA8(){ void synchronizeTfRecording(true); },
+  tfActive(){ return Boolean(cameraRecorder?.status?.recording || tfSyncBusy); },
+  stopA8(){ return gimbalStream ? sendGimbalRecordCommand('stop','recording') : null; },
+  async finishA8(){
+    if (cameraRecorder && recordingConfig.tf_sync_enabled===true) {
+      try { await cameraRecorder.setRecording(false); }
+      catch (error) { addLog('GIMBAL_REC',error.message); }
+    }
+  }
+});
 
 async function stopGimbalRecording() {
-  const stopped = buildRecordingState().current;
-  await gimbalRecorder.stop();
-  // A concurrent TF start must finish before a stop is reconciled.
-  if (cameraRecorder && recordingConfig.tf_sync_enabled === true) {
-    try { await cameraRecorder.setRecording(false); } catch (error) { addLog('GIMBAL_REC', error.message); }
-  }
-  return { ok: true, recording: stopped };
+  return recordingControls.stop();
 }
+
 
 app.get('/api/camera/snapshot', async (req, res) => {
   const localSnapshotUrl = String(cameraConfig.local_source_url || 'http://127.0.0.1:8090/snapshot.jpg');
@@ -4200,7 +4313,16 @@ function sendManualRoverOutput(controlInput = {}, sourceLabel = manualRoverSourc
     // Check continuous mixer demand before PWM rounding: even a tiny pivot can
     // request reverse on one propeller while both displayed PWMs round neutral.
     const surge = normalized.throttle / Math.max(Math.abs(ROVER_THROTTLE_MIN), Math.abs(ROVER_THROTTLE_MAX));
-    const turn = normalized.steering / Math.max(Math.abs(ROVER_STEERING_MIN), Math.abs(ROVER_STEERING_MAX));
+    const span = Math.max(Math.abs(ROVER_STEERING_MIN), Math.abs(ROVER_STEERING_MAX));
+    let turn = normalized.steering / span;
+    // A one-sided forward command may be exactly on the mixer boundary.
+    // Round only machine precision errors toward less steering, never add
+    // thrust or allow a negative channel. Real pivots remain forbidden.
+    if (surge > 0 && Math.abs(turn) > surge && Math.abs(turn) - surge <= 4 * Number.EPSILON * surge) {
+      const steering = Math.sign(turn) * surge * span * (1 - 4 * Number.EPSILON);
+      normalized = normalizeRoverControl({ throttle: normalized.throttle, steering });
+      turn = normalized.steering / span;
+    }
     if (surge - Math.abs(turn) < 0 || normalized.leftPwm < PWM_CENTER || normalized.rightPwm < PWM_CENTER) {
       normalized = { ...normalizeRoverControl({ throttle: 0, steering: 0 }), reverseBlocked: true };
     }
@@ -4316,7 +4438,7 @@ function forceNeutralRoverControl(source = 'SAFETY', reason = source) {
     steering: 0,
     protocol: ROVER_CONTROL_PROTOCOL,
     reason
-  });
+  }, source === 'PPO');
   publishNeutralRoverControl(source);
 }
 
@@ -4401,6 +4523,15 @@ function attachFollowGuidance(result, telemetry) {
     const observation = telemetry.relativeObservation;
     result.consumedObservation = {
       frame_id: observation.frame_id, captured_at_ms: observation.captured_at_ms,
+      ...(observation.sensor_id === 'stereo-rig' ? {
+        camera: observation.camera, camera_label: observation.camera_label,
+        ...(observation.fusion ? {fusion:observation.fusion,down_m:observation.position.down_m} : {}),
+        camera_frame_id: observation.camera_frame_id, camera_track_id: observation.camera_track_id,
+        camera_stream_epoch: observation.camera_stream_epoch, track_id: observation.track_id,
+        task_request_id: observation.task_request_id, task_generation: observation.task_generation,
+        forward_m: observation.position.forward_m, right_m: observation.position.right_m,
+        calibration_id: observation.position.calibration_id, confidence: observation.model_confidence
+      } : {}),
       source: observation.source, target_type: observation.target_type, model_id: observation.model_id,
       distanceM: telemetry.uwb.distanceM, bearingRightDeg: telemetry.uwb.followBearingDeg
     };
@@ -4690,9 +4821,15 @@ async function waitForFollowTelemetry(description, predicate, transitionId, { ti
   throw new Error(`${description}_timeout`);
 }
 
-function sendUwbRelativeDrive(result) {
+function sendUwbRelativeDrive(result, cinemaRoute = null) {
   if(result.relativeImuControl) {
-    const governed=intermittentUwbFollow.governDrive({throttle:result.throttlePercent||0,steering:result.steeringDegrees||0},result);
+    // Both callers use the same rear-follow output. Keep all integrator,
+    // steering and limiter state isolated between control owners.
+    const controller = cinemaRoute?.follow ?? uwbFollowController;
+    const governor = cinemaRoute?.governor ?? intermittentUwbFollow;
+    const propulsion = cinemaRoute?.propulsion ?? traditionalManualPropulsion;
+    const owner = cinemaRoute ? 'PPO' : 'UWB_IMU_RELATIVE';
+    const governed=governor.governDrive({throttle:result.throttlePercent||0,steering:result.steeringDegrees||0},result);
     // Limit the FINAL normalized command, after prediction/startup/braking
     // caps. Independent yaw slew must never overpower the current surge and
     // turn one propeller backwards. An explicit pivot may idle the inner motor.
@@ -4704,23 +4841,30 @@ function sendUwbRelativeDrive(result) {
       || (result.sidePivot === true && result.reason === 'side_tracking'
         && ['side', 'left', 'right'].includes(result.followMode) && throttle > 0);
     const sameDirectionSteeringLimit=throttle*steeringSpan/throttleSpan
-      *(bearingTurn?1:traditionalManualPropulsion.limiter.config.steeringShare);
+      *(bearingTurn?1:propulsion.limiter.config.steeringShare);
     const steering=clamp(requested.steering,-sameDirectionSteeringLimit,sameDirectionSteeringLimit);
-    const limited=result.rawControl||result.followMode?traditionalManualPropulsion.update({
+    const limited=result.rawControl||result.followMode?propulsion.update({
       now:Date.now(),result:{...result,throttlePercent:throttle,steeringDegrees:steering},
       telemetry:systemState.telemetry,connected:systemState.isConnected
     }):{throttle,steering,safe:true};
-    if(!limited.safe){forceNeutralRoverControl('UWB_IMU_RELATIVE',limited.reason);return limited;}
+    if(!limited.safe){forceNeutralRoverControl(owner,limited.reason);return limited;}
+    // Final limiter state may still contain a previous, higher command.
+    // Bound both axes together. A subsequent check still vetoes reverse.
+    const cap = cinemaRoute && result.bearingTurn?.throttleCapPercent;
+    if (Number.isFinite(cap) && limited.throttle > cap) {
+      limited.steering *= cap / limited.throttle;
+      limited.throttle = cap;
+    }
     if(bearingTurn && Math.abs(limited.steering)/steeringSpan*throttleSpan>limited.throttle){
       // Avoid a tiny negative motor demand from round-off at exactly zero.
       limited.steering=Math.sign(limited.steering)*limited.throttle*steeringSpan/throttleSpan*(1-Number.EPSILON);
     }
     const precise = limited.throttle > 0 && result.sidePrecision && sidePrecision;
     const pilot = precise ? encodeSidePilotDeadband(limited.throttle, limited.steering, sidePrecision) : limited;
-    const output=sendManualRoverOutput(pilot,'UWB_IMU_RELATIVE');
+    const output=sendManualRoverOutput(pilot,owner);
     const applied = precise ? limited : output;
-    uwbFollowController.relativeImuControl?.trackApplied?.(applied.throttle,applied.steering);
-    uwbFollowController.trackApplied?.(applied.throttle, applied.steering);
+    controller.relativeImuControl?.trackApplied?.(applied.throttle,applied.steering);
+    controller.trackApplied?.(applied.throttle, applied.steering);
     lastRoverCommandAt=Date.now();
     Object.assign(result,{throttlePercent:output.throttle,steeringDegrees:output.steering});
     return {...output,safe:true,sameDirectionSteeringLimit,
@@ -5439,6 +5583,7 @@ function updateTelemetry(newTelemetry = {}) {
 
   if (newTelemetry.hardware && typeof newTelemetry.hardware === 'object') {
     const incomingHardware = newTelemetry.hardware;
+    if (Object.hasOwn(incomingHardware, 'motors')) cinemaMotorSample = incomingHardware.motors ?? null;
     if (incomingHardware.pixhawk && typeof incomingHardware.pixhawk === 'object') {
       systemState.hardware.pixhawk = {
         ...systemState.hardware.pixhawk,
@@ -5458,6 +5603,10 @@ function updateTelemetry(newTelemetry = {}) {
   }
 
   systemState.telemetry = nextTelemetry;
+  // Latched loss: an intervening disarm cannot be erased by a second
+  // heartbeat before the next 50 ms supervisor tick.
+  if (cinema.active && (nextTelemetry.armed !== true || String(nextTelemetry.flightMode).toUpperCase() !== 'MANUAL'))
+    cinema.stop('飞控已上锁或离开 MANUAL', 'flight_authority');
   if (Boolean(previous.armed) !== Boolean(nextTelemetry.armed)) {
     io.emit(nextTelemetry.armed ? 'aircraft_armed' : 'aircraft_disarmed');
   }
@@ -5476,6 +5625,7 @@ function updateTelemetry(newTelemetry = {}) {
 function updateConnectionStatus(isConnected) {
   const previousStatus = systemState.pixhawkStatus;
   systemState.isConnected = Boolean(isConnected);
+  if (!isConnected && cinema.active) cinema.stop('飞控连接已断开', 'flight_link');
   experimentLive.linkDown=!isConnected;
   if(!isConnected)experimentLive.check();
   if (isConnected) {
@@ -5506,6 +5656,8 @@ telemetrySocket.on('message', (rawMessage) => {
       systemState.telemetry.armCommand = packet.payload;
       io.emit('arm_result', packet.payload);
       const ack = packet.payload;
+      if (ack.action === 'disarm' && ack.result === 0 && cinema.active)
+        cinema.stop('飞控确认上锁', 'flight_disarm');
       if (ack.action === 'arm' && ack.result !== 0 && ack.result !== 5) {
         addLog('COMMAND', 'ARM rejected [' + (ack.requestId || 'unknown') + '] '
           + (ack.resultName || ack.result) + ' ' + (ack.reasonSource || '') + ' ' + (ack.reason || ''));
@@ -5521,6 +5673,13 @@ telemetrySocket.on('message', (rawMessage) => {
       const previous=experimentLive.actual('fc');
       if(experimentLive.ingest(packet.payload)&&packet.payload.source==='fc'){
         experimentLive.linkDown=false;experimentLive.applied('fc',packet.payload.values.fc_mode,previous??undefined);
+      }
+      return;
+    }
+    if (packet.type === 'cinema_drive_result') {
+      const id = packet.payload?.sample_id;
+      if (typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)) {
+        experimentLive.event('motors', 'cinema_drive_result', {sample_id:id}, packet.payload);
       }
       return;
     }
@@ -6149,7 +6308,7 @@ app.get('/api/gimbal/camera/encoding/:stream', async (req, res) => {
 
 app.post('/api/gimbal/camera/encoding/:stream', async (req, res) => {
   if (!cameraRecorder) return res.status(501).json({ success: false, message: 'SIYI camera required' });
-  if (recordingControlBusy || gimbalRecorder.state().desired) return res.status(409).json({ success: false, message: 'Stop recording before changing camera encoding' });
+  if (recordingControlBusy || recordingControls.pending('gimbal') || a8Recorder.state().desired) return res.status(409).json({ success: false, message: 'Stop recording before changing camera encoding' });
   const stream = Number(req.params.stream);
   if (![0, 1].includes(stream)) return res.status(400).json({ success: false, message: 'Invalid camera stream' });
   recordingControlBusy = true;
@@ -6165,57 +6324,46 @@ app.get('/api/gimbal/recording/state', (_req, res) => {
   res.json({ success: true, state: buildRecordingState() });
 });
 
-app.post('/api/gimbal/recording/start', async (req, res) => {
-  const current = buildRecordingState();
-  if (recordingControlBusy || current.phase === 'finalizing') {
-    return res.status(409).json({ success: false, code: 'RECORD_FINALIZING', message: '录像正在封装', state: current });
-  }
-  if (current.desired) return res.json({ success: true, active: current.active, alreadyRunning: true,
-    protocol: null, streamProfile: null, recording: current.current, state: current });
-  const repeated = Boolean(recordingStartPending);
-  if (!repeated) {
-    recordingStartPending = (async () => {
-      await selectRecordingInput();
-      if (!gimbalStream || !gimbalState.connected) openGimbalPort('recording');
-      let protocol = null;
-      let streamProfile = null;
-      if (gimbalStream) {
-        sendGimbalOsd(0, 'recording');
-        streamProfile = sendGimbalStreamProfile(
-          req.body && Number.isFinite(Number(req.body.streamIndex)) ? Number(req.body.streamIndex) : GIMBAL_RECORD_STREAM_INDEX,
-          req.body && Number.isFinite(Number(req.body.quality)) ? Number(req.body.quality) : GIMBAL_RECORD_STREAM_QUALITY,
-          'recording');
-        protocol = sendGimbalRecordCommand('start', 'recording');
-      }
-      const result = await startGimbalRecording(req.body || {});
-      return { ...result, protocol, streamProfile };
-    })().finally(() => { recordingStartPending = null; });
-  }
+function recordingSource(req, starting) {
+  if (req.body == null) return starting ? 'gimbal' : undefined;
+  if (typeof req.body !== 'object' || Array.isArray(req.body)) return null;
+  if (!Object.hasOwn(req.body,'source')) return starting ? 'gimbal' : undefined;
+  const source=req.body.source;
+  return typeof source==='string' && gimbalRecorder.get(source) ? source : null;
+}
+
+app.post('/api/gimbal/recording/start', async (req,res) => {
+  const source=recordingSource(req,true);
+  if (source===null) return res.status(400).json({success:false,message:'录像来源不可用'});
+  const current=buildRecordingState();
+  if ((source==='gimbal' && recordingControlBusy) || current.channels[source]?.phase==='finalizing'
+      || recordingControls.stopping.has(source) || recordingControls.stopping.has('*'))
+    return res.status(409).json({success:false,code:'RECORD_FINALIZING',message:'该路录像正在封装',state:current});
   try {
-    const result = await recordingStartPending;
-    const state = buildRecordingState();
-    return res.json({ success: true, active: state.active, alreadyRunning: repeated || Boolean(result.alreadyRunning),
-      protocol: repeated ? null : result.protocol, streamProfile: repeated ? null : result.streamProfile,
-      recording: result.recording, state });
-  } catch (error) { return res.status(500).json({ success: false, message: error.message, state: buildRecordingState() }); }
+    const result=await recordingControls.start(source,req.body||{});
+    const state=buildRecordingState();
+    return res.json({success:true,source,active:state.channels[source].active,...result,recording:state.channels[source].current,state});
+  } catch (error) {
+    return res.status(500).json({success:false,message:error.message,state:buildRecordingState()});
+  }
 });
 
-app.post('/api/gimbal/recording/stop', async (req, res) => {
-  if (recordingStartPending) { try { await recordingStartPending; } catch (_) {} }
-  const state = buildRecordingState();
-  if (recordingControlBusy || !state.desired) return res.json({ success: true, active: false, protocol: null,
-    recording: state.current, state, recordings: listGimbalRecordings(publicBaseUrl(req)) });
-  recordingControlBusy = true;
+app.post('/api/gimbal/recording/stop', async (req,res) => {
+  const source=recordingSource(req,false);
+  if (source===null) return res.status(400).json({success:false,message:'录像来源不可用'});
   try {
-  let protocol = null;
-  if (gimbalStream) {
-    protocol = sendGimbalRecordCommand('stop', 'recording');
+    const result=await recordingControls.stop(source);
+    const state=buildRecordingState();
+    const selected=source===undefined ? state : state.channels[source];
+    // Individual stop responses are constant-size. A full disk catalogue belongs
+    // to the library endpoint, retained here only for legacy stop-all clients.
+    return res.json({success:true,source:source??'all',active:selected.active,...result,recording:selected.current,state,
+      ...(source===undefined ? {recordings:listGimbalRecordings(publicBaseUrl(req))} : {})});
+  } catch (error) {
+    return res.status(500).json({success:false,message:error.message,state:buildRecordingState()});
   }
-  const result = await stopGimbalRecording();
-  res.json({ success: true, active: false, protocol, recording: result.recording, state: buildRecordingState(), recordings: listGimbalRecordings(publicBaseUrl(req)) });
-  } catch (error) { res.status(500).json({ success: false, message: error.message, state: buildRecordingState() }); }
-  finally { recordingControlBusy = false; }
 });
+
 
 app.get('/api/gimbal/recordings', (req, res) => {
   res.json({ success: true, recordings: listGimbalRecordings(publicBaseUrl(req)), recording: buildRecordingState() });
@@ -6922,6 +7070,8 @@ const stopExperimentSnapshot = startExperimentSnapshot(() => ({
   neutralPwm: PWM_CENTER
 }));
 
+// Resume with the same broker capability check as a manual recording start.
+if (isGimbalRecordingActive()) await selectRecordingInput();
 httpServer.listen(WEB_PORT, WEB_HOST, () => {
   gimbalRecorder.resume();
   console.log(`

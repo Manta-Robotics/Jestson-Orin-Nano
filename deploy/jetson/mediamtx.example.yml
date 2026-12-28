@@ -1,0 +1,44 @@
+logLevel: info
+logDestinations: [stdout]
+readTimeout: 10s
+writeTimeout: 10s
+writeQueueSize: 64
+api: true
+apiAddress: 127.0.0.1:9997
+metrics: false
+playback: false
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: false
+hls: false
+srt: false
+moq: false
+webrtc: true
+webrtcAddress: 127.0.0.1:8890
+webrtcEncryption: false
+webrtcAllowOrigins: ["http://127.0.0.1:8889"]
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: true
+webrtcIPsFromInterfacesList: [l4tbr0, wlP1p1s0, "@USB_ETH_IF@"]
+webrtcAdditionalHosts: []
+webrtcICEServers2: []
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 3s
+paths:
+  gimbal:
+    source: publisher
+    sourceOnDemand: false
+    sourceOnDemandStartTimeout: 10s
+    sourceOnDemandCloseAfter: 5s
+    rtspTransport: tcp
+    runOnInit: "/usr/bin/ffmpeg -nostdin -hide_banner -loglevel warning -fflags +genpts+discardcorrupt -use_wallclock_as_timestamps 1 -rtsp_transport tcp -stimeout 5000000 -i rtsp://192.168.144.25:8554/main.264 -map 0:v:0 -an -c:v copy -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/gimbal"
+    runOnInitRestart: true
+    runOnUnavailable: /usr/bin/python3 @HOME@/.local/lib/manta/recover_gimbal_ingest.py
+  gimbal_hm30:
+    source: publisher
+    runOnDemand: "/usr/bin/ffmpeg -nostdin -hide_banner -loglevel warning -rtsp_transport tcp -stimeout 5000000 -analyzeduration 0 -probesize 32768 -i rtsp://127.0.0.1:8554/gimbal -map 0:v:0 -an -vf \"settb=AVTB,setpts=RTCTIME-RTCSTART,select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.065)',scale=1280:720\" -r 15 -vsync 2 -pix_fmt yuv420p -c:v libx264 -profile:v baseline -preset ultrafast -tune zerolatency -threads 2 -g 15 -keyint_min 15 -sc_threshold 0 -b:v 550k -maxrate 650k -bufsize 260k -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/gimbal_hm30"
+    runOnDemandRestart: true
+    runOnDemandStartTimeout: 10s
+    runOnDemandCloseAfter: 10s

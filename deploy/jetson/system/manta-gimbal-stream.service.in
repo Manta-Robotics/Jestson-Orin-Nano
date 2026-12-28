@@ -1,0 +1,21 @@
+[Unit]
+Description=Manta Gimbal RTSP Stream Proxy
+After=network.target manta-gimbal-route.service
+Requires=manta-gimbal-route.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+Environment=PYTHONUNBUFFERED=1
+UMask=0027
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/python_service.sh scripts/gimbal_rtsp_stream_server.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+StandardOutput=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/gimbal_stream.log
+StandardError=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/gimbal_stream.log
+
+[Install]
+WantedBy=multi-user.target

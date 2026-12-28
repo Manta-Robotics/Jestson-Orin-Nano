@@ -95,6 +95,46 @@ def committed_lines(path, limit):
             yield file.readline(limit - file.tell()).decode('utf-8')
 
 
+class _SampleIndex:
+    """Exact committed (source, sample_id) membership for one session.
+
+    experiment_tap emits a single increasing sequence shared by several sources.
+    A page is one small integer bitmap, so gaps, reordering and source changes
+    never imply a sample has already arrived. Other IDs stay verbatim.
+    """
+    _tap_id = re.compile(r'([0-9a-f]{32})/(0|[1-9][0-9]{0,19})')
+    _page_size = 1024
+
+    def __init__(self):
+        self._pages = {}
+        self._other = set()
+
+    def _slot(self, key):
+        source, sample_id = key
+        match = self._tap_id.fullmatch(sample_id) if isinstance(sample_id, str) else None
+        if not match:
+            return None, 0
+        page, bit = divmod(int(match[2]), self._page_size)
+        return (source, match[1], page), 1 << bit
+
+    def __contains__(self, key):
+        page, bit = self._slot(key)
+        if page is None:
+            return key in self._other
+        return bool(self._pages.get(page, 0) & bit)
+
+    def add(self, key):
+        page, bit = self._slot(key)
+        if page is None:
+            self._other.add(key)
+        else:
+            self._pages[page] = self._pages.get(page, 0) | bit
+
+    def update(self, keys):
+        for key in keys:
+            self.add(key)
+
+
 class SessionStore:
     def __init__(self, config, *, boot=None, now=time.monotonic_ns):
         self.config, self.now = config, now
@@ -104,7 +144,7 @@ class SessionStore:
         self.rotate_ns = round(max(.01, float(config.get('rotate_seconds', 900))) * 1e9)
         self.directory = None
         self.events = set()
-        self.samples = set()
+        self.samples = _SampleIndex()
         self.marker_ns = None
         self.ros_status = {}
         self.queue_drops = 0
@@ -179,7 +219,21 @@ class SessionStore:
         self.opened = True
 
     def write_manifest(self):
-        replace_file(self.directory / 'manifest.json', json_line(self.manifest))
+        path = self.directory / 'manifest.json'
+        data = json_line(self.manifest)
+        # Never skip the first durable write, a changed manifest or a retry
+        # after a failed rename/directory sync. commit.json remains per flush.
+        if getattr(self, '_synced_manifest', None) == data:
+            try:
+                if not path.is_symlink() and path.is_file() and path.stat().st_size == len(data):
+                    with path.open('rb') as source:
+                        if source.read(len(data) + 1) == data:
+                            return
+            except OSError:
+                pass
+        self._synced_manifest = None
+        replace_file(path, data)
+        self._synced_manifest = data
 
     def read_events(self):
         return csv.DictReader(committed_lines(self.directory / FILES['events'], self.ledger['offsets'].get(FILES['events'], 0)))

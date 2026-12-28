@@ -45,6 +45,10 @@ export function createControlAccess({ pin, now = Date.now, lifetimeMs = 8 * 60 *
     return session;
   };
   function owns(session, client) { return Boolean(valid(session) && owner && owner.session === session.id && owner.client === client); }
+  function ownerConnected() {
+    const session = owner && sessions.get(owner.session);
+    return valid(session) && hasChannel(session, owner.client);
+  }
   function clearOwner(reason) {
     if (!owner) return;
     owner = null;
@@ -176,5 +180,5 @@ export function createControlAccess({ pin, now = Date.now, lifetimeMs = 8 * 60 *
   const timer = setInterval(prune, 1000);
   timer.unref();
   return { installRoutes, middleware, authenticateSocket, authorizeSocket, disconnectSocket,
-    state, sessionFor, owns, clearOwner, clearDisconnectedOwner, close: () => clearInterval(timer) };
+    state, sessionFor, owns, ownerConnected, clearOwner, clearDisconnectedOwner, close: () => clearInterval(timer) };
 }

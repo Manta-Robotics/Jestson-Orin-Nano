@@ -1,0 +1,14 @@
+[Unit]
+Description=Manta gimbal eth0 host route
+After=network-pre.target
+Wants=network-pre.target
+Before=manta-gimbal-stream.service manta-backend.service
+
+[Service]
+Type=oneshot
+Environment=MANTA_GIMBAL_INTERFACE=enP8p1s0
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/manta_gimbal_route.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,3 +1,4 @@
+import { pilotForSpeed } from './uwb_surge_model.js';
 // Positive radial velocity means the gap is opening. The observation is
 // always relative to the follower. No assumed ground speed or wave phase.
 const wrap = angle => ((angle + 180) % 360 + 360) % 360 - 180;
@@ -58,7 +59,7 @@ export class RearFollowObserver {
 
 // Integrate slowly on new observations only. The applied-thrust term removes
 // windup while retaining cruise through short wave-induced braking events.
-export function rearDemand(c, sample, { distance, cruise, throttle, steering, yawRate, brakingLimit, dt }) {
+export function rearDemand(c, sample, { distance, cruise, throttle, steering, yawRate, brakingLimit, dt, pwmSpeedMps = null }) {
   const limit = c.relativeThrottleLimitPercent;
   const error = sample.range - c.followingDistanceM;
   const deadband = Math.min(0.03, c.rangeDeadbandM);
@@ -81,9 +82,18 @@ export function rearDemand(c, sample, { distance, cruise, throttle, steering, ya
   const opening = clamp((sample.trend - 0.05) / 0.3, 0, 1) * clamp(sample.rate / 0.15, 0, 1);
   const reserveThrust = Math.max(ordinary + opening * (limit - ordinary), Math.min(limit, cruise + 8));
   const headroom = straight * space * clamp(1 - Math.max(closing, -sample.trend) / 0.45, 0, 1);
-  const pursuitLimit = ordinary + headroom * (reserveThrust - ordinary);
+  // Add only when the measured gap stays open on a straight leg. Never
+  // promote a repeated fix, close pass, turn or reversal to extra thrust.
+  const paceWeight = Number.isFinite(pwmSpeedMps) && sample.dt>0 && !sample.reset
+    ? straight * clamp((Math.min(distance,sample.range)-c.followingDistanceM-1.85)/1.2,0,1)
+      * clamp((Math.min(sample.rate,sample.trend)+.06)/.15,0,1) : 0;
+  const matchPace = paceWeight ? Math.min(limit, pilotForSpeed(pwmSpeedMps
+    + clamp(.65*sample.rate+.35*sample.trend,-.25,.5) + clamp(.13*correction,0,.18))) : 0;
+  const pursuitLimit = Math.max(ordinary + headroom * (reserveThrust - ordinary),
+    ordinary + paceWeight * (matchPace - ordinary));
   let requested = clamp(cruise + 32 * approach + 10 * sample.rate, 0, pursuitLimit);
 
+  requested += paceWeight * Math.max(0, Math.min(pursuitLimit, matchPace) - requested);
   // Use the unfiltered gap for the protective envelope. Modulate deceleration
   // with excess closing speed and coast immediately on a rapid approach.
   const excess = closing - brakingLimit;
@@ -139,6 +149,22 @@ export function rearDemand(c, sample, { distance, cruise, throttle, steering, ya
 
   const turn = limitRearTurn(sample, { limit, pursuitLimit, closing, steering, yawRate },
     c.relativeSteeringLimitDeg, c.steeringSlewDegS);
+  // Estimate lead course from the change of the inertial sight line.
+  // Ease only the differential already carrying the bow into the turn.
+  if (Number.isFinite(pwmSpeedMps) && pwmSpeedMps > .38 && !sample.reversal && !coast
+      && Math.abs(sample.bearing) < 23 && sample.bearing*yawRate > 0 && turn.steer*yawRate > 0) {
+    const rad = Math.PI / 180;
+    const side = Math.sign(yawRate);
+    const sight = (.65*sample.sightRate + .35*sample.sightTrend) * rad;
+    const cross = sample.range*sight - pwmSpeedMps*Math.sin(sample.bearing*rad);
+    const along = pwmSpeedMps*Math.cos(sample.bearing*rad) + sample.rate;
+    const course = sample.bearing + Math.atan2(cross, along)/rad;
+    const unwind = .55 + Math.abs(steering)/c.steeringSlewDegS*.5;
+    const aligned = clamp((unwind*Math.abs(yawRate) + 4 - side*course)/9,0,1);
+    const weight = aligned * clamp((Math.abs(yawRate)-1.2)/3,0,1)
+      * clamp((along-.25)/.32,0,1) * clamp((23-Math.abs(sample.bearing))/8,0,1);
+    turn.steer *= 1 - 0.65 * weight;
+  }
   // During unwind the inside motor must speed up both to go straight
   // and to increase common thrust. Reserve its slew budget for steering
   // first, otherwise the motor limiter can halve the rate of return.

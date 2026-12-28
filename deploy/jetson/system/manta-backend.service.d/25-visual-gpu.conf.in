@@ -1,0 +1,4 @@
+[Service]
+Environment="VISUAL_PYTHON_EXEC=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv-gpu/bin/python3"
+Environment="VISUAL_LD_LIBRARY_PATH=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv-gpu/cusparselt/usr/lib/aarch64-linux-gnu"
+Environment="VISUAL_YOLO_CONFIG_DIR=@HOME@/Pixhawk_RK3588/rk3588_control_system/models/installed/runtime/visual-ultralytics"

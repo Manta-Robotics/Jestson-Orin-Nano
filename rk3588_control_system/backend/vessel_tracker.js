@@ -1,5 +1,5 @@
-import {turn,observeTarget,guidancePoint,targetSnapshot} from './virtual_vessel.js';
-import { readFile } from 'node:fs/promises';
+import {turn,observeTarget,targetSnapshot} from './virtual_vessel.js';
+import {watchFeed,yawAt,rotateTo,closestRadio,compensate,updateGuide,guidePoint} from './vessel_alignment.js';
 import { validRelativeObservation } from './relative_position_control.js';
 import { uwbMeasurementUntrusted, uwbTargetIdentity } from './uwb_quality.js';
 import { FUSION_DEFAULTS } from '../frontend/js/uwb-vision-core.js';
@@ -20,19 +20,8 @@ const eligible = t => t?.target_type === 'vessel' && t.owners?.includes('follow'
     t.request_id && Number.isSafeInteger(t.generation) && t.requested_at_ms > 0 && t.worker_state === 'ready';
 
 // Read only while follow owns the vessel detector. Losing the file cannot keep its last point alive.
-export function vesselFeed() {
-    let pending=false, feed=null, last=-Infinity;
-    return (now,task) => {
-        if (!eligible(task)) { feed=null; return null; }
-        if (!pending && (now-last >= 35 || now < last)) {
-            pending=true;
-            last=now;
-            readFile('/run/manta-stereo/vessel-tracks.json','utf8')
-                .then(s => { feed=s.length<8192 ? JSON.parse(s) : null; })
-                .catch(() => { feed=null; }).finally(() => { pending=false; });
-        }
-        return feed;
-    };
+export function vesselFeed(file) {
+    return watchFeed(eligible,file);
 }
 
 // The installed legacy extrinsic rotates the inverted sensor but places 01 on the bow.
@@ -72,6 +61,7 @@ function atRange(ray,r) {
 export class VesselTracker {
     reset() {
         this.epoch=null; this.identity=null; this.motion=null; this.match=null;
+        this.radioRows=[]; this.guide=null; this.screen=null; this.anchor=null; this.pendingRadio=null;
         this.lastRadio=0; this.lastViews=[0,0,0]; this.now=0; this.lastPrimary=null; this.seen={}; this.headings=[]; this.blocked=false;
     }
     constructor() { this.reset(); }
@@ -89,21 +79,46 @@ export class VesselTracker {
         const yaw=fresh(attitude?.updatedAt,now,300) && finite(attitude.yaw) ? attitude.yaw*RAD : null;
         if (yaw!==null && attitude.updatedAt>(this.headings.at(-1)?.ts??0))
             this.headings=[...this.headings.filter(a=>a.ts>=now-800),{ts:attitude.updatedAt,yaw}].slice(-32);
-        const headingAt=ts=>yaw===null ? null : this.headings.reduce((a,b)=>
-            Math.abs(b.ts-ts)<Math.abs(a.ts-ts)?b:a,{ts:now,yaw}).yaw;
+        const headingAt=ts=>yaw===null ? null : yawAt(this.headings,ts);
         const id=uwbTargetIdentity(radio);
         const admitted=!rejected && !uwbMeasurementUntrusted(radio) && uwb?.source==='uwb'
             && uwb.target_type==='vessel' && validRelativeObservation(uwb,now,ul);
         if (active && (rejected || (admitted && this.identity!==null && this.identity!==id))) this.blocked=true;
         const changed=this.blocked;
-        const u=admitted && !changed && uwb.captured_at_ms>=this.lastRadio ? uwb : null;
+        let u=admitted && !changed && uwb.captured_at_ms>=this.lastRadio ? uwb : null;
+        // A large reversal is not a valid direction until a distinct fix
+        // supports it. Do not steer on the old point or count a duplicate.
+        let directionPending=false;
+        if (active && u) {
+            const ts=u.captured_at_ms;
+            const q={ts,b:az(toXY(u.position)),yaw:headingAt(ts)};
+            const delta=a=>Math.abs(wrap(q.b-a.b+(q.yaw==null || a.yaw==null?0:(q.yaw-a.yaw)/RAD)));
+            const anchor=this.anchor, pending=this.pendingRadio;
+            const reversal=anchor && ts-anchor.ts<=450 && delta(anchor)>50;
+            if (reversal && !(pending && ts>pending.ts && ts-pending.ts<=250 && delta(pending)<=20)) {
+                this.pendingRadio=q;
+                this.identity=id; this.lastRadio=ts;
+                u=null; directionPending=true;
+            } else {
+                if (reversal) this.motion=null;
+                if (!anchor || ts>anchor.ts) this.anchor=q;
+                this.pendingRadio=null;
+            }
+        }
         const up=u && toXY(u.position), r=u && length(up);
-        if (u) { this.identity=id; this.lastRadio=u.captured_at_ms; }
+        if (u) {
+            this.identity=id; this.lastRadio=u.captured_at_ms;
+            if (u.captured_at_ms>(this.radioRows.at(-1)?.ts??0)) {
+                const sample={ts:u.captured_at_ms,xy:up,frame:u.frame_id};
+                this.radioRows=[...this.radioRows.filter(q=>now-q.ts<=ul),sample].slice(-32);
+            }
+        } else this.radioRows=[];
+        const latest=u && this.radioRows.at(-1);
         const ok=active && !changed && !rejected && feed?.request===task.request_id && feed.generation===task.generation
             && fresh(feed.at,now,vl) && Array.isArray(feed.views) && feed.views.length===3;
         const primaryOK=active && !changed && !rejected && s?.task_request_id===task.request_id
             && s?.task_generation===task.generation && s.model_id===task.model_id;
-        const views=[primaryOK ? primary(s,ok && feed.rect,now,vl) : null,ok && feed.views[1],ok && feed.views[2]];
+        const views=directionPending ? [] : [primaryOK ? primary(s,ok && feed.rect,now,vl) : null,ok && feed.views[1],ok && feed.views[2]];
         const options=[];
         let reason='vision_unavailable', diagnostic=null;
         const high=[...this.lastViews];
@@ -114,12 +129,14 @@ export class VesselTracker {
                 || !vector(m.box,4) || m.box[2]<=m.box[0] || m.box[3]<=m.box[1]) continue;
             high[k]=m.ts;
             const point=vector(m.xy,2) && length(m.xy)>=.35 && length(m.xy)<=6.5 ? m.xy : null;
-            const skew=u ? Math.abs(m.ts-u.captured_at_ms) : null;
-            const delta=point && u ? Math.abs(r-length(point)) : null;
+            const sample=u && closestRadio(this.radioRows,m.ts,now,ul);
+            const skew=sample ? Math.abs(m.ts-sample.ts) : null;
+            const range=sample && length(sample.xy);
+            const delta=point && sample ? Math.abs(range-length(point)) : null;
             const cameraYaw=headingAt(m.ts);
-            const reference=u ? turn(up,(headingAt(u.captured_at_ms)??0)-(cameraYaw??0)) : null;
-            const angle=point && u ? wrap(az(point)-az(reference)) : null;
-            const row={k,m,point,skew,delta,angle};
+            const reference=sample ? rotateTo(sample.xy,headingAt(sample.ts),cameraYaw) : null;
+            const angle=point && sample ? wrap(az(point)-az(reference)) : null;
+            const row={k,m,point,skew,delta,angle,sample};
             diagnostic??=row;
             if (!u) {
                 // Independent depth is allowed for the admitted primary worker. A secondary
@@ -135,14 +152,17 @@ export class VesselTracker {
             }
             if (skew>Math.min(225,c.maxSkewMs)) { reason='unsynchronized'; continue; }
             const limit=Math.min(20,c.maxBearingDifferenceDeg);
-            const depth=point && delta<=Math.min(c.maxDistanceDifferenceM,Math.max(.45,Math.min(1,.24*r)))
+            const depth=point && delta<=Math.min(c.maxDistanceDifferenceM,Math.max(.45,Math.min(1,.24*range)))
                 && Math.abs(angle)<=limit;
-            const xy=depth ? point : atRange(m.ray,r);
-            if (!xy || Math.abs(wrap(az(xy)-az(reference)))>limit) { reason='bearing_conflict'; continue; }
+            const fix=depth ? point : atRange(m.ray,range);
+            if (!fix || Math.abs(wrap(az(fix)-az(reference)))>limit) { reason='bearing_conflict'; continue; }
+            const xy=compensate(fix,depth,sample,latest,m.ts,cameraYaw,yaw);
+            const current=rotateTo(up,headingAt(latest.ts),yaw);
+            if (Math.abs(wrap(az(xy)-az(current)))>limit) { reason='bearing_conflict'; continue; }
             const innovation=this.motion && now-this.motion.at<350 ?
-                separation(turn(xy,cameraYaw??0),this.motion.p) : 0;
-            if (innovation>1.25 && separation(xy,up)>.6) { reason='track_jump'; continue; }
-            const rank=(depth?3:0)+m.score-(now-m.ts)/500-Math.abs(wrap(az(xy)-az(reference)))/40
+                separation(turn(xy,yaw??0),this.motion.p) : 0;
+            if (innovation>1.25 && separation(xy,current)>.6) { reason='track_jump'; continue; }
+            const rank=(depth?3:0)+m.score-(now-m.ts)/500-Math.abs(wrap(az(fix)-az(reference)))/40
                 - (depth?delta*.5:0) + (this.motion?.cam===k ? .13 : 0);
             options.push({...row,xy,depth:Boolean(depth),rank});
         }
@@ -161,19 +181,20 @@ export class VesselTracker {
             const frame=m.frame || ('vessel-'+k+'-'+m.ts);
             const image=k ? {width:1280,height:720,bbox_xyxy_px:m.box} : s.image;
             if (u) {
-                const at=Math.min(u.captured_at_ms,m.ts);
+                const at=Math.min(best.sample.ts,m.ts);
                 observation={...u,source:'uwb+vision',sensor_id:'uwb-stereo-fusion',model_id:task.model_id,
                     task_request_id:task.request_id,task_generation:task.generation,frame_id:frame,
                     image_captured_at_ms:m.ts,captured_at_ms:at,image,model_confidence:m.score,position:body(xy),
-                    safety_range:{distance_m:Math.min(r,length(xy),best.point?length(best.point):Infinity),captured_at_ms:at},
-                    contributors:{uwb_frame_id:u.frame_id,uwb_captured_at_ms:u.captured_at_ms,
+                    safety_range:{distance_m:Math.min(r,length(best.sample.xy),length(xy),best.point?length(best.point):Infinity),captured_at_ms:at},
+                    contributors:{uwb_frame_id:best.sample.frame,uwb_captured_at_ms:best.sample.ts,
+                        latest_uwb_captured_at_ms:u.captured_at_ms,
                         stereo_frame_id:frame,stereo_captured_at_ms:m.ts}};
                 if (depth) {
-                    this.match={k,ts:m.ts,xy};
+                    this.match={k,ts:m.ts,xy:best.point};
                     if (!k) this.lastPrimary=JSON.stringify([s.stream_epoch,s.track_id]);
                 }
             } else {
-                if (this.match?.k===k && m.ts>this.match.ts) this.match={k,ts:m.ts,xy};
+                if (this.match?.k===k && m.ts>this.match.ts) this.match={k,ts:m.ts,xy:best.point};
                 observation=k===0 ? {...s,position:body(xy)} : {schema_version:1,source:'stereo',target_type:'vessel',
                     sensor_id:'vessel-'+k,task_request_id:task.request_id,task_generation:task.generation,
                     model_id:task.model_id,status:'detected',depth_valid:true,frame_id:frame,captured_at_ms:m.ts,
@@ -181,44 +202,62 @@ export class VesselTracker {
             }
         }
         if (rejected || changed) reason='target_identity_changed';
+        if (directionPending) reason='bearing_unconfirmed';
         const at=observation?.captured_at_ms;
-        const xy=observation && toXY(observation.position);
+        const raw=observation && toXY(observation.position);
+        const xy=(!raw || !active || (best && u)) ? raw : rotateTo(raw,headingAt(at),yaw);
         const inputKey=mode+':'+cam;
         const stamp=best ? best.m.ts : at;
         const freshMeasurement=xy && (stamp>(this.seen[inputKey]??0) ||
             (mode==='bearing_range' && u.captured_at_ms>(this.seen.range??0)));
+        if (xy && active && u) {
+            this.guide=updateGuide(this.guide,{xy,yaw,now,stamp,cam,key:inputKey,radioTs:u.captured_at_ms,at});
+        } else this.guide=null;
+        const position=this.guide ? guidePoint(this.guide,xy,yaw) : xy;
         if (freshMeasurement) {
             this.seen={...this.seen,[inputKey]:stamp};
             if (mode==='bearing_range') this.seen.range=u.captured_at_ms;
             this.motion=observeTarget(this.motion,{id:active ? task.request_id+'-'+task.generation : 'radar',
-                xy,at,yaw:headingAt(stamp),cam,now,key:inputKey,source:mode});
+                xy:position,at,yaw,cam,now,key:inputKey,source:mode,prefiltered:!!this.guide});
         }
         const h=this.motion;
         const age=h ? now-h.at : Infinity;
         const coast=!observation && age>=0 && age<400 && !rejected && !changed;
         if (coast) { mode='predicting'; reason='display_only'; }
         if (!observation && !coast) { this.motion=null; this.match=null; }
-        const dt=h ? Math.min((now-h.arrival)/1000,.24) : 0;
-        const projected=h && age<=450 && (coast || observation) ?
-            turn(h.p.map((x,i)=>x+dt*h.v[i]),-(yaw??h.yaw??0)) : xy;
+        // Display smoothing is independent of control. During coasting,
+        // start at the last rendered point, without refreshing its sensor time.
+        const prior=this.screen;
+        let projected=position;
+        if (position) {
+            const stable=turn(position,yaw??0);
+            const k=prior && (prior.yaw==null)===(yaw==null) && now-prior.now<250
+                ? 1-Math.exp(-(now-prior.now)/52) : 1;
+            const p=k===1 ? stable : stable.map((v,i)=>prior.p[i]+k*(v-prior.p[i]));
+            this.screen={p,now,yaw};
+            projected=turn(p,-(yaw??0));
+        } else if (coast && prior) {
+            const dt=Math.min((now-prior.now)/1000,.24);
+            projected=turn(prior.p.map((p,i)=>p+dt*h.v[i]),-(yaw??prior.yaw??0));
+        } else this.screen=null;
         const velocity=projected && h && age<=450 ? turn(h.v,-(yaw??h.yaw??0)) : [0,0];
-        const position=xy && guidancePoint(h,xy,at,inputKey,observation.source==='uwb+vision');
-        if (position && position!==xy) {
-            observation.measured_position=observation.position;
-            observation.position=body(position);
-            observation.safety_range.distance_m=Math.min(observation.safety_range.distance_m,length(position));
+        if (position && position!==raw) {
+            const near=Math.min(observation.safety_range?.distance_m??Infinity,length(raw),length(position));
+            observation={...observation,measured_position:observation.position,position:body(position),
+                safety_range:{distance_m:near,captured_at_ms:at}};
         }
         const targetBoat=targetSnapshot(this.motion,{now,yaw,nav,position,projected,coast,at});
         const d=best || diagnostic;
         const v=d?.point;
-        const expiry=best ? Math.min(best.m.ts+vl,u?u.captured_at_ms+ul:Infinity) : u?u.captured_at_ms+ul:coast?h.at+400:now;
+        const expiry=best ? Math.min(best.m.ts+vl,u?best.sample.ts+ul:Infinity) : u?u.captured_at_ms+ul:coast?h.at+400:now;
         return {enabled:true,evaluatedAt:now,reason,targetBoat,status:best?(u?'fused':'stereo_only'):u?'uwb_only':'waiting',
             observation:observation??null,result:observation?result(toXY(observation.position),at,observation.source):null,
             uwb:{valid:Boolean(u),ageMs:u?now-u.captured_at_ms:null,distanceM:r??null,bearingDeg:up?-az(up):null},
             vision:{valid:Boolean(best?.depth),modelId:task?.model_id??null,ageMs:d?now-d.m.ts:null,
                 distanceM:v?length(v):null,bearingDeg:v?-az(v):null,confidence:d?.m.score??null},
             visionContribution:best?.depth?1:0,skewMs:d?.skew??null,distanceDifferenceM:d?.delta??null,bearingDifferenceDeg:d?.angle==null?null:-d.angle,
-            tracker:{mode,camera:cam===null?null:cam+1,ageMs:at?now-at:coast?age:null,ttlMs:Math.max(0,expiry-now),
+            tracker:{mode,filter:this.guide?.flag??null,rawXY:raw??null,
+                latestSkewMs:best && u?Math.abs(latest.ts-best.m.ts):null,camera:cam===null?null:cam+1,ageMs:at?now-at:coast?age:null,ttlMs:Math.max(0,expiry-now),
                 display:projected?result(projected,h?.at??at,coast?'prediction':observation.source):null,velocity}};
     }
 }

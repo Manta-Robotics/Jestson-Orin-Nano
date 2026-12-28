@@ -1,0 +1,2 @@
+[Service]
+Environment=PYTHON_EXEC=@HOME@/Pixhawk_RK3588/rk3588_control_system/.venv/bin/python

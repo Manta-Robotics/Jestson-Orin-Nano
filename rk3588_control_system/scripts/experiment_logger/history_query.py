@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 import io
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -516,12 +517,15 @@ def export_video(session, clips=None, *, persist=False):
     if session['manifest']['schema_version'] != 2:
         raise HistoryError(404, 'FILE_NOT_FOUND', '旧实验没有录像对齐表')
     clips = read_clips(session) if clips is None else clips
-    if not any(clip['frames'] for clip in clips):
+    has_frames = any(clip['frames'] for clip in clips)
+    if not has_frames:
         if any(clip.get('index_state') in ('building', 'none') for clip in clips):
             raise HistoryError(409, 'INDEX_BUILDING', '录像索引尚未提交')
         if any(clip.get('index_state') == 'failed' for clip in clips):
             raise HistoryError(409, 'INDEX_FAILED', '录像对齐索引生成失败')
-    content = csv_bytes(session['schema']['video'], video_rows(session, clips), header=True)
+    # Avoid rebuilding the entire session timeline when only the CSV header is needed.
+    rows = video_rows(session, clips) if has_frames else ()
+    content = csv_bytes(session['schema']['video'], rows, header=True)
     if persist:
         replace_file(session['directory'] / FILES['video'], content)
         manifest = {**session['manifest'], 'clips': [
@@ -530,14 +534,41 @@ def export_video(session, clips=None, *, persist=False):
     return content
 
 
-def download(session, clips, kind):
+def _open_download(session, clips, kind):
     if kind == 'video':
-        return export_video(session, clips)
+        data = export_video(session, clips)
+        return io.BytesIO(data), len(data)
     if kind not in FILES or not session['offsets'].get(FILES[kind], 0):
         raise HistoryError(404, 'FILE_NOT_FOUND', '此会话没有该表')
     name = FILES[kind]
-    with (session['directory'] / name).open('rb') as file:
-        return file.read(session['offsets'][name])
+    size = session['offsets'][name]
+    if type(size) is not int or size < 0:
+        raise ValueError('invalid committed size')
+    source = (session['directory'] / name).open('rb', buffering=0)
+    try:
+        if os.fstat(source.fileno()).st_size < size:
+            raise OSError('short committed table')
+        return source, size
+    except BaseException:
+        source.close()
+        raise
+
+
+def download(session, clips, kind):
+    """In-process callers retain the original bytes interface."""
+    source, size = _open_download(session, clips, kind)
+    with source:
+        return source.read(size)
+
+
+def _send_download(source, size, name, output):
+    output.write(json_line({'success': True, 'data': {'csv': name, 'bytes': size}}))
+    while size:
+        block = source.read(min(size, 64 * 1024))
+        if not block:
+            raise OSError('short committed table')
+        output.write(block)
+        size -= len(block)
 
 
 def main():
@@ -548,14 +579,15 @@ def main():
     args = parser.parse_args()
     command = json.loads(args.query_json)
     query = command.get('query') or {}
-    body = None
+    source = None
     try:
         action = command['action']
         if action == 'sessions':
             result = list_sessions(args.root, query)
         else:
             session = load_session(args.root, command.get('session'))
-            clips = read_clips(session) if action in ('manifest', 'download', 'locate') else []
+            needs_clips = action in ('manifest', 'locate') or (action == 'download' and command['kind'] == 'video')
+            clips = read_clips(session) if needs_clips else []
             if action == 'manifest':
                 result = session_manifest(session, clips)
             elif action == 'events':
@@ -564,18 +596,28 @@ def main():
                 result = locate(session, clips, query, args.recordings_dir)
             elif action == 'download':
                 kind = command['kind']
-                body = download(session, clips, kind)
-                result = {'csv': FILES[kind]}
+                source, size = _open_download(session, clips, kind)
             else:
                 raise invalid()
-        sys.stdout.buffer.write(json_line({'success': True, 'data': result}))
-        if body is not None:
-            sys.stdout.buffer.write(body)
     except HistoryError as exc:
         sys.stdout.buffer.write(json_line({'success': False, 'status': exc.status, 'code': exc.code, 'message': str(exc)}))
     except (OSError, ValueError, TypeError):
         sys.stdout.buffer.write(json_line({'success': False, 'status': 500, 'code': 'HISTORY_UNAVAILABLE', 'message': '无法读取该实验数据'}))
+    else:
+        if source is None:
+            sys.stdout.buffer.write(json_line({'success': True, 'data': result}))
+        else:
+            # After emitting success, a read error must break the stream. Never append JSON to CSV.
+            with source:
+                _send_download(source, size, FILES[kind], sys.stdout.buffer)
 
 
 if __name__ == '__main__':
+    # A dashboard export runs as a child of the control service. Reduce
+    # only this worker's CPU priority, never that of a live writer/importer.
+    if hasattr(os, 'nice'):
+        try:
+            os.nice(5)
+        except OSError:
+            pass
     main()

@@ -77,7 +77,12 @@ export class StereoTaskAdapter {
   acceptTask(task) {
     if (!task || typeof task.request_id !== 'string' || !Number.isSafeInteger(task.generation)
         || (task.target_type !== null && !PERCEPTION_TARGETS.includes(task.target_type))) throw new Error('Invalid stereo task');
-    if (this.task?.request_id === task.request_id && this.task.generation === task.generation) return false;
+    // Manual depth leases deliberately do not change the control generation.
+    if (task.manual_points_since_ms != null && (task.target_type !== null ||
+        !finite(task.manual_points_since_ms) || task.manual_points_since_ms <= 0))
+      throw new Error('Invalid manual depth lease');
+    if (this.task?.request_id === task.request_id && this.task.generation === task.generation &&
+        this.task.manual_points_since_ms === task.manual_points_since_ms) return false;
     this.task = { ...task };
     this.loaded = null;
     this.handshake = { pending: [], busy: false, retryAt: 0, delay: 250 };
@@ -188,7 +193,8 @@ export async function runTaskAdapter(options) {
     } catch (error) {
       // A lost backend cannot leave a targeting camera running forever.
       // A new poll must perform the normal loading/ready handshake again.
-      if (!stopped && adapter.task?.target_type && performance.now() - lastPoll >= 3000) {
+      if (!stopped && (adapter.task?.target_type || adapter.task?.manual_points_since_ms != null)
+          && performance.now() - lastPoll >= 3000) {
         adapter.acceptTask({ request_id: randomUUID(), generation: 0, target_type: null,
           model_id: null, requested_at_ms: Date.now(), owners: [] });
       }

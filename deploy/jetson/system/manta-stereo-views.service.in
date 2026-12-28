@@ -1,0 +1,16 @@
+[Unit]
+Description=MANTA dual stereo web preview (two independent views)
+After=manta-stereo-depth.service
+Wants=manta-stereo-depth.service
+[Service]
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system/models/installed/dual-zws20261214-174054/zws20261214-182346
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/models/installed/dual-zws20261214-174054/zws20261214-182346/start-views.sh
+RuntimeDirectory=manta-stereo
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+Nice=7
+[Install]
+WantedBy=multi-user.target

@@ -324,7 +324,9 @@ export class UwbArcFollowControl {
     if (holding) this.turnSide = 0;
     else if (observed) this.turnSide = target.side;
     const vesselLimit = c.commissioningMode ? Math.min(c.maxSpeedMps, c.commissioningSpeedMps) : c.maxSpeedMps;
-    const desiredSpeed = holding ? 0 : Math.min(vesselLimit, brakeCap);
+    const nominalSpeed = holding ? 0 : Math.min(vesselLimit, brakeCap);
+    const limit = telemetry.cinemaTurnLimit;
+    const desiredSpeed = limit ? Math.min(nominalSpeed, limit.speedMps) : nominalSpeed;
     const gps = this.gps.update({ now, telemetry, bearingDeg: bearing, rangeRateMps: this.rangeRate,
       desiredClosingMps: 0, appliedThrottle: this.throttle, policySpeedMps: desiredSpeed, stop: holding });
     const braking = -this.rangeRate > brakeCap + 0.02;
@@ -353,8 +355,12 @@ export class UwbArcFollowControl {
       const yawCut = clamp((towardDegS - 28) / 12, 0, 1);
       throttleCap *= 1 - 0.75 * Math.max(yawCut, clamp((26 - remainingDeg) / 30, 0, 1));
     }
+    // Issue a smaller *drive* command as well as a smaller reference. In
+    // particular, residual throttle from the previous tick cannot defeat it.
+    const ceiling = limit ? 100 * desiredSpeed / limit.fullMps : Infinity;
+    throttleCap = Math.min(throttleCap, ceiling);
     const drive = bearingTurnDrive(c, driveTarget, { throttle: this.throttle, steering: this.steering, dt,
-      throttleCap, clearance, braking: braking || holding || throttleCap === 0 });
+      throttleCap, clearance, braking: braking || holding || throttleCap === 0 || this.throttle > ceiling });
     this.throttle = drive.throttle;
     this.steering = drive.steering;
     this.gps.trackApplied(this.throttle, dt);
@@ -364,7 +370,8 @@ export class UwbArcFollowControl {
       relativeImuControl: true, planner: 'bearing_turn', pathFollowActive: false, nmpcActive: false,
       bearingTurn: { side: holding ? 'holding' : target.side > 0 ? 'right' : 'left',
         innerPercent: target.inner, outerPercent: target.outer, limitedInnerPercent: drive.inner,
-        limitedOuterPercent: drive.outer, speedReferenceMps: desiredSpeed },
+        limitedOuterPercent: drive.outer, speedReferenceMps: desiredSpeed,
+        ...(limit && { nominalSpeedMps: nominalSpeed, throttleCapPercent: throttleCap }) },
       navigationAvailable: gps.active, navigationReason: gps.active ? null : 'uwb_imu_only',
       gpsSpeedControlActive: gps.active, gpsSpeedControlReason: gps.reason,
       speedControlMode: gps.active ? 'gps_speed_closed_loop' : 'bearing_turn',

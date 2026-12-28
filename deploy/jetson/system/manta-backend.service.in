@@ -1,0 +1,23 @@
+[Unit]
+Description=Manta Dashboard Backend
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@HOME@/Pixhawk_RK3588/rk3588_control_system
+Environment=NODE_ENV=production
+Environment=MANTA_CONFIG_FILE=@HOME@/.config/manta/jetson-web.json
+EnvironmentFile=-/etc/manta/manta.env
+UMask=0027
+ExecStart=/bin/bash @HOME@/Pixhawk_RK3588/rk3588_control_system/scripts/systemd_backend.sh
+Restart=always
+RestartSec=2
+TimeoutStopSec=6
+KillMode=control-group
+StandardOutput=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/server.log
+StandardError=append:@HOME@/Pixhawk_RK3588/rk3588_control_system/logs/server.log
+
+[Install]
+WantedBy=multi-user.target
