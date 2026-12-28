@@ -1,68 +1,24 @@
-# 运行维护手册
+# Jetson 运行维护
 
-## 日常检查
-
-```bash
-cd /root/Pixhawk_RK3588/rk3588_control_system
-git status --short --branch
-npm run check
-npm test
-bash scripts/status_report.sh
-```
-
-## 服务管理
+## 无需重启的检查
 
 ```bash
-bash start.sh
-bash stop.sh
-sudo systemctl restart manta-backend.service
-sudo journalctl -u manta-backend.service -n 100 --no-pager
+cd ~/MANTA-Jetson/jetson_control_system
+bash SETUP_HELP.sh
+curl -fsS --max-time 3 http://127.0.0.1:3000/health
+journalctl -u manta-backend -u manta-bridge -n 40 --no-pager
 ```
 
-`stop.sh` 默认保留 Wi-Fi 和蓝牙。只有在现场仍有有线维护连接时才使用 `stop.sh --all`。
+| 现象 | 先核对 |
+| --- | --- |
+| 控制页打不开 | 检查 `manta-backend`、3000 端口和客户端网络。`/health` 只反映 Web 服务 |
+| 能连接，飞控未上线 | 查看 `manta-bridge` 及本机 `serial_port` 对应的 USB 设备。保留设备唯一标识在本地 |
+| 有 UWB 数据，跟随无响应 | 对照[USB UWB](JETSON_USB_UWB.md)核对定位有效性、数据时间、模式和暂停原因 |
+| A8 反馈与画面同时中断 | 先核对云台供电和 `gimbal.network_interface` 对应的有线链接，再分别看 UDP 姿态、视频接入和预览服务 |
+| 预览正常但找不到录像 | 检查实际选择的录像通道、分段与磁盘空间，按[实验日志](EXPERIMENT_LOGGING_ZH.md)定位 |
 
-## 接口检查
+## 发布与回退
 
-控制 API 需要设备配对。`/health` 保持公开；只读维护脚本会从设备环境或私有 PIN 文件创建临时会话，不申请控制权。详情与 PIN 获取方式见 [控制配对与权限](CONTROL_ACCESS.md)。
+静态页面刷新后加载。服务代码由对应进程启动时读取。需要停服时，先与现场人员协调，停止运镜、跟随和录像，核实飞控已解除武装及推进输出中立。检查受影响的服务和日志。保留上一个可用版本与本机配置，再执行已安排的维护。
 
-```bash
-curl -fsS http://127.0.0.1:3000/health
-python3 scripts/device_api.py --url http://127.0.0.1:3000/api/status
-curl -fsS http://127.0.0.1:8091/health
-curl -I http://10.42.0.1/generate_204
-python3 backend/mavlink_bridge.py --help
-```
-
-## 云台网络
-
-```bash
-cat /sys/class/net/eth0/carrier
-ip -br addr show eth0
-ping -c 2 192.168.144.108
-bash scripts/probe_gimbal_rtsp.sh
-```
-
-`carrier=0` 表示物理链路没有建立，软件无法切换或探测 4K 码流。
-
-## 录像
-
-```bash
-ffprobe -v error -show_entries stream=codec_name,width,height -of default=noprint_wrappers=1 recordings/gimbal/example.mp4
-```
-
-录像应为 H.264，分辨率与云台 RTSP 源一致。删除录像前先停止录制并确认文件可播放。
-
-## 发布流程
-
-1. 运行配置校验、Node 测试和 Python 编译检查。
-2. 查看 `git diff --check`，确认没有把录像、日志和模型 wheelhouse 纳入提交。
-3. 在板子上重启受影响的单个服务。
-4. 验证 Pixhawk、云台、手机预览和下载。
-5. 提交并推送 `codex/manta-new-board-migration`。
-
-## 故障优先级
-
-1. 先解除武装并停止推进器输出。
-2. 检查物理链路和 systemd 状态。
-3. 检查 `/health` 与日志。
-4. 最后才修改参数或重启服务；不自动重启整块板子。
+板上可能同时存在开发者未提交的文件。同步前比较目标文件，保留本机标定、服务配置和虚拟环境。避免用整仓重置覆盖现场修改。配对与权限见[控制访问](CONTROL_ACCESS.md)。

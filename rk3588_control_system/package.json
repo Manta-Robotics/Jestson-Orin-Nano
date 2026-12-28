@@ -1,7 +1,7 @@
 {
-  "name": "rk3588-pixhawk-control",
+  "name": "manta-jetson-pixhawk-control",
   "version": "1.0.0",
-  "description": "Manta RK3588 rover control, gimbal tracking, recording, and wireless dashboard",
+  "description": "MANTA Jetson Orin Nano surface vessel control, Pixhawk telemetry, UWB following, PPO cinematography and recording",
   "main": "backend/server.js",
   "type": "module",
   "scripts": {
@@ -14,9 +14,9 @@
     "maintenance": "npm test && npm run check"
   },
   "keywords": [
-    "RK3588",
+    "Jetson Orin Nano",
     "Pixhawk",
-    "UAV",
+    "USV",
     "Control",
     "Dashboard"
   ],

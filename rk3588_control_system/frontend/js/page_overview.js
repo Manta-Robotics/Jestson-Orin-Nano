@@ -203,7 +203,7 @@
     }
 
     function formatTemp(value) {
-        var numeric = Number(value);
+        var numeric = typeof value === "string" && value.trim() ? Number(value) : value;
         return Number.isFinite(numeric) ? fmt(numeric, 1) + "°C" : "--";
     }
 

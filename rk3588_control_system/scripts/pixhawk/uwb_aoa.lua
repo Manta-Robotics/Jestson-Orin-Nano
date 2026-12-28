@@ -1,6 +1,6 @@
 -- Dual ALX AOA UWB reader for Pixhawk TELEM1 and TELEM2.
 -- Set SERIAL1_PROTOCOL=28, SERIAL1_BAUD=115, SERIAL2_PROTOCOL=28,
--- SERIAL2_BAUD=115. Receiver mount compensation is configured on the RK3588.
+-- SERIAL2_BAUD=115. Receiver mount compensation is configured on the companion computer.
 -- Telemetry only: this script does not control the vehicle or feed the EKF.
 
 local MAV_SEVERITY = {ERROR = 3, WARNING = 4, INFO = 6}

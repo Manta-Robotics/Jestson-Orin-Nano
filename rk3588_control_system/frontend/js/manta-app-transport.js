@@ -68,7 +68,9 @@
 
     function temperatureFromTelemetry(telemetry) {
         var temperature = telemetry && telemetry.temperature ? telemetry.temperature : {};
-        return Number(temperature.flightController || temperature.hostBoard || 0);
+        var value = temperature.flightController;
+        if (typeof value === "string" && value.trim()) value = Number(value);
+        return Number.isFinite(value) ? value : null;
     }
 
     function postJson(url, body, options) {

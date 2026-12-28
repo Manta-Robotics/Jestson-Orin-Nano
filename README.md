@@ -1,47 +1,35 @@
-# Manta Jetson Orin Nano 船端控制系统
+# MANTA | Jetson Orin Nano 船端控制系统
 
-本仓库维护 Manta 水面机器人在 Jetson Orin Nano 上的船端软件，连接 Pixhawk、USB UWB 与 A8 云台，提供手动操控、自动跟随、泳者跟踪、录像和遥测。源码目录沿用上游名称 `rk3588_control_system`。
+MANTA 是一艘自主跟拍游泳者的水面摄影船。Jetson 负责定位处理、拍摄决策、控制台与视频，Pixhawk 负责连接推进系统，SIYI A8 负责云台和主画面。操作员可以手动驾驶，选择后方或左右侧跟随，也可以让 PPO 自主选择机位。
 
-Jetson 默认使用原有后方跟随，可在停止跟随后选择左侧或右侧伴随。UWB 与 A8 泳者检测的融合结果可在 Web 控制台单独查看。云台校准由操作员确认后写入，实验日志默认保存在 `/home/gongcheng/manta_logs`。
+## 现役板端
 
-LubanCat 5（RK3588）沿用以下部署目录。Jetson 的串口和网络参数由设备配置提供。
+| 项目 | 2026-12-28 实机核对 |
+| --- | --- |
+| 主控 | NVIDIA Jetson Orin Nano 开发套件，设备树标识为 Super，6 核 aarch64 |
+| 系统 | Ubuntu 22.04.5 LTS，L4T 36.4.7，内核 `5.15.148-tegra` |
+| 运行环境 | Node.js 22.22.3，Python 3.10.12，GPU 环境安装了 NVIDIA PyTorch 2.5.0a0 和 TensorRT 10.3.0 |
+| 飞控与定位 | Pixhawk 经 USB 串口连接，UWB 由独立 USB 接收器采集，两者均配置为 115200 波特 |
+| 拍摄 | SIYI A8 通过网口传输 UDP 控制与 RTSP 视频。A8、01 左副双目、02 主双目、03 右副双目可分路录像 |
+| 策略 | [U57 版本清单](rk3588_control_system/models/cinematography/manifest.json)，按需启动推理 |
 
-```text
-/root/Pixhawk_RK3588/rk3588_control_system
-```
+## 从哪里开始
 
-## 快速入口
+- **现场查看**　在同一网络打开 `http://<Jetson 地址>:3000/`。首次连接使用本机配对码，先核对控制权、飞控、UWB 和云台各自的状态。[配对与权限](rk3588_control_system/docs/CONTROL_ACCESS.md)
+- **板端维护**　进入 `~/MANTA-Jetson/jetson_control_system`，运行 `bash SETUP_HELP.sh` 查看主板和服务信息。[快速检查](rk3588_control_system/QUICKSTART_CN.md) · [运行维护](rk3588_control_system/docs/OPERATIONS.md)
+- **代码阅读**　[控制源码](rk3588_control_system/README.md) · [系统架构](rk3588_control_system/docs/ARCHITECTURE.md) · [USB UWB](rk3588_control_system/docs/JETSON_USB_UWB.md) · [侧向跟随](rk3588_control_system/docs/SIDE_FOLLOW.md) · [视觉融合](rk3588_control_system/docs/UWB_VISION_FUSION.md) · [实验日志](rk3588_control_system/docs/EXPERIMENT_LOGGING_ZH.md)
+- **另配设备**　[Jetson 部署参考](deploy/jetson/README.md) · [视觉模型](rk3588_control_system/docs/jetson-model-deployment.md) · [Stonefish SITL 仿真](https://github.com/Manta-Robotics/Stonefish_SITL)
 
-- [实验日志、告警与录像双向定位](rk3588_control_system/docs/EXPERIMENT_LOGGING_ZH.md)
-
-- [Stonefish + ArduRover 本地三维仿真](https://github.com/Manta-Robotics/Stonefish_SITL)（直接复用本仓库船端控制代码，无需连接板子）
-- [完整安装与使用说明](rk3588_control_system/README.md)
-- [系统架构](rk3588_control_system/docs/ARCHITECTURE.md)
-- [Jetson USB UWB 接收与跟随](rk3588_control_system/docs/JETSON_USB_UWB.md)
-- [左右侧伴随](rk3588_control_system/docs/SIDE_FOLLOW.md) · [UWB 与 A8 视觉融合](rk3588_control_system/docs/UWB_VISION_FUSION.md)
-- [运行维护手册](rk3588_control_system/docs/OPERATIONS.md)
-- [root 新板迁移说明](ROOT_MIGRATION_CN.md)
-
-## RK3588 接线参考
-
-| 设备 | 接口 | 配置 |
-| --- | --- | --- |
-| Pixhawk TELEM2 | RK 物理针脚 8/10/6 | `/dev/ttyS1 @ 115200` |
-| 云台 UART | RK 物理针脚 5/3/9 | `/dev/ttyS3 @ 115200` |
-| 云台网络 | `eth0` | RK `192.168.144.101`，云台 `192.168.144.108` |
-| 手机 Wi-Fi | `p2p0` | `Manta-Control`，控制地址 `10.42.0.1:3000` |
-| 手机蓝牙 PAN | `manta-bt0` | 控制地址 `10.43.0.1:3000` |
-
-## 开发检查
+## 获取源码
 
 ```bash
-cd rk3588_control_system
-npm ci
-npm test
-npm run check
+git clone https://github.com/Manta-Robotics/Jestson-Orin-Nano.git MANTA-Jetson
+cd MANTA-Jetson/jetson_control_system
 ```
 
-所有运行服务由 systemd 管理。仓库中的 `start.sh`、`stop.sh` 和 `scripts/status_report.sh` 是统一运维入口，不再自行清理未知进程或抢占端口。
+`jetson_control_system` 是相对符号链接。现役板端的服务、虚拟环境、部分安装器和 CI 沿用 `rk3588_control_system` 实体目录。未启用符号链接的系统可以直接进入实体目录。GitHub 地址沿用仓库注册时的拼写。
+
+现役 Jetson 读取本机 `~/.config/manta/jetson-web.json`。仓库中的部署示例需要按设备配置。私有凭据、预编译引擎、录像和实测日志保留在板端。旧 LubanCat 的接线、系统镜像和引导脚本只适用于原硬件。
 
 ## License
 

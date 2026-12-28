@@ -1,7 +1,7 @@
 {
   "bluetooth": {
     "enabled": true,
-    "device_name": "RK3588_Pixhawk",
+    "device_name": "MANTA-Jetson",
     "service_uuid": "00001101-0000-1000-8000-00805f9b34fb",
     "baud_rate": 115200,
     "auto_connect": false

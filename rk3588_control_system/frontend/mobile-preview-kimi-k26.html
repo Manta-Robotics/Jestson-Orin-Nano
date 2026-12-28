@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a1017">
-<title>MANTA — Your AI Camera on Water</title>
+<title>MANTA | Jetson Orin Nano + Pixhawk</title>
 <style>
 :root{
   --bg:#0a1017;--bg2:#18232e;--bg3:#121c26;--glass:rgba(22,33,44,.84);
@@ -678,7 +678,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
         <div class="device-card">
           <div class="device-card-header"><span><i class="status-dot" style="width:6px;height:6px"></i>附近设备</span><small id="discoveryStatus">等待扫描</small></div>
           <div class="device-name">MANTA ROBOTIC</div>
-          <div class="device-desc">面向开放水域游泳与专业野泳运动员的自主水面摄影机器人。</div>
+          <div class="device-desc">NVIDIA Jetson Orin Nano · Pixhawk · SIYI A8</div>
           <button class="connect-btn" id="connectButton" type="button">
             <span>搜索 Manta</span>
             <svg viewBox="0 0 24 24"><path d="M5 12h13m-5-5 5 5-5 5"/></svg>
@@ -1204,7 +1204,7 @@ body[data-theme="light"] .media-rate-select option{color:#173040;background:#f8f
 <script src="js/experiment-api.js?v=20261216-side"></script>
 <script src="js/imu-calibration.js?v=20261216-imu-arm1"></script>
     <script src="js/recording-channels.js?v=20261225-1"></script>
-<script id="mantaConnectionTransport" src="js/manta-app-transport.js?v=20261225-recovery1"></script>
+<script id="mantaConnectionTransport" src="js/manta-app-transport.js?v=20261228-board"></script>
 <script src="js/uwb-display-smoother.js?v=20261031radar2"></script>
 <script src="js/uwb-raw-display.js?v=20261029coherent1"></script>
 <script src="js/uwb-radar-geometry.js?v=20261031distance1"></script>
@@ -1217,7 +1217,7 @@ var $$=function(s,r){return Array.prototype.slice.call((r||document).querySelect
 var shell=$("#appShell");
 var isLocalPreview=location.protocol==="file:"||/^(4173|4175)$/.test(location.port);
 var autoConnectMockPreview=isLocalPreview&&new URLSearchParams(location.search).get("demo")==="1";
-var state={view:"device",connected:false,boardOnline:false,pixhawkOnline:false,imuOnline:false,motorsOnline:false,motorLinks:{left:{online:false,outputOnline:false,status:"offline"},right:{online:false,outputOnline:false,status:"offline"}},gimbalOnline:false,gimbalOutputAvailable:false,gimbalLinkStatus:"offline",controlLink:false,connection:"idle",transportMode:isLocalPreview?"mock":"live",layout:"standard",language:"zh",theme:"dark",driveMode:"manual",armed:false,flightMode:"MANUAL",latency:18,speed:0,temperature:46,attitude:{roll:1.2,pitch:-0.6,yaw:184},uwb:{online:false,fresh:false,distanceM:null,azimuthDeg:null,elevationDeg:null},ekf:{healthy:false,updatedAt:null},uwbFollow:{active:false,status:"idle",reason:"not_started",trackingMethod:"traditional",desiredSpeedMps:0},vector:{x:0,y:0},recording:false,recordingSince:0,videoLost:false,gimbalFault:false,emergency:false,downloading:false,logFilter:"all",osdEnabled:true,gimbalMode:"click",trackingActive:false,trackMode:"face",runningTrackMode:"face",trackStatus:{locked:false,status:"idle",message:"idle"},trackTarget:null,clickMarker:null,gps:{satellites:0,hdop:null,fixType:0,estimated:true},discoveredDevices:[],selectedDevice:null,calibrating:false,calibrationStarted:false,calibrationStepCode:null,calibrationStatus:"intro",calibrationConfirmed:0,calibrationProgress:0,calibrationResult:null,calibrationResultMessage:""};
+var state={view:"device",connected:false,boardOnline:false,pixhawkOnline:false,imuOnline:false,motorsOnline:false,motorLinks:{left:{online:false,outputOnline:false,status:"offline"},right:{online:false,outputOnline:false,status:"offline"}},gimbalOnline:false,gimbalOutputAvailable:false,gimbalLinkStatus:"offline",controlLink:false,connection:"idle",transportMode:isLocalPreview?"mock":"live",layout:"standard",language:"zh",theme:"dark",driveMode:"manual",armed:false,flightMode:"MANUAL",latency:18,speed:0,temperature:null,attitude:{roll:1.2,pitch:-0.6,yaw:184},uwb:{online:false,fresh:false,distanceM:null,azimuthDeg:null,elevationDeg:null},ekf:{healthy:false,updatedAt:null},uwbFollow:{active:false,status:"idle",reason:"not_started",trackingMethod:"traditional",desiredSpeedMps:0},vector:{x:0,y:0},recording:false,recordingSince:0,videoLost:false,gimbalFault:false,emergency:false,downloading:false,logFilter:"all",osdEnabled:true,gimbalMode:"click",trackingActive:false,trackMode:"face",runningTrackMode:"face",trackStatus:{locked:false,status:"idle",message:"idle"},trackTarget:null,clickMarker:null,gps:{satellites:0,hdop:null,fixType:0,estimated:true},discoveredDevices:[],selectedDevice:null,calibrating:false,calibrationStarted:false,calibrationStepCode:null,calibrationStatus:"intro",calibrationConfirmed:0,calibrationProgress:0,calibrationResult:null,calibrationResultMessage:""};
 var logEntries=[];
 var followPositionBusy=false;
 var seenAlertLogKeys={};
@@ -1295,7 +1295,7 @@ function ensureTransport(){
     }
     if(Number.isFinite(Number(payload.latency)))state.latency=Number(payload.latency);
     if(Object.prototype.hasOwnProperty.call(payload,"speed"))state.speed=typeof payload.speed==="number"&&Number.isFinite(payload.speed)?payload.speed:null;
-    if(Number.isFinite(Number(payload.temperature)))state.temperature=Number(payload.temperature);
+    if("temperature" in payload)state.temperature=Number.isFinite(payload.temperature)?payload.temperature:null;
     if(payload.attitude)state.attitude=payload.attitude;
     if(payload.gps)state.gps=payload.gps;
     if(payload.uwb)state.uwb=payload.uwb;
@@ -1360,7 +1360,6 @@ var STATIC_EN={
 "设备":"Device","地图":"Map","录像":"Media","附近设备":"Nearby device",
 "可以连接":"Ready to connect","已发现":"Discovered","等待扫描":"Waiting to scan","搜索 Manta":"Find Manta","Manta 产品画面":"Manta product view",
 "选择设备后，首次连接需输入六位配对码":"Select a device; first-time pairing requires a six-digit code.","选择要连接的设备":"Choose a Manta","正在扫描附近的 Manta…":"Scanning for nearby Manta…","重新扫描":"Scan again",
-"面向开放水域游泳与专业野泳运动员的自主水面摄影机器人。":"An autonomous surface camera robot for open-water swimmers and professionals.",
 "安全连接已就绪":"Secure connection ready","BLE 5.0 发现":"BLE 5.0 discovery","互联网连接保持在线":"Internet stays online",
 "连接 Manta":"Connect Manta","首次连接需要输入 Manta 显示的 6 位配对码":"First connection requires the 6-digit code shown by Manta",
 "手动驾驶":"Manual drive","自主跟随":"Autonomous follow","即将推出":"Coming soon","断开":"Disconnect",
@@ -1454,7 +1453,6 @@ var STATIC_EN={
 "附近设备":"Nearby device","安全配对":"SECURE PAIRING","近距离":"NEAR FIELD",
 "让镜头跟上每一次破浪":"Keep the camera with every open-water move",
 "自主水面摄影机器人":"Autonomous surface camera robot",
-"面向开放水域游泳与专业野泳运动员的自主水面摄影机器人。":"An autonomous surface camera robot for open-water swimmers and professionals.",
 "安全连接已就绪":"Secure connection ready","BLE 5.0 发现":"BLE 5.0 discovery",
 "互联网连接保持在线":"Internet stays online","保持联网":"Stay online",
 "蓝牙近距发现 · 5 GHz Wi-Fi影像 · 保持互联网在线":"BLE discovery · 5 GHz video · Internet stays online",
@@ -2157,9 +2155,10 @@ function renderTelemetry(){
   $("#imuState").textContent=imuWizard.statusText();
   var speedText=state.transportMode==="live"&&!(Number((state.gps||{}).fixType)>=2)?"--":Number.isFinite(state.speed)?state.speed.toFixed(1):"--";
   $("#speedMetric").textContent=speedText+" m/s";
-  $("#temperatureMetric").textContent=Math.round(state.temperature)+" °C";
+  var hasTemp=Number.isFinite(state.temperature);
+  $("#temperatureMetric").textContent=hasTemp?Math.round(state.temperature)+" °C":"--";
   if($("#driveSpeedValue"))$("#driveSpeedValue").innerHTML=speedText+"<small>m/s</small>";
-  var pct=Math.max(8,Math.min(100,(state.temperature-20)/75*100));
+  var pct=hasTemp?Math.max(8,Math.min(100,(state.temperature-20)/75*100)):0;
   $("#tempBar b").style.width=pct+"%";
   $("#tempBar").className="temp-bar"+(state.temperature>75?" danger":state.temperature>60?" warning":"");
   $("#rollValue").textContent=signedAngle(state.attitude.roll);

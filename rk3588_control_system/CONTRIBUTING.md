@@ -2,14 +2,14 @@
 
 ## 开发分支与提交
 
-1. 在 `codex/manta-new-board-migration` 或独立功能分支开发，不直接在运行中的 `main` 上堆叠未验证改动。
+1. 从 `main` 创建独立功能分支开发，不直接在运行中的 `main` 上堆叠未验证改动。
 2. 一个提交只处理一个可解释的问题；提交信息使用动词开头，并说明影响的子系统。
 3. Push 后通过 Pull Request 合并到 `main`，在 PR 中记录验证结果和回滚方式。
 
 ## 提交前检查
 
 ```bash
-cd rk3588_control_system
+cd jetson_control_system
 python3 -m pip install -r requirements-test.txt
 npm ci
 npm run maintenance

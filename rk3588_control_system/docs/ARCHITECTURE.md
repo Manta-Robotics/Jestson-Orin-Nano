@@ -1,56 +1,29 @@
-# 系统架构
+# Jetson 船端架构
 
-## 服务边界
-
-| 服务 | 监听/设备 | 责任 |
-| --- | --- | --- |
-| `manta-backend` | TCP 3000、UDP 14551/14552、`/dev/ttyS3` | Web、控制 API、云台命令、录像 |
-| `manta-bridge` | `/dev/ttyS1`、UDP 14551/14552 | Pixhawk MAVLink 桥接 |
-| `manta-gimbal-stream` | TCP 8091、云台 RTSP | 原始识别流与手机低码率流 |
-| `manta-camera` | TCP 8090、V4L2 | OV8858 快照和 MJPEG |
-| `manta-gimbal-route` | `eth0` | 配置云台专用网段和主机路由 |
-| `manta-hotspot` | `p2p0` | Wi-Fi AP 与 DHCP |
-| `manta-captive-portal` | TCP 80 | 控制入口和系统连通性探测 |
-| `manta-bluetooth-pan` | `manta-bt0` | 蓝牙 NAP、DHCP 和控制网段 |
-
-## 控制链路
+## 控制与反馈
 
 ```text
-Browser -> Socket.IO/REST -> backend/server.js
-        -> UDP command -> mavlink_bridge.py -> /dev/ttyS1 -> Pixhawk
+浏览器 ── HTTP / Socket.IO :3000 ── manta-backend
+                                    ├─ UDP 14551/14552 ── manta-bridge ── USB ── Pixhawk
+                                    ├─ USB UWB 定位与跟随
+                                    ├─ PPO 运镜会话 ── 意图、执行与云台协调
+                                    └─ SIYI UDP ── 以太网 ── A8
 ```
 
-后端负责输入限幅、状态聚合和命令审计；MAVLink 桥接只负责协议与串口边界。
+- 手动驾驶使用操作员输入。自主跟随可选后方、左侧和右侧，换位置前需停止跟随。现役配置开启 `uwb_follow.jetson_uwb_only`，侧向控制分支见 [uwb_side_follow_jetson.js](../backend/uwb_side_follow_jetson.js)。
+- 自主运镜使用 [U57](../models/cinematography/manifest.json)。[运镜会话](../backend/cinematography_session.js)负责启停和状态，[执行器](../backend/cinematography_executor.js)处理请求。[船体与云台协调](../backend/cinematography_coordination.js)和[推进换算](../backend/cinematography_drive.js)是独立的执行环节。跟随模式中的 UWB 选项和运镜中的 PPO 策略分属不同入口。
+- 检查一次动作时，依次看策略请求、执行输出、飞控回传和真实运动。控制台连接成功只能证明页面已连接。
 
-自动跟随的位置选择通过 `POST /api/uwb-follow/mode` 独立于控制方法管理。
-后方模式使用既有跟随器；左右模式使用 `backend/uwb_side_follow.js`，由实时
-UWB/IMU 与 GPS/EKF 地速估计目标方向、生成侧向参考，复用航速环和 MANUAL 输出。
-切换前必须停止跟随，侧向模式不执行后方盲预测或最后位置推进。细节见 [SIDE_FOLLOW.md](SIDE_FOLLOW.md)。
+## 视频与记录
 
-## 云台链路
+| 服务 | 责任 |
+| --- | --- |
+| `manta-gimbal-route` | 为 A8 建立专用网口路由 |
+| `manta-mediamtx`、`manta-gimbal-stream`、`manta-whep-video-relay` | 接入云台视频，为处理和远程预览提供视频通路 |
+| `manta-stereo-depth`、`manta-stereo-views` | 双目深度与各视角输出 |
+| `manta-backend` | 提供页面、控制 API 和 A8、左副、主、右副四路录像管理 |
+| `manta-experiment-logger` | [实验记录与录像索引](EXPERIMENT_LOGGING_ZH.md) |
 
-```text
-RTSP full resolution -> gimbal_rtsp_stream_server.py
-  |-- /stream.mjpg -> face_track.py / infer_video.py
-  `-- /mobile.mjpg -> backend /api/gimbal/stream -> phone
+## 配置
 
-backend/server.js -> /dev/ttyS3 -> gimbal controller
-backend/server.js -> FFmpeg h264_rkmpp -> recordings/gimbal/*.mp4
-```
-
-预览与识别使用不同输出，手机带宽优化不会改变检测器坐标系和云台标定。
-
-## 配置原则
-
-- 设备和端口位于 `config/system.config.json`。
-- 电机通道位于 `config/motor_config.json`。
-- 蓝牙角色位于 `config/bluetooth.config.json`。
-- 服务模板不得包含固定工程路径，安装时替换 `__PROJECT_DIR__`。
-- 运行产物、录像、日志和离线 wheelhouse 不进入 Git。
-
-## 失败隔离
-
-- 各媒体、桥接和 Web 进程由独立 systemd 服务重启。
-- 云台 RTSP 断流只重启媒体代理，不重启控制后端。
-- 手机网络与核心控制服务分离，默认停止控制服务时保留维护链路。
-- 配置损坏时后端直接退出，避免以危险默认值继续控制硬件。
+现役后端和桥接器通过 `MANTA_CONFIG_FILE` 读取 `~/.config/manta/jetson-web.json`。仓库保留 RKNN 转换工具及兼容配置，具体部署以目标板的设备、模型和服务环境为准。[设备检查](OPERATIONS.md)

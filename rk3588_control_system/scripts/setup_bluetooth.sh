@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ################################################################################
-# Setup Bluetooth on RK3588
+# Optional Bluetooth setup for MANTA Jetson
 # Configures bluez and enables Bluetooth services
 ################################################################################
 
@@ -29,7 +29,7 @@ echo "Configuring Bluetooth power settings..."
 # Create/edit Bluetooth configuration
 sudo tee /etc/bluetooth/main.conf > /dev/null <<'EOF'
 [General]
-Name = RK3588_Pixhawk
+Name = MANTA-Jetson
 Class = 0x000000
 DiscoverableTimeout = 0
 PairableTimeout = 0

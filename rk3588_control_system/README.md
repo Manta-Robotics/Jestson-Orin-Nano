@@ -1,3 +1,28 @@
+# MANTA 船端软件 · Jetson Orin Nano
+
+本目录包含 Jetson 实船运行的控制、视觉、录像和交互代码。进入现役设备可用 `cd ~/MANTA-Jetson/jetson_control_system`。[快速检查](QUICKSTART_CN.md) · [架构](docs/ARCHITECTURE.md) · [运维](docs/OPERATIONS.md)
+
+| 要看什么 | 入口 | 职责 |
+| --- | --- | --- |
+| 控制台 | [主页面](frontend/mobile-preview-kimi-k26.html)、[通信](frontend/js/manta-app-transport.js) | 发现、配对、控制权、遥测与分路录像 |
+| 飞控 | [后端](backend/server.js)、[MAVLink 桥](backend/mavlink_bridge.py) | 处理命令、状态和保护，经本机 UDP 与 USB 串口连接 Pixhawk |
+| 自主跟随 | [Jetson 侧向控制器](backend/uwb_side_follow_jetson.js)、[UWB](docs/JETSON_USB_UWB.md) | 以信标为参照生成后方或侧向机位 |
+| 自主运镜 | [会话](backend/cinematography_session.js)、[推理](backend/cinematography_worker.js)、[执行](backend/cinematography_executor.js) | PPO 选择机位意图，执行层结合定位和云台状态生成船体与云台请求 |
+| 画面与录像 | [SIYI](backend/siyi_gimbal.js)、[双目录像](backend/dual_recording.js) | A8 姿态与控制、双目各路的录制状态及输出 |
+
+## 设备信息
+
+网页的 Jetson 温度取有效热区的最高读数。飞控温度来自 Pixhawk，缺失时显示 `--`。运行新后端后，已配对的 `GET /api/status` 可读取 `data.controlBoard.name` 和 `data.controlBoard.platform`。平台来自 Linux 设备树，无法识别时用 `host`。SIYI 机载录像回执中的 `recordingTarget` 使用相同平台标识。
+
+## 开发检查
+
+在独立检出的开发目录运行 `npm ci`、`npm test` 和 `npm run check`。设备依赖、摄像头标定与本机配置需单独准备。只读帮助 `bash SETUP_HELP.sh` 不启停服务。
+
+旧版 `quickstart.sh` 和 `scripts/install_boot_services.sh` 仍面向 LubanCat，不能据此配置 Jetson 的串口或引导文件。下方保留旧版布局、接口沿革和控制参考。
+
+<details>
+<summary>展开旧版硬件与部署资料（仅供 RK3588 历史追溯）</summary>
+
 # RK3588 Manta 控制系统
 
 本目录包含 Manta 机器人在 RK3588 上运行的完整上位机：MAVLink 桥接、云台控制、视觉跟踪、摄像头代理、录像管理、Web 控制台、Wi-Fi 热点和蓝牙 PAN。
@@ -303,3 +328,5 @@ node --test --test-concurrency=1
 ## Jetson USB UWB
 
 USB 接收、心跳诊断、短时最后位置估算及设备配置见 [JETSON_USB_UWB.md](docs/JETSON_USB_UWB.md)。设备凭据与运行时配置保存在仓库外。
+
+</details>

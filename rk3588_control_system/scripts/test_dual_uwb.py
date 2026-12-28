@@ -215,7 +215,7 @@ def print_receiver_summary(receiver_id: int, stats: ReceiverStats) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Test TELEM1/TELEM2 UWB receivers and the RK3588 wide-field fusion output."
+        description="Test TELEM1/TELEM2 UWB receivers and the onboard wide-field fusion output."
     )
     parser.add_argument("--url", default=DEFAULT_URL, help="Manta telemetry HTTP endpoint")
     parser.add_argument("--duration", type=float, default=30.0, help="test duration in seconds; 0 runs until Ctrl+C")

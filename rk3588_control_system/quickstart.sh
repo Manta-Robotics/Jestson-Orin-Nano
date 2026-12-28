@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 
+# Legacy LubanCat provisioning. For Jetson use QUICKSTART_CN.md and deploy/jetson/.
 set -Eeuo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"

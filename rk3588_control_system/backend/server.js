@@ -8,7 +8,7 @@ import { createRecordingThumbnailer } from './recording_thumbnail.js';
 import { createPreviewDemand, MediaAlignment, subscribeMediaFrames } from './media_alignment.js';
 import { randomUUID } from 'node:crypto';
 /**
- * RK3588 + Pixhawk Rover Control System - Node.js Backend Server
+ * MANTA + Pixhawk Surface Vessel Control System - Node.js Backend Server
  * Direct web access + Socket.io + UDP bridge for Python MAVLink process.
  */
 
@@ -97,6 +97,18 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const SYSTEM_CONFIG_FILE = path.resolve(process.env.MANTA_CONFIG_FILE || process.env.MANTA_CONFIG_PATH
   || path.join(PROJECT_ROOT, 'config', 'system.config.json'));
 const SIMULATION_MODE = process.env.MANTA_SIMULATION === '1';
+
+// Read the board model once. The selected follow mode does not identify the hardware.
+function detectControlBoard() {
+  try {
+    const model = fs.readFileSync('/proc/device-tree/model', 'utf8').replace(/\0/g, '').trim();
+    if (/Jetson Orin Nano/i.test(model)) return { platform: 'jetson', name: 'NVIDIA Jetson Orin Nano' };
+    if (/Jetson/i.test(model)) return { platform: 'jetson', name: 'NVIDIA Jetson' };
+    if (/RK3588|LubanCat[- ]?5/i.test(model)) return { platform: 'rk3588', name: 'Rockchip RK3588' };
+  } catch (_) { /* A development host may not have a device tree. */ }
+  return { platform: 'host', name: 'MANTA' };
+}
+const CONTROL_BOARD = detectControlBoard();
 
 function readJsonFile(relativePath, fallback, options = {}) {
   const filePath = path.isAbsolute(relativePath) ? relativePath : path.join(PROJECT_ROOT, relativePath);
@@ -952,11 +964,11 @@ function readCameraState(connectivity, req = null) {
   } else if (usesDirectCameraUrl) {
     reason = 'Using the direct camera stream.';
   } else if (localVideoDevices.length > 0 && localCameraDevices.length === 0) {
-    reason = `Only ${localVideoDevices.map((entry) => entry.name || entry.device).join(', ')} is present. ${overlay ? `The configured overlay is ${overlay}. ` : ''}${port ? `${sensor.toUpperCase()} is configured for ${port.toUpperCase()}. ` : ''}On LubanCat camera setups the working MIPI node usually appears as rkisp_mainpath. In ubuntuEnv.txt the camera overlay must be appended to the overlays= line, not left as a standalone line. Then check the ribbon orientation, camera power, and reboot. If ${overlay || 'the configured overlay'} is not installed under /boot/firmware/dtbs/rockchip/overlay, the current kernel image does not yet provide this sensor profile.`;
+    reason = `Only ${localVideoDevices.map((entry) => entry.name || entry.device).join(', ')} is present. ${overlay ? `The configured overlay is ${overlay}. ` : ''}${port ? `${sensor.toUpperCase()} is configured for ${port.toUpperCase()}. ` : ''}Check the local capture device, driver and camera connection. For a network camera, verify the configured stream and network interface.`;
   } else if (!(connectivity && connectivity.wireless && connectivity.wireless.online) && !(connectivity && connectivity.ethernet && connectivity.ethernet.online)) {
     reason = 'No active network link to Manta. Connect wlan0 or Ethernet first.';
   } else if (hostState.matchesLocalHost) {
-    reason = `Camera host ${hostState.hostname || MANTA_HOST} points to this RK3588. Replace it with the real Manta IP or hostname.`;
+    reason = `Camera host ${hostState.hostname || MANTA_HOST} points to this control board. Use the camera IP address or hostname.`;
   } else if (hostState.isLocalName) {
     reason = `Network link is up. If the image stays blank, ${hostState.hostname || MANTA_HOST} may not resolve on this link; use the Manta IP in camera.source_url.`;
   } else if (!hostState.resolvable) {
@@ -3226,8 +3238,8 @@ function sendGimbalOsd(mode = 0, source = 'web') {
 
 function sendGimbalRecordCommand(action = 'start', source = 'web') {
   // SIYI SD recording is a toggle. Replaying the legacy burst would undo it.
-  // Keep recording on RK3588, without changing the camera SD card state.
-  if (IS_SIYI) return { supported: false, recordingTarget: 'rk3588', action };
+  // Keep recording on the control board, without changing the camera SD card state.
+  if (IS_SIYI) return { supported: false, recordingTarget: CONTROL_BOARD.platform, action };
   beginGimbalResponseCheck(`record-${action}:${source}`);
   const mode = action === 'stop' || Number(action) === 2 ? 2 : 1;
   const frame = buildGimbalFrame({ command: 0x33, param1: mode, param2: 0 });
@@ -5785,7 +5797,7 @@ app.get('/api/status', (req, res) => {
     success: true,
     controlSession: controlAccess.state(req.controlSession, String(req.headers['x-manta-client'] || '')),
     timestamp: new Date().toISOString(),
-    data: { ...systemState, recording: buildRecordingState() },
+    data: { ...systemState, controlBoard: CONTROL_BOARD, recording: buildRecordingState() },
     limits: {
       throttle: {
         min: Math.max(ROVER_THROTTLE_MIN, -ROVER_MANUAL_THROTTLE_LIMIT),
@@ -7075,9 +7087,7 @@ if (isGimbalRecordingActive()) await selectRecordingInput();
 httpServer.listen(WEB_PORT, WEB_HOST, () => {
   gimbalRecorder.resume();
   console.log(`
-╔═══════════════════════════════════════════════════════╗
-║       RK3588 + Pixhawk Rover Control Started         ║
-╚═══════════════════════════════════════════════════════╝
+MANTA vessel control started on ${CONTROL_BOARD.name} + Pixhawk
 
 Web Server: http://${WEB_HOST}:${WEB_PORT}
 Socket.io: ws://${WEB_HOST}:${WEB_PORT}

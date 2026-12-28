@@ -1,3 +1,12 @@
+# MANTA Jetson 船端概览
+
+Jetson Orin Nano 承担水面摄影船的控制与视觉计算，Pixhawk 接收控制请求并反馈状态。设备通过 USB 获取 UWB 定位，经网口连接 SIYI A8，支持手动驾驶、后方与左右侧跟随、PPO 自主运镜及分路录像。
+
+现役软件和目录见[代码入口](README.md)。实机版本见[板端信息](../README.md)。以下内容记录早期 RK3588 框架生成时的状态。
+
+<details>
+<summary>展开旧版硬件与部署资料（仅供 RK3588 历史追溯）</summary>
+
 # RK3588 + Pixhawk 6X 完整开发框架 - 项目总结
 
 ## 📦 项目已生成完毕！
@@ -541,3 +550,5 @@ def parse_message(self, msg):
 ```
 
 Good luck! 祝你开发顺利！🚀
+
+</details>

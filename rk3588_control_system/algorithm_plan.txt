@@ -1,3 +1,4 @@
+# 历史方案，仅供 RK3588 查阅。Jetson 现役架构见 docs/ARCHITECTURE.md。
 # 人脸检测 → 电机控制 算法计划
 # 平台：RK3588 + OV8588 | 模型：YOLOv8n
 

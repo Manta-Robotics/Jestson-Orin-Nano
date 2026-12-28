@@ -1,5 +1,6 @@
 #!/bin/bash
 
+# Legacy LubanCat provisioning. For Jetson use QUICKSTART_CN.md and deploy/jetson/.
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then

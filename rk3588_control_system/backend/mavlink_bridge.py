@@ -677,7 +677,7 @@ class MAVLinkBridge:
             logger.error('Connection failed: %s', exc)
             if self.serial_port.startswith('/dev/') and 'No such file or directory' in str(exc):
                 logger.error(
-                    'Serial device %s not found. Check system.config.json serial_port and enable 40-pin UART overlay in /boot/firmware/ubuntuEnv.txt (e.g. rk3588-lubancat-uart3-m0-overlay), then reboot.',
+                    'Serial device %s not found. Check serial_port in the active MANTA configuration. For USB, check the cable and /dev/serial/by-id/ on the host.',
                     self.serial_port,
                 )
                 self._send_node_log(

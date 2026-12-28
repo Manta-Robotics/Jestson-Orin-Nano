@@ -1,4 +1,4 @@
-# Runtime dependencies for Python 3.10+ on RK3588 Ubuntu.
+# Runtime dependencies for Python 3.10+ on Ubuntu. See docs/jetson-model-deployment.md for Jetson GPU dependencies.
 # Keep ranges narrow enough for repeatable installs while allowing security fixes.
 pymavlink>=2.4.36,<3
 pyserial>=3.5,<4
